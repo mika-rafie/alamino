@@ -11,9 +11,10 @@ import (
 )
 
 // ServerPIDInfo records a managed server's identity on disk so that a
-// freshly started daemon can reap orphaned subprocesses left behind by a
-// crashed predecessor. The file is written after the subprocess starts
-// and deleted after it shuts down cleanly.
+// later process can stop the servers a crashed predecessor left behind. The
+// file is written after the subprocess starts and deleted after it shuts down
+// cleanly. Owner is the label its starter passed to SetServerPIDsDir;
+// OwnerPID and OwnerStartedAt identify that starter process.
 type ServerPIDInfo struct {
 	PID            int       `json:"pid"`
 	Owner          string    `json:"owner,omitempty"`
@@ -24,11 +25,6 @@ type ServerPIDInfo struct {
 	Port           int       `json:"port"`
 	StartedAt      time.Time `json:"started_at"`
 }
-
-const (
-	ServerPIDOwnerDaemon = "daemon"
-	ServerPIDOwnerWizard = "wizard"
-)
 
 var (
 	serverPIDsDirMu  sync.RWMutex
@@ -41,19 +37,11 @@ var (
 	isTransientPIDRenameError = isTransientPIDReplaceError
 )
 
-// SetServerPIDsDir configures where managed-server PID files are written.
-// Callers (typically the daemon at startup) should point this at
-// paths.ServerPIDsDir(). Empty string disables PID tracking, which is the
-// default for processes that don't own a long-running daemon identity.
-func SetServerPIDsDir(dir string) {
-	owner := ""
-	if dir != "" {
-		owner = ServerPIDOwnerDaemon
-	}
-	SetServerPIDsDirForOwner(dir, owner)
-}
-
-func SetServerPIDsDirForOwner(dir, owner string) {
+// SetServerPIDsDir configures where managed-server PID files are written and
+// the owner label recorded in each one. A program that starts agents points
+// this at paths.ServerPIDsDir() at startup and names itself as owner. An
+// empty dir disables PID tracking, which is the default.
+func SetServerPIDsDir(dir, owner string) {
 	serverPIDsDirMu.Lock()
 	defer serverPIDsDirMu.Unlock()
 	serverPIDsDir = dir
@@ -76,8 +64,11 @@ func currentServerPIDOwner() string {
 // files, or "" if tracking is disabled.
 func CurrentServerPIDsDir() string { return currentServerPIDsDir() }
 
+// CurrentServerPIDOwner returns the owner label recorded in new PID files.
 func CurrentServerPIDOwner() string { return currentServerPIDOwner() }
 
+// CurrentProcessStartedAt returns the time this process recorded at startup,
+// which new PID files carry as OwnerStartedAt.
 func CurrentProcessStartedAt() time.Time { return processStartedAt }
 
 // writeServerPIDFile serializes info into a uniquely named file under dir

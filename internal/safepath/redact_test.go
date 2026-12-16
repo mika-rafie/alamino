@@ -19,23 +19,23 @@ func TestRedactText_ConventionalHomeRoots(t *testing.T) {
 	}{
 		{
 			name: "linux home prefix",
-			in:   "/home/testuser/.alamino/evidence/run-1/pytest.log",
-			want: "~/.alamino/evidence/run-1/pytest.log",
+			in:   "/home/testuser/.alamino/logs/run-1/pytest.log",
+			want: "~/.alamino/logs/run-1/pytest.log",
 		},
 		{
 			name: "macos home prefix",
-			in:   "/Users/testuser/.alamino/evidence/run-1/pytest.log",
-			want: "~/.alamino/evidence/run-1/pytest.log",
+			in:   "/Users/testuser/.alamino/logs/run-1/pytest.log",
+			want: "~/.alamino/logs/run-1/pytest.log",
 		},
 		{
 			name: "windows home prefix",
-			in:   `C:\Users\testuser\.alamino\evidence\run-1\pytest.log`,
-			want: `~\.alamino\evidence\run-1\pytest.log`,
+			in:   `C:\Users\testuser\.alamino\logs\run-1\pytest.log`,
+			want: `~\.alamino\logs\run-1\pytest.log`,
 		},
 		{
 			name: "windows home prefix with forward slashes",
-			in:   "C:/Users/testuser/.alamino/evidence/run-1/pytest.log",
-			want: "~/.alamino/evidence/run-1/pytest.log",
+			in:   "C:/Users/testuser/.alamino/logs/run-1/pytest.log",
+			want: "~/.alamino/logs/run-1/pytest.log",
 		},
 		{
 			name: "json-escaped windows home prefix",
@@ -89,8 +89,8 @@ func TestRedactText_ConventionalHomeRoots(t *testing.T) {
 		},
 		{
 			name: "inside an html code span",
-			in:   "<code>/home/testuser/evidence/out.log</code>",
-			want: "<code>~/evidence/out.log</code>",
+			in:   "<code>/home/testuser/logs/out.log</code>",
+			want: "<code>~/logs/out.log</code>",
 		},
 		{
 			name: "html-escaped newline joiner keeps its entity",
@@ -186,7 +186,7 @@ func TestRedactText_LeavesUnrelatedTextIntact(t *testing.T) {
 		},
 		{
 			name: "repo-relative path",
-			in:   "internal/pipeline/steps/prsummary.go:118",
+			in:   "internal/agent/suggest.go:118",
 		},
 		{
 			name: "repo-relative path with users segment and line suffix",
@@ -217,7 +217,7 @@ func TestRedactText_LeavesUnrelatedTextIntact(t *testing.T) {
 }
 
 // TestRedactText_UnconventionalHomeFromEnvironment covers the account whose
-// home is not under /home or /Users - a root daemon, a container, a relocated
+// home is not under /home or /Users - a root service, a container, a relocated
 // or redirected home. Only the process's own home directory can catch those,
 // and the same is true of an own-home path embedded in an http(s) URL: the
 // conventional-root rules deliberately never match inside a URL.
@@ -232,7 +232,7 @@ func TestRedactText_UnconventionalHomeFromEnvironment(t *testing.T) {
 		in   string
 		want string
 	}{
-		{name: "posix prefix", home: "/srv/alamino-operator", in: "/srv/alamino-operator/.alamino/evidence/x.log", want: "~/.alamino/evidence/x.log"},
+		{name: "posix prefix", home: "/srv/alamino-operator", in: "/srv/alamino-operator/.alamino/logs/x.log", want: "~/.alamino/logs/x.log"},
 		{name: "posix bare", home: "/srv/alamino-operator", in: "HOME=/srv/alamino-operator", want: "HOME=~"},
 		{name: "posix sibling directory is not the home", home: "/srv/alamino-operator", in: "/srv/alamino-operator-backup/x", want: "/srv/alamino-operator-backup/x"},
 		{name: "posix suffix match is not a prefix match", home: "/srv/alamino-operator", in: "/opt/srv/alamino-operator/x", want: "/opt/srv/alamino-operator/x"},
@@ -241,8 +241,8 @@ func TestRedactText_UnconventionalHomeFromEnvironment(t *testing.T) {
 		{name: "posix flag-attached path", home: "/srv/alamino-operator", in: "-I/srv/alamino-operator/include", want: "-I~/include"},
 		// A redirected Windows profile: absolute, but not under C:\Users, so
 		// only the process's own home can catch it.
-		{name: "windows redirected profile", home: `D:\profiles\operator`, in: `D:\profiles\operator\.alamino\evidence\x.log`, want: `~\.alamino\evidence\x.log`},
-		{name: "windows redirected profile forward slashes", home: `D:\profiles\operator`, in: "D:/profiles/operator/evidence/x.log", want: "~/evidence/x.log"},
+		{name: "windows redirected profile", home: `D:\profiles\operator`, in: `D:\profiles\operator\.alamino\logs\x.log`, want: `~\.alamino\logs\x.log`},
+		{name: "windows redirected profile forward slashes", home: `D:\profiles\operator`, in: "D:/profiles/operator/logs/x.log", want: "~/logs/x.log"},
 		{name: "windows redirected profile flag-attached path", home: `D:\profiles\operator`, in: "-LD:/profiles/operator/lib", want: "-L~/lib"},
 		{name: "windows redirected profile json-escaped", home: `D:\profiles\operator`, in: `{"path":"D:\\profiles\\operator\\x.log"}`, want: `{"path":"~\\x.log"}`},
 		// Git Bash, MSYS2, and Cygwin set a POSIX-rooted HOME on Windows, and
@@ -253,8 +253,8 @@ func TestRedactText_UnconventionalHomeFromEnvironment(t *testing.T) {
 		{name: "msys drive-mapped home", home: "/c/Users/operator", in: "rootdir: /c/Users/operator/.alamino/worktrees/ab12cd/1/svc", want: "rootdir: ~/.alamino/worktrees/ab12cd/1/svc"},
 		{name: "msys drive-mapped home flag-attached path", home: "/c/Users/operator", in: "-I/c/Users/operator/include", want: "-I~/include"},
 		{name: "cygwin drive-mapped home", home: "/cygdrive/c/Users/operator", in: "rootdir: /cygdrive/c/Users/operator/svc", want: "rootdir: ~/svc"},
-		{name: "url-embedded own home", home: "/home/testuser", in: "http://localhost:8543/evidence/home/testuser/run-1/x.log", want: "http://localhost:8543/evidence~/run-1/x.log"},
-		{name: "url-embedded own home unconventional root", home: "/srv/alamino-operator", in: "https://files.internal/evidence/srv/alamino-operator/run-1/x.log", want: "https://files.internal/evidence~/run-1/x.log"},
+		{name: "url-embedded own home", home: "/home/testuser", in: "http://localhost:8543/logs/home/testuser/run-1/x.log", want: "http://localhost:8543/logs~/run-1/x.log"},
+		{name: "url-embedded own home unconventional root", home: "/srv/alamino-operator", in: "https://files.internal/logs/srv/alamino-operator/run-1/x.log", want: "https://files.internal/logs~/run-1/x.log"},
 		{name: "single-segment home after url host is not redacted", home: "/data", in: "https://cdn.example.com/data/file.json", want: "https://cdn.example.com/data/file.json"},
 		{name: "single-segment home inside url path is not redacted", home: "/data", in: "https://cdn.example.com/static/data/file.json", want: "https://cdn.example.com/static/data/file.json"},
 	}
@@ -341,7 +341,7 @@ func TestRedactText_NeverGrowsTheText(t *testing.T) {
 // resolution does not depend on the platform the binary was built for. Without
 // it, filepath.Clean would normalise separators one way on Windows and another
 // on Linux, and a green Linux test run would say nothing about what a Windows
-// daemon actually redacts.
+// build actually redacts.
 func TestHomeCandidates_AreSeparatorSpellingIndependent(t *testing.T) {
 	for _, home := range []string{"/srv/alamino-operator", `D:\profiles\operator`} {
 		t.Run(home, func(t *testing.T) {

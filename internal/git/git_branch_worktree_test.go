@@ -129,7 +129,7 @@ func addSubmodule(t *testing.T, superDir, name, remoteDir string) string {
 	return filepath.Join(superDir, name)
 }
 
-// TestFindMainRepoRootSubmodule reproduces issue #328: in an absorbed
+// TestFindMainRepoRootSubmodule reproduces no-mistakes issue #328: in an absorbed
 // submodule checkout, the git common dir is <super>/.git/modules/<name>, so
 // the historical "parent of commonDir" heuristic points at the superproject's
 // modules directory. The function must instead resolve to the submodule's
@@ -139,7 +139,7 @@ func TestFindMainRepoRootSubmodule(t *testing.T) {
 	ctx := context.Background()
 	superDir := initTestRepo(t)
 	// Give the superproject its own distinct origin so the assertion below
-	// can tell the two apart — the bug is that the gate ends up reading
+	// can tell the two apart - the bug is that a caller ends up reading
 	// the superproject's origin instead of the submodule's.
 	if err := AddRemote(ctx, superDir, "origin", "https://github.com/example/superproject.git"); err != nil {
 		t.Fatalf("add super origin: %v", err)
@@ -149,7 +149,7 @@ func TestFindMainRepoRootSubmodule(t *testing.T) {
 	subWorktree := addSubmodule(t, superDir, "sub", subRemote)
 	// Set the submodule's own origin on its working tree (the helper above
 	// clones subRemote, so without this the cloned submodule's "origin"
-	// would be subRemote's path, not the URL the gate should record).
+	// would be subRemote's path, not the submodule's own URL).
 	// `git submodule add` already created an "origin" remote pointing at
 	// subRemote, so use EnsureRemote to overwrite it idempotently.
 	if err := EnsureRemote(ctx, subWorktree, "origin", "https://github.com/example/submodule.git"); err != nil {
@@ -166,10 +166,10 @@ func TestFindMainRepoRootSubmodule(t *testing.T) {
 		t.Fatalf("FindMainRepoRoot from submodule = %q, want %q (superproject's .git/modules would be wrong)", gotResolved, wantResolved)
 	}
 
-	// The dangerous half: callers (init, eject) read remotes by running git
-	// with cwd set to the returned root. If that root resolves to the
-	// superproject instead, the gate records the superproject's origin
-	// instead of the submodule's.
+	// The dangerous half: callers read remotes by running git with cwd set
+	// to the returned root. If that root resolves to the superproject
+	// instead, they get the superproject's origin instead of the
+	// submodule's.
 	url, err := Run(ctx, got, "remote", "get-url", "origin")
 	if err != nil {
 		t.Fatalf("read origin from returned root: %v", err)
@@ -273,7 +273,7 @@ func TestPushWithOptionsForwardsPushOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := PushWithOptions(ctx, src, "dest", "refs/heads/main", "", false, []string{"alamino.skip=test,lint"}); err != nil {
+	if err := PushWithOptions(ctx, src, "dest", "refs/heads/main", "", false, []string{"example.option=a,b"}); err != nil {
 		t.Fatalf("PushWithOptions failed: %v", err)
 	}
 
@@ -281,7 +281,7 @@ func TestPushWithOptionsForwardsPushOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.TrimSpace(string(data)), "1:alamino.skip=test,lint"; got != want {
+	if got, want := strings.TrimSpace(string(data)), "1:example.option=a,b"; got != want {
 		t.Fatalf("push options marker = %q, want %q", got, want)
 	}
 }
@@ -303,7 +303,7 @@ func TestPushCommitWithOptionsUpToDateOpensNoReceivePackSession(t *testing.T) {
 	run(t, src, "git", "config", "remote.dest.receivepack", "false")
 	head := run(t, src, "git", "rev-parse", "HEAD")
 
-	if err := PushCommitWithOptions(ctx, src, "dest", head, "refs/heads/main", "", false, []string{"alamino.intent=x"}); err != nil {
+	if err := PushCommitWithOptions(ctx, src, "dest", head, "refs/heads/main", "", false, []string{"example.option=x"}); err != nil {
 		t.Fatalf("up-to-date push with options failed: %v", err)
 	}
 	if got, _ := Run(ctx, bare, "rev-parse", "refs/heads/main"); got != head {
@@ -423,7 +423,7 @@ func TestDefaultBranchNonMain(t *testing.T) {
 func TestDefaultBranchFallback(t *testing.T) {
 	ctx := context.Background()
 	src := initTestRepo(t)
-	// Remote doesn't exist — should fall back to "main".
+	// Remote doesn't exist - should fall back to "main".
 	branch := DefaultBranch(ctx, src, "nonexistent")
 	if branch != "main" {
 		t.Fatalf("expected 'main' fallback, got %q", branch)
@@ -437,7 +437,7 @@ func TestDefaultBranchEmptyRemote(t *testing.T) {
 	if err := InitBare(ctx, bare); err != nil {
 		t.Fatal(err)
 	}
-	// Empty bare repo (no refs) — HEAD symref exists but target doesn't.
+	// Empty bare repo (no refs) - HEAD symref exists but target doesn't.
 	// ls-remote returns nothing for HEAD, so should fall back to "main".
 	run(t, src, "git", "remote", "add", "empty", bare)
 	branch := DefaultBranch(ctx, src, "empty")
@@ -450,7 +450,7 @@ func TestCurrentBranch(t *testing.T) {
 	dir := initTestRepo(t)
 	ctx := context.Background()
 
-	// default branch after init — could be main or master depending on git config
+	// default branch after init - could be main or master depending on git config
 	branch, err := CurrentBranch(ctx, dir)
 	if err != nil {
 		t.Fatalf("CurrentBranch failed: %v", err)
@@ -468,4 +468,9 @@ func TestCurrentBranch(t *testing.T) {
 	if branch != "feature" {
 		t.Fatalf("expected 'feature', got %q", branch)
 	}
+}
+
+// shellSingleQuote quotes value for use as one word in a /bin/sh script.
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }

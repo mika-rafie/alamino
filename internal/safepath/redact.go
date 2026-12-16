@@ -1,17 +1,14 @@
-// Package safepath keeps operator filesystem identity - home directory paths,
-// and run worktree paths (RedactWorktrees) - out of the text a caller passes
-// it.
+// Package safepath keeps the user's filesystem identity - home directory
+// paths, and run worktree paths (RedactWorktrees) - out of the text a caller
+// passes it.
 //
 // It guarantees nothing on its own about what alamino publishes: coverage
-// is exactly the set of publication boundaries that call it. Today that is the
-// pull request title and body (PRStep.buildPRContent) and the text files the
-// opt-in evidence branch publishes (evidence.Publish). Agent-authored commit
-// subjects, which reach the remote through the auto-fix commit path
-// (commitAgentFixes -> Commit.RenderFixMessage), are a separate surface with a
-// different rendering and are deliberately not covered.
+// is exactly the set of publication boundaries that call it. Text that leaves
+// the machine (a pull request title or body, a published log) is covered only
+// if the code that publishes it passes it through this package first.
 //
 // It is the path analogue of internal/safeurl: safeurl keeps credentials out of
-// published text, safepath keeps the operator's home directory out of it. Route
+// published text, safepath keeps the user's home directory out of it. Route
 // new publication surfaces through this package instead of adding a local
 // path-scrubbing helper, so there is one owner of the rules and one place a new
 // shape has to be taught.
@@ -38,7 +35,7 @@ import (
 const Placeholder = "~"
 
 // genericHomePattern matches the conventional home roots regardless of which
-// account the daemon runs as: /home/<user>, /Users/<user>, and their Windows
+// account the program runs as: /home/<user>, /Users/<user>, and their Windows
 // (C:\Users\<user>) and file:// URL spellings. Only the "<user>" segment is
 // consumed, so the rest of the path survives and the result still reads as a
 // path.
@@ -134,7 +131,7 @@ func addBothSeparatorSpellings(add func(string), home string) {
 // filepath.IsAbs, which answers only for the platform the binary was built
 // for. On Windows, filepath.IsAbs rejects a POSIX-rooted HOME - the spelling
 // Git Bash, MSYS2, and Cygwin set (/c/Users/<user>, /home/<user>) and the one
-// their captured output prints - so an IsAbs gate silently disables redaction
+// their captured output prints - so an IsAbs check silently disables redaction
 // for exactly the shell setup a Windows developer is most likely to run tests
 // under. A home this function rejects is a home that never gets redacted, so
 // it errs toward accepting.
@@ -237,7 +234,7 @@ func boundaryBefore(text string, i int, specific bool) bool {
 			return true
 		}
 		// Inside a URL that byte is the tail of the host or the previous path
-		// segment (https://host/evidence/home/<user>/x.log). Outside one, the
+		// segment (https://host/files/home/<user>/x.log). Outside one, the
 		// same shape is a different path the home is merely a suffix of
 		// (/opt/srv/<name>), so it stays a non-boundary.
 		return specific && insideURL(text, i)

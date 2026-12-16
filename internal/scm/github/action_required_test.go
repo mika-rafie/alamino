@@ -33,7 +33,7 @@ const heldWorkflowRun = `[{"total_count":1,"workflow_runs":[
 
 // A workflow run held for maintainer approval ran no jobs, so it is a wait on a
 // human rather than a verdict on the commit. Reporting it as a failing check
-// sends the CI step's auto-fix rounds after checks that never executed.
+// would blame the branch for checks that never executed.
 func TestGetChecksTreatsHeldWorkflowRunWithNoJobsAsAwaitingApproval(t *testing.T) {
 	t.Parallel()
 

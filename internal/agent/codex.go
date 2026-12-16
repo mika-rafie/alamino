@@ -22,7 +22,7 @@ type codexAgent struct {
 	bin       string
 	extraArgs []string
 	subprocessContext
-	// disableProjectSettings is the resolved, trusted-only opt-out. When true,
+	// disableProjectSettings is Options.DisableProjectSettings. When true,
 	// buildArgs suppresses codex's project-level settings/instructions surface.
 	disableProjectSettings bool
 }
@@ -36,19 +36,17 @@ func (a *codexAgent) SupportsSessionResume() bool { return true }
 
 func (a *codexAgent) ReportsAgentAttempts() bool { return true }
 
-// NeutralizesGateInstructions reports whether codex is currently launched with
-// the target repo's project-level settings/instructions suppressed. It is
-// meaningful only under the opt-out (disableProjectSettings): the gate only
-// consults it when the repo opted out. It is honest about the EFFECTIVE knob
-// value, not merely its presence - codex neutralizes iff the effective codex
-// `project_doc_max_bytes` is 0 (buildArgs appends `=0`, or the operator pinned
-// `=0` themselves). An operator override that re-enables the project doc
-// (`project_doc_max_bytes` > 0) defeats neutralization, so this returns false
-// and the gate fails closed rather than running with the captain-identity hazard
-// re-enabled. Verified empirically: with the project doc loaded codex adopts the
-// AGENTS.md identity; with project_doc_max_bytes=0 (plus --ignore-rules) it does
-// not.
-func (a *codexAgent) NeutralizesGateInstructions() bool {
+// SuppressesProjectInstructions reports whether codex is launched with the
+// repository's project-level settings/instructions suppressed. It is true only
+// with disableProjectSettings, and it is honest about the EFFECTIVE knob
+// value, not merely its presence: codex suppresses them iff the effective
+// codex `project_doc_max_bytes` is 0 (buildArgs appends `=0`, or the raw
+// arguments pin `=0` themselves). Raw arguments that re-enable the project doc
+// (`project_doc_max_bytes` > 0) defeat the suppression, so this returns false.
+// Verified empirically: with the project doc loaded codex adopts an identity
+// planted in AGENTS.md; with project_doc_max_bytes=0 (plus --ignore-rules) it
+// does not.
+func (a *codexAgent) SuppressesProjectInstructions() bool {
 	return a.disableProjectSettings && codexEffectiveProjectDocSuppressed(a.extraArgs)
 }
 
@@ -184,8 +182,8 @@ func (a *codexAgent) runOnce(ctx context.Context, opts RunOpts) (*Result, error)
 		res.SessionID = threadID
 		res.Resumed = resumeID != ""
 		// codex reports usage cumulatively across a resumed thread and does not
-		// surface cache-creation cost, so mark both so the pipeline records
-		// correct per-round deltas and an honest unknown for cache creation.
+		// surface cache-creation cost, so mark both: a caller can then compute
+		// per-invocation amounts and treat cache creation as unknown.
 		res.SessionUsageCumulative = true
 		m := metrics.metrics()
 		res.Metrics = &m
@@ -225,25 +223,26 @@ func (a *codexAgent) buildArgs(schemaPath, resumeID string) []string {
 	if resumeID == "" {
 		args = append(args, "--color", "never")
 	}
-	// Project-settings opt-out (trusted-only; see config.DisableProjectSettings):
-	// suppress codex's project-level settings/instructions so the target repo's
-	// AGENTS.md cannot install a fleet-captain identity on the gate agent. The
+	// With project settings disabled (Options.DisableProjectSettings),
+	// suppress codex's project-level settings/instructions so the repository's
+	// AGENTS.md cannot steer the agent. The
 	// full project surface codex loads from the checkout is the project doc
 	// (AGENTS.md) plus project execpolicy `.rules`; codex config itself is
 	// user-level ($CODEX_HOME), not project. Both knobs are global overrides
 	// accepted by `codex exec` AND `codex exec resume`, appended last so they
 	// never disturb codex's `[resume] <id> -` positionals:
 	//   - `-c project_doc_max_bytes=0` makes codex read zero bytes of AGENTS.md
-	//     (the identity-bearing surface). Skipped only when the operator pinned
-	//     their own project_doc_max_bytes (their choice wins; NeutralizesGate-
-	//     Instructions then fails closed if that value re-enables the doc).
+	//     (the instruction-bearing surface). Skipped only when the raw arguments
+	//     pin their own project_doc_max_bytes (that choice wins;
+	//     SuppressesProjectInstructions then reports false if the value
+	//     re-enables the doc).
 	//   - `--ignore-rules` drops project (and user) execpolicy `.rules` for full
-	//     project-settings coverage. It is functionally redundant under the gate's
-	//     --dangerously-bypass-approvals-and-sandbox (which bypasses execpolicy
-	//     anyway) but completes the contract and is robust to future sandbox
-	//     changes. Skipped only if the operator already passed it.
-	// When the repo did not opt out, none of this is added and codex loads
-	// AGENTS.md exactly as before (backward-compat for ordinary repos).
+	//     project-settings coverage. It is functionally redundant under the
+	//     default --dangerously-bypass-approvals-and-sandbox (which bypasses
+	//     execpolicy anyway) but completes the contract and is robust to future
+	//     sandbox changes. Skipped only if the raw arguments already pass it.
+	// Without the option, none of this is added and codex loads AGENTS.md as
+	// usual.
 	if a.disableProjectSettings {
 		if !codexUserSetProjectDocMaxBytes(a.extraArgs) {
 			args = append(args, "-c", "project_doc_max_bytes=0")
@@ -360,7 +359,7 @@ type codexUsage struct {
 // It captures the last agent_message text, the durable thread identity, and
 // accumulates token usage.
 // metrics, when non-nil, accumulates the bounded per-invocation activity
-// evidence (round-trips, tool calls + categories, subprocess wait time). It is
+// record (round-trips, tool calls + categories, subprocess wait time). It is
 // clocked by time.Now as events arrive, so a tool item's started->completed gap
 // is its real subprocess wall time.
 func parseCodexEvents(ctx context.Context, r io.Reader, onChunk func(string), usage *TokenUsage, lastMessage *string, resultReceived *bool, codexErr *string, threadID *string, metrics *codexMetricsAccumulator) error {

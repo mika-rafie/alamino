@@ -438,7 +438,7 @@ func TestParseClaudeEvents_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel immediately
 
-	// Create a reader that would block — but context cancellation should stop parsing
+	// Create a reader that would block - but context cancellation should stop parsing
 	events := `{"type":"assistant","message":{"usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text","text":"ok"}]}}
 `
 	var usage TokenUsage
@@ -495,9 +495,9 @@ func TestClaudeAgent_FinalizeResult_WithSchemaRequiresStructuredOutput(t *testin
 	}
 }
 
-func TestClaudeAgent_FinalizeResult_PassesIncompleteStructuredOutputToStep(t *testing.T) {
-	// Schema validation lives in the pipeline steps, which own their own
-	// output contracts (issue #703); the adapter only fails closed when a
+func TestClaudeAgent_FinalizeResult_PassesIncompleteStructuredOutputToCaller(t *testing.T) {
+	// Schema validation belongs to the caller, which owns its output
+	// contract (no-mistakes issue #703); the adapter only fails closed when a
 	// requested schema came back with no structured output at all. An
 	// incomplete-but-present payload must therefore pass through here so
 	// the step's fail-closed path, not a subprocess retry, handles it.
@@ -512,7 +512,7 @@ func TestClaudeAgent_FinalizeResult_PassesIncompleteStructuredOutputToStep(t *te
 			schema: json.RawMessage(`{"type":"object","properties":{"findings":{"type":"array"},"risk_level":{"type":"string"},"risk_rationale":{"type":"string"},"risk_scope":{"type":"string"}},"required":["findings","risk_level","risk_rationale","risk_scope"]}`),
 		},
 		{
-			name:   "test evidence fields",
+			name:   "test summary fields",
 			output: json.RawMessage(`{"findings":[],"summary":""}`),
 			schema: json.RawMessage(`{"type":"object","properties":{"findings":{"type":"array"},"summary":{"type":"string"},"tested":{"type":"array"},"testing_summary":{"type":"string"},"artifacts":{"type":"array"}},"required":["findings","summary","tested","testing_summary","artifacts"]}`),
 		},
@@ -562,11 +562,11 @@ func TestParseClaudeEvents_ResultCapturesRawEvent(t *testing.T) {
 }
 
 // TestClaudeAgent_BuildArgs_SuppressesProjectMemoryUnderOptOut locks in the
-// claude project-settings contract UNDER the trusted opt-out: load only
+// claude project-settings contract under DisableProjectSettings: load only
 // user-level settings/memory, never the target repo's project/local
 // CLAUDE.md/AGENTS.md or settings. Verified empirically: with project memory
-// loaded claude adopts the firstmate identity; with --setting-sources user it
-// does not.
+// loaded claude adopts the identity those files describe; with
+// --setting-sources user it does not.
 func TestClaudeAgent_BuildArgs_SuppressesProjectMemoryUnderOptOut(t *testing.T) {
 	ca := &claudeAgent{bin: "claude", disableProjectSettings: true}
 	args := ca.buildArgs(nil, "")
@@ -1016,7 +1016,7 @@ func TestClaudeAgent_NonzeroExitStillFailsWhenNativeChildrenMustComplete(t *test
 	}
 }
 
-// Issue #1659: a turn whose result is already on stdout must not idle until its
+// no-mistakes issue #1659: a turn whose result is already on stdout must not idle until its
 // budget while background work holds the session open. The 10s context stands
 // in for the step budget; the helper's background work outlasts it.
 func TestClaudeAgent_BackgroundWorkAfterResult(t *testing.T) {
@@ -1166,7 +1166,7 @@ func TestClaudeStdinHelper(t *testing.T) {
 		emitClaudeHelperResult()
 		return
 	case "result-background-result":
-		// Replays issue #1659's captured stream: a result, background work that
+		// Replays no-mistakes issue #1659's captured stream: a result, background work that
 		// holds the session open, a second result once that work ends, then EOF.
 		emitClaudeHelperResult()
 		time.Sleep(30 * time.Second)

@@ -103,16 +103,16 @@ func TestPiAgent_BuildArgs_OptOutPreservesNoContextFilesOptionValue(t *testing.T
 	}
 }
 
-func TestPiAgent_NeutralizesGateInstructions(t *testing.T) {
-	if NeutralizesGateInstructions(&piAgent{bin: "pi"}) {
-		t.Error("pi must not report neutralized without the opt-out")
+func TestPiAgent_SuppressesProjectInstructions(t *testing.T) {
+	if SuppressesProjectInstructions(&piAgent{bin: "pi"}) {
+		t.Error("pi must not report suppression without DisableProjectSettings")
 	}
-	if !NeutralizesGateInstructions(&piAgent{bin: "pi", disableProjectSettings: true}) {
-		t.Error("pi must report neutralized under the opt-out")
+	if !SuppressesProjectInstructions(&piAgent{bin: "pi", disableProjectSettings: true}) {
+		t.Error("pi must report suppression under DisableProjectSettings")
 	}
 }
 
-func TestNewWithOptions_PiCombinesNeutralizationAndRunEnvironment(t *testing.T) {
+func TestNewWithOptions_PiCombinesSuppressionAndRunEnvironment(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ambient-token")
 
 	created, err := NewWithOptions(types.AgentPi, "pi", nil, Options{
@@ -129,8 +129,8 @@ func TestNewWithOptions_PiCombinesNeutralizationAndRunEnvironment(t *testing.T) 
 	if !ok {
 		t.Fatalf("agent type = %T, want *piAgent", created)
 	}
-	if !pa.NeutralizesGateInstructions() {
-		t.Fatal("Pi lost project-instruction neutralization")
+	if !pa.SuppressesProjectInstructions() {
+		t.Fatal("Pi lost project-instruction suppression")
 	}
 
 	resolved := resolveAgentEnv(pa.gitSafeEnv("/work/dir"))
@@ -273,8 +273,8 @@ printf '%s\n' '{"type":"agent_end","messages":[]}'
 		t.Fatal("expected onChunk to receive streaming text")
 	}
 	// OnChunk must receive the incremental deltas, not cumulative state.
-	// Otherwise the TUI log buffer (which appends each chunk) duplicates
-	// the running prefix.
+	// Otherwise a live log that appends each chunk duplicates the running
+	// prefix.
 	wantChunks := []string{`{"ok`, `":true}`}
 	if len(chunks) != len(wantChunks) {
 		t.Fatalf("expected %d delta chunks, got %d: %v", len(wantChunks), len(chunks), chunks)
@@ -771,7 +771,7 @@ sleep 30
 // / tool_execution_update / tool_execution_end and toolcall_* assistant events,
 // and no text_delta at all until the very end. Every adapter forwards only
 // assistant prose to OnChunk, so for the whole tool-using stretch - which is
-// most of a fix round - the pipeline saw nothing and could not tell the agent
+// most of a coding run - the caller saw nothing and could not tell the agent
 // was alive. Subprocess byte liveness is that missing signal.
 func TestPiAgent_ToolOnlyStreamStillReportsSubprocessLiveness(t *testing.T) {
 	dir := t.TempDir()

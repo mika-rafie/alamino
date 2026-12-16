@@ -19,20 +19,18 @@ type Policy struct {
 	Backups  int
 }
 
-// Log bounds have one owner so lifecycle, managed dependency, and bootstrap
-// sinks cannot silently drift apart. Functions return values so callers cannot
-// mutate process-wide policy.
-func LifecyclePolicy() Policy {
-	return Policy{MaxBytes: 32 << 20, Backups: 3}
+// ProgramLogPolicy bounds the log each program writes about itself: the app's
+// log and the CLI's log. Bounds live here so the two cannot drift apart.
+func ProgramLogPolicy() Policy {
+	return Policy{MaxBytes: 8 << 20, Backups: 3}
 }
 
-func ManagedServerPolicy() Policy {
-	return Policy{MaxBytes: 16 << 20, Backups: 2}
-}
-
-func BootstrapPolicy() Policy {
-	return Policy{MaxBytes: 1 << 20, Backups: 2}
-}
+// Logs can quote what an agent printed, so the folder and every file in it are
+// readable by their owner only.
+const (
+	dirMode  = 0o700
+	fileMode = 0o600
+)
 
 // RotatingWriter is a concurrent-safe, byte-bounded writer. Rotation copies
 // the current file into the backup chain and truncates the current inode in
@@ -48,17 +46,23 @@ type RotatingWriter struct {
 }
 
 // Open opens path for append and immediately brings any pre-existing files
-// under policy. Directories are created with the project-standard mode.
+// under policy. The folder and the files are made readable by their owner only.
 func Open(path string, policy Policy) (*RotatingWriter, error) {
 	if err := validatePolicy(policy); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return nil, fmt.Errorf("create log directory: %w", err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("open log: %w", err)
+	}
+	// A log that already existed keeps the mode it was created with, so it is
+	// narrowed here.
+	if err := file.Chmod(fileMode); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("restrict log to its owner: %w", err)
 	}
 	w := &RotatingWriter{path: path, policy: policy, file: file}
 	if err := w.normalizeExistingLocked(); err != nil {
@@ -137,18 +141,6 @@ func (w *RotatingWriter) Close() error {
 	}
 	w.closed = true
 	return w.file.Close()
-}
-
-// RotateAtStartup bounds existing bootstrap/crash output, moves the latest
-// non-empty process output into retention, and leaves the current inode empty
-// for descriptors the service manager already opened.
-func RotateAtStartup(path string, policy Policy) error {
-	w, err := Open(path, policy)
-	if err != nil {
-		return err
-	}
-	defer w.Close()
-	return w.RotateNow()
 }
 
 func (w *RotatingWriter) rotateLocked() error {
@@ -269,7 +261,7 @@ func copySectionAtomic(src *os.File, offset, length int64, target string) error 
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(fileMode); err != nil {
 		return err
 	}
 	if _, err := io.CopyN(tmp, io.NewSectionReader(src, offset, length), length); err != nil {
@@ -286,7 +278,7 @@ func copySectionAtomic(src *os.File, offset, length int64, target string) error 
 }
 
 func trimFileTail(path string, maxBytes int64) error {
-	file, err := os.OpenFile(path, os.O_RDWR, 0o644)
+	file, err := os.OpenFile(path, os.O_RDWR, fileMode)
 	if os.IsNotExist(err) {
 		return nil
 	}

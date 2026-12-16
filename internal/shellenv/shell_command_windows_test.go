@@ -19,8 +19,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// consoleAllocationPolicyBuild is the first Windows build that honors the
-// manifest's consoleAllocationPolicy (Windows 11 24H2, Server 2025).
+// consoleAllocationPolicyBuild is the first Windows build that honors a
+// manifest's consoleAllocationPolicy and has AllocConsoleWithOptions
+// (Windows 11 24H2, Server 2025).
 const consoleAllocationPolicyBuild = 26100
 
 // TestIsTaskkillAlreadyGone pins down the locale-independent contract the
@@ -79,12 +80,16 @@ func TestConfigureCooperativeShellCommandCancelAllowsCleanup(t *testing.T) {
 	assertCooperativeCancelAllowsCleanup(t)
 }
 
-// Issue #1653: the shipped alamino.exe carries the manifest's
-// consoleAllocationPolicy=detached, which also overrides the CREATE_NEW_CONSOLE
-// the cooperative helper is started with. The real binary as helper must still
-// share a console with its target, or CTRL_BREAK never reaches the command and
-// cancellation force-kills it without its cleanup window. The test binary
-// carries no manifest, so only the real build shows this.
+// no-mistakes issue #1653: the real command-line program as helper must share a console
+// with its target, or CTRL_BREAK never reaches the command and cancellation
+// force-kills it without its cleanup window. The other tests use the test
+// binary as helper; this one builds cmd/alamino, whose main function answers
+// the helper call.
+//
+// cmd/alamino is a console program with no manifest, so it gets its console
+// from CREATE_NEW_CONSOLE on every build. The build-number skip below was
+// written for a binary whose manifest set consoleAllocationPolicy=detached;
+// nothing in the code under test needs it any more.
 func TestConfigureCooperativeShellCommandCancelAllowsCleanupWithShippedHelper(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds alamino.exe")
@@ -203,7 +208,7 @@ func TestWindowsCommandCancellationHelper(t *testing.T) {
 	}
 	if mode == "linger" {
 		// A child that is merely finishing when the leader exits: it stays in
-		// the job a moment longer, then leaves on its own (issue #1614).
+		// the job a moment longer, then leaves on its own (no-mistakes issue #1614).
 		ms, _ := strconv.Atoi(os.Getenv("ALAMINO_WINDOWS_COMMAND_LINGER_MS"))
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 		return
@@ -401,7 +406,7 @@ func TestShellCommandGroupActiveAcceptsCleanChildlessExit(t *testing.T) {
 // TestShellCommandGroupActiveRefusesChildAlivePastWindow keeps the check
 // fail-closed under the re-probe: a child the leader left running is probed
 // until the window ends, then refused - and the verdict names it so the
-// failure identifies the offending process (issue #1614).
+// failure identifies the offending process (no-mistakes issue #1614).
 func TestShellCommandGroupActiveRefusesChildAlivePastWindow(t *testing.T) {
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -463,7 +468,7 @@ func TestShellCommandGroupActiveRefusesChildAlivePastWindow(t *testing.T) {
 }
 
 // TestShellCommandGroupActiveAcceptsChildFinishingInsideWindow is the issue
-// #1614 regression on the job-object path: a child that is merely finishing
+// no-mistakes issue #1614 regression on the job-object path: a child that is merely finishing
 // when the leader exits leaves the job inside the settle window, so the
 // bounded re-probe accepts the leader's exit.
 func TestShellCommandGroupActiveAcceptsChildFinishingInsideWindow(t *testing.T) {

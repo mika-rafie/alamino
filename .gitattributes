@@ -1,7 +1,8 @@
-skills/alamino/SKILL.md text eol=lf
-# These acceptance fixtures compare rendered PR sections byte for byte.
-internal/pipeline/steps/testdata/evidence_links/mr1016/* text eol=lf
-# The manifest's bytes are embedded verbatim into the committed resource
-# objects, so a CRLF checkout would make `make winres-check` report drift.
-internal/winres/alamino.exe.manifest text eol=lf
-cmd/alamino/*.syso binary
+# Every text file is checked out with LF line endings on every system.
+# Templates and embedded files are read byte for byte, and gofmt reports a
+# file with CRLF endings as unformatted.
+* text=auto eol=lf
+
+*.png binary
+*.icns binary
+*.ico binary

@@ -24,15 +24,15 @@ type acpxAgent struct {
 	// model is the harness-neutral model pin resolved by internal/agentcfg.
 	// alamino never speaks ACP itself, so acpx's own --model is the only
 	// mechanism that reaches the target agent; empty leaves the target on its
-	// configured default, exactly as before the common layer existed.
+	// configured default.
 	model string
-	// disableProjectSettings is the resolved, trusted-only opt-out. For the omp
-	// target it switches the launch to a neutralized `omp acp` command (see
-	// ompgate.go); other targets ignore it and are refused by
-	// EnsureGateNeutralized when the opt-out is on.
+	// disableProjectSettings is Options.DisableProjectSettings. For the omp
+	// target it switches the launch to an `omp acp` command that suppresses
+	// the repository's instructions (see omp_project_settings.go); other
+	// targets ignore it and report false from SuppressesProjectInstructions.
 	disableProjectSettings bool
-	// overlayOnce guards a single lazy write of the omp neutralization overlay;
-	// overlayPath/overlayErr carry its result across resumed invocations.
+	// overlayOnce guards a single lazy write of the omp suppression overlay;
+	// overlayPath/overlayErr carry its result across invocations.
 	overlayOnce sync.Once
 	overlayPath string
 	overlayErr  error
@@ -43,12 +43,12 @@ func (a *acpxAgent) Name() string { return "acp:" + a.target }
 
 func (a *acpxAgent) ReportsAgentAttempts() bool { return true }
 
-// NeutralizesGateInstructions reports whether this acpx invocation launches its
-// target with the target repository's project instructions neutralized. Only
-// the omp target under the trusted opt-out (and only its default launch)
-// qualifies; see neutralizesOMPGate.
-func (a *acpxAgent) NeutralizesGateInstructions() bool {
-	return neutralizesOMPGate(a.target, a.rawCommand, a.disableProjectSettings)
+// SuppressesProjectInstructions reports whether this acpx invocation launches
+// its target with the repository's project instructions suppressed. Only the
+// omp target with project settings disabled (and only its default launch)
+// qualifies; see ompSuppressesProjectInstructions.
+func (a *acpxAgent) SuppressesProjectInstructions() bool {
+	return ompSuppressesProjectInstructions(a.target, a.rawCommand, a.disableProjectSettings)
 }
 
 func (a *acpxAgent) Run(ctx context.Context, opts RunOpts) (*Result, error) {
@@ -64,7 +64,7 @@ func (a *acpxAgent) runOnce(ctx context.Context, opts RunOpts) (*Result, error) 
 	}
 	rawCommand, err := a.resolveRawCommand()
 	if err != nil {
-		return nil, fmt.Errorf("acpx omp gate neutralization: %w", err)
+		return nil, fmt.Errorf("acpx omp project-instruction suppression: %w", err)
 	}
 	args := a.buildArgs(rawCommand, opts)
 	cmd := exec.CommandContext(ctx, a.bin, args...)
@@ -139,20 +139,20 @@ func (a *acpxAgent) Close() error {
 }
 
 // resolveRawCommand returns the acpx --agent raw command for this invocation.
-// For a neutralized omp gate run it lazily writes the suppression overlay once
-// and returns the neutralized `omp acp` command; otherwise it returns the
-// configured raw command unchanged.
+// For an omp run with project settings disabled it lazily writes the
+// suppression overlay once and returns the suppressed `omp acp` command;
+// otherwise it returns the configured raw command unchanged.
 func (a *acpxAgent) resolveRawCommand() (string, error) {
-	if !a.NeutralizesGateInstructions() {
+	if !a.SuppressesProjectInstructions() {
 		return a.rawCommand, nil
 	}
 	a.overlayOnce.Do(func() {
-		a.overlayPath, a.overlayErr = writeOMPGateOverlay()
+		a.overlayPath, a.overlayErr = writeOMPSuppressionOverlay()
 	})
 	if a.overlayErr != nil {
 		return "", a.overlayErr
 	}
-	return ompNeutralizedACPCommand(a.overlayPath), nil
+	return ompSuppressedACPCommand(a.overlayPath), nil
 }
 
 func (a *acpxAgent) buildArgs(rawCommand string, opts RunOpts) []string {

@@ -54,7 +54,7 @@ const terminateGrace = 3 * time.Second
 // parser.
 //
 // Apply this to every long-lived subprocess alamino spawns on behalf of a
-// cancellable step/agent invocation.
+// cancellable agent run or command.
 func ConfigureShellCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Install the WaitDelay backstop unless the caller picked one explicitly
@@ -101,9 +101,10 @@ func StartShellCommand(cmd *exec.Cmd) error {
 		return err
 	}
 	// The parent raises the child's score (inherited by grandchildren) so a later
-	// cgroup OOM prefers this step over the daemon. Linux only; a no-op elsewhere.
+	// cgroup OOM prefers this child over alamino itself. Linux only; a no-op
+	// elsewhere.
 	if cmd.Process != nil {
-		RaiseStepOOMScore(cmd.Process.Pid)
+		RaiseOOMScore(cmd.Process.Pid)
 	}
 	return nil
 }
@@ -119,10 +120,8 @@ func StartShellCommand(cmd *exec.Cmd) error {
 // can outlive the leader. On a normal exit nothing signals the group, so those
 // grandchildren reparent to init and keep running (and keep their memory). They
 // accumulate across runs until the host is out of memory, at which point the OS
-// OOM-killer reaps processes - including the daemon - with an uncatchable
-// SIGKILL, surfacing as "daemon crashed during execution". Reaping the group on
-// every exit path closes that leak so the test step can never take the daemon
-// down.
+// OOM-killer reaps processes - including alamino itself - with an uncatchable
+// SIGKILL. Reaping the group on every exit path closes that leak.
 //
 // It is safe to call unconditionally after Wait: the group persists only while
 // a member is alive, so when the leader exited cleanly with no survivors the
@@ -151,7 +150,7 @@ func TerminateShellCommandGroup(cmd *exec.Cmd) {
 // ShellCommandGroupActive reports whether the process group led by cmd still
 // holds a live member after the leader's Wait returned. The group is re-probed
 // on a fixed cadence until window elapses: a member that was merely finishing
-// when the leader exited (issue #1614) gets the window to leave the group, and
+// when the leader exited (no-mistakes issue #1614) gets the window to leave the group, and
 // only a member still live past the deadline makes the verdict active. The
 // returned detail names up to groupMemberReportLimit members seen on the last
 // good probe so the caller's error can identify what refused to exit; it is
@@ -288,9 +287,9 @@ func groupGoneWithin(pgid int, window time.Duration) bool {
 // foreground process group before it runs anything, and a Setpgid child of a
 // foreground process never is, so zsh stops itself with SIGTTIN and the probe
 // sits there until the timeout kills it. That is exactly what happens when
-// `daemon run` is started from a terminal. A session of its own has no
+// the program is started from a terminal. A session of its own has no
 // controlling terminal, which is the condition the probe already works under
-// as a launchd/systemd service. Setsid also makes the child its own process
+// when the program is started without one. Setsid also makes the child its own process
 // group leader (pgid == pid), so TerminateShellCommandGroup still reaps the
 // whole tree; Setpgid must not be combined with it because setpgid(2) fails
 // for a session leader.

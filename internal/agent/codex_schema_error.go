@@ -6,12 +6,12 @@ import (
 )
 
 // A provider rejecting the request's schema cannot be repaired by retrying the
-// analyzer or by parsing an unconstrained response. Keep the original error for
-// diagnostics, but make the route incompatibility and next action explicit.
+// same request or by parsing an unconstrained response. Keep the original error
+// for diagnostics, but make the incompatibility and next action explicit.
 type codexSchemaIncompatibility struct{ err error }
 
 func (e *codexSchemaIncompatibility) Error() string {
-	return "codex structured-output incompatibility: the configured provider does not accept the structured-output schema sent via --output-schema; select a compatible Codex profile/model or configure a different agent route, then rerun the pipeline so review can complete: " + e.err.Error()
+	return "codex structured-output incompatibility: the configured provider does not accept the structured-output schema sent via --output-schema; select a compatible Codex profile/model or use a different agent, then run again: " + e.err.Error()
 }
 
 func (e *codexSchemaIncompatibility) Unwrap() error             { return e.err }
@@ -31,7 +31,7 @@ func codexRejectsOutputSchema(detail string) bool {
 	// Codex may prefix the provider body with an HTTP status and append a URL
 	// or other diagnostics. Decode the envelope without requiring those suffixes
 	// to be JSON. Classification uses provider fields rather than model names or
-	// the particular array/type diagnostic reported in issue #1207.
+	// the particular array/type diagnostic reported in no-mistakes issue #1207.
 	start := strings.IndexByte(detail, '{')
 	if start < 0 {
 		return false

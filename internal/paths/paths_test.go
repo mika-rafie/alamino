@@ -3,73 +3,53 @@ package paths
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 )
 
-func TestWithRoot(t *testing.T) {
-	root := filepath.Join("tmp", "alamino-test")
+func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "home")
 	p := WithRoot(root)
 
-	if got := p.Root(); got != root {
-		t.Errorf("Root() = %q, want %q", got, root)
+	if p.Root() != root {
+		t.Errorf("Root() = %q, want %q", p.Root(), root)
 	}
-	if got := p.DB(); got != filepath.Join(root, "state.sqlite") {
-		t.Errorf("DB() = %q, want %q", got, filepath.Join(root, "state.sqlite"))
-	}
-	if got := p.Socket(); got != filepath.Join(root, "socket") {
-		t.Errorf("Socket() = %q, want %q", got, filepath.Join(root, "socket"))
-	}
-	if got := p.PIDFile(); got != filepath.Join(root, "daemon.pid") {
-		t.Errorf("PIDFile() = %q, want %q", got, filepath.Join(root, "daemon.pid"))
-	}
-	if got := p.ConfigFile(); got != filepath.Join(root, "config.yaml") {
-		t.Errorf("ConfigFile() = %q, want %q", got, filepath.Join(root, "config.yaml"))
+	for name, got := range map[string]string{
+		"DB":            p.DB(),
+		"ClonesDir":     p.ClonesDir(),
+		"CloneDir":      p.CloneDir("project1"),
+		"CardsDir":      p.CardsDir(),
+		"CardDir":       p.CardDir("card1"),
+		"LogsDir":       p.LogsDir(),
+		"CLILog":        p.CLILog(),
+		"AppLog":        p.AppLog(),
+		"ServerPIDsDir": p.ServerPIDsDir(),
+	} {
+		if !Contains(root, got) || got == root {
+			t.Errorf("%s = %q, want a path below %q", name, got, root)
+		}
 	}
 }
 
-func TestRepoPaths(t *testing.T) {
-	root := filepath.Join("tmp", "alamino-test")
-	p := WithRoot(root)
-
-	if got := p.ReposDir(); got != filepath.Join(root, "repos") {
-		t.Errorf("ReposDir() = %q", got)
-	}
-	if got := p.RepoDir("abc123"); got != filepath.Join(root, "repos", "abc123.git") {
-		t.Errorf("RepoDir() = %q", got)
+// The push gate this app replaced kept its state in state.sqlite under the
+// same home. The app must never open that file.
+func TestDBIsNotTheOldGateDatabase(t *testing.T) {
+	p := WithRoot(t.TempDir())
+	if got := filepath.Base(p.DB()); got == "state.sqlite" {
+		t.Errorf("DB() = %q, which is the old gate's database", got)
 	}
 }
 
-func TestWorktreePaths(t *testing.T) {
-	root := filepath.Join("tmp", "alamino-test")
-	p := WithRoot(root)
-
-	if got := p.WorktreesDir(); got != filepath.Join(root, "worktrees") {
-		t.Errorf("WorktreesDir() = %q", got)
+func TestCloneAndCardPathsAreKeyedByID(t *testing.T) {
+	p := WithRoot("/home")
+	if got, want := p.CloneDir("abc"), filepath.Join("/home", "clones", "abc.git"); got != want {
+		t.Errorf("CloneDir = %q, want %q", got, want)
 	}
-	if got := p.WorktreeDir("repo1", "run1"); got != filepath.Join(root, "worktrees", "repo1", "run1") {
-		t.Errorf("WorktreeDir() = %q", got)
+	if got, want := p.CardDir("card9"), filepath.Join("/home", "cards", "card9"); got != want {
+		t.Errorf("CardDir = %q, want %q", got, want)
 	}
-}
-
-func TestLogPaths(t *testing.T) {
-	root := filepath.Join("tmp", "alamino-test")
-	p := WithRoot(root)
-
-	if got := p.LogsDir(); got != filepath.Join(root, "logs") {
-		t.Errorf("LogsDir() = %q", got)
-	}
-	if got := p.RunLogDir("run1"); got != filepath.Join(root, "logs", "run1") {
-		t.Errorf("RunLogDir() = %q", got)
-	}
-	if got := p.DaemonLog(); got != filepath.Join(root, "logs", "daemon.log") {
-		t.Errorf("DaemonLog() = %q", got)
-	}
-	if got := p.DaemonBootstrapLog(); got != filepath.Join(root, "logs", "daemon-bootstrap.log") {
-		t.Errorf("DaemonBootstrapLog() = %q", got)
-	}
-	if got := p.ManagedServerLog(); got != filepath.Join(root, "logs", "managed-server.log") {
-		t.Errorf("ManagedServerLog() = %q", got)
+	if p.CardDir("a") == p.CardDir("b") {
+		t.Error("two cards share one worktree directory")
 	}
 }
 
@@ -90,8 +70,7 @@ func TestNewRejectsDefaultRootInTests(t *testing.T) {
 	t.Setenv("ALAMINO_HOME", "")
 	t.Setenv("ALAMINO_ALLOW_DEFAULT_ROOT_IN_TESTS", "")
 
-	_, err := New()
-	if err == nil {
+	if _, err := New(); err == nil {
 		t.Fatal("New() should reject the default root under go test")
 	}
 }
@@ -105,94 +84,31 @@ func TestNewDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
-	want := filepath.Join(home, ".alamino")
-	if p.Root() != want {
+	if want := filepath.Join(home, ".alamino"); p.Root() != want {
 		t.Errorf("Root() = %q, want %q", p.Root(), want)
 	}
 }
 
-func TestEnsureDirs(t *testing.T) {
-	dir := t.TempDir()
-	p := WithRoot(filepath.Join(dir, "nm"))
-
+func TestEnsureDirsCreatesOwnerOnlyDirectories(t *testing.T) {
+	p := WithRoot(filepath.Join(t.TempDir(), "home"))
 	if err := p.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
-
-	for _, d := range []string{p.Root(), p.ReposDir(), p.WorktreesDir(), p.LogsDir(), p.ServerPIDsDir()} {
-		info, err := os.Stat(d)
+	for _, dir := range []string{p.Root(), p.ClonesDir(), p.CardsDir(), p.LogsDir(), p.ServerPIDsDir()} {
+		info, err := os.Stat(dir)
 		if err != nil {
-			t.Errorf("expected dir %q to exist: %v", d, err)
-			continue
+			t.Fatalf("%s was not created: %v", dir, err)
 		}
 		if !info.IsDir() {
-			t.Errorf("expected %q to be a directory", d)
+			t.Errorf("%s is not a directory", dir)
+		}
+		// Windows does not report Unix permission bits.
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+			t.Errorf("%s has mode %o, want 700", dir, info.Mode().Perm())
 		}
 	}
-}
-
-// TestForGate covers the routing contract the managed receive hooks depend on:
-// the daemon root that owns a gate is derivable from the gate's own path, so a
-// hook helper never has to trust an ALAMINO_HOME that git did not set.
-func TestForGate(t *testing.T) {
-	tests := []struct {
-		name string
-		gate string
-		want string
-	}{
-		{name: "ordinary root", gate: filepath.Join("/srv", "nm", "repos", "abc123.git"), want: filepath.Join("/srv", "nm")},
-		{name: "default-shaped root", gate: filepath.Join("/home", "u", ".alamino", "repos", "abc123.git"), want: filepath.Join("/home", "u", ".alamino")},
-		// A gate directly under the filesystem root still has an owning root
-		// ("/"), which a suffix-trimming derivation would flatten to empty and
-		// then reject, refusing every push to that home.
-		{name: "filesystem root as home", gate: filepath.FromSlash("/repos/abc123.git"), want: string(filepath.Separator)},
-		{name: "trailing separator", gate: filepath.Join("/srv", "nm", "repos", "abc123.git") + string(filepath.Separator), want: filepath.Join("/srv", "nm")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, err := ForGate(tt.gate)
-			if err != nil {
-				t.Fatalf("ForGate(%q) error = %v", tt.gate, err)
-			}
-			if p.Root() != tt.want {
-				t.Fatalf("ForGate(%q).Root() = %q, want %q", tt.gate, p.Root(), tt.want)
-			}
-			if got := p.RepoDir("abc123"); filepath.Clean(got) != filepath.Clean(filepath.Join(tt.want, "repos", "abc123.git")) {
-				t.Fatalf("round trip RepoDir = %q", got)
-			}
-		})
-	}
-}
-
-// TestForGateRefusesPathsThatAreNotManagedGates: the helper must fail rather
-// than fall back to the default root, so a caller holding an unexpected path
-// refuses the push instead of routing it to a daemon that does not own it.
-func TestForGateRefusesPathsThatAreNotManagedGates(t *testing.T) {
-	for _, gate := range []string{
-		filepath.Join("/srv", "nm", "repos", "abc123"),
-		filepath.Join("/srv", "nm", "worktrees", "abc123.git"),
-		filepath.Join("/srv", "abc123.git"),
-		"",
-	} {
-		if p, err := ForGate(gate); err == nil {
-			t.Fatalf("ForGate(%q) = %q, want an error", gate, p.Root())
-		} else if !strings.Contains(err.Error(), "cannot derive the gate home") {
-			t.Fatalf("ForGate(%q) error = %v, want it to name the cause", gate, err)
-		}
-	}
-}
-
-// TestForGateIgnoresAmbientNMHome is the regression proper: the hook helpers
-// resolve their root from the gate, so an ALAMINO_HOME naming a different root - the
-// state a push from an ordinary shell used to produce - cannot retarget them.
-func TestForGateIgnoresAmbientNMHome(t *testing.T) {
-	t.Setenv("ALAMINO_HOME", filepath.Join("/some", "other", "root"))
-	gate := filepath.Join("/srv", "nm", "repos", "abc123.git")
-	p, err := ForGate(gate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join("/srv", "nm"); p.Root() != want {
-		t.Fatalf("ForGate root = %q, want %q - an exported ALAMINO_HOME must not choose the owning daemon", p.Root(), want)
+	// A second call on an existing home is not an error.
+	if err := p.EnsureDirs(); err != nil {
+		t.Errorf("second EnsureDirs: %v", err)
 	}
 }

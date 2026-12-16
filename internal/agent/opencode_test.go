@@ -23,7 +23,7 @@ func TestOpencodeAgent_CloseWithoutServer(t *testing.T) {
 
 // TestOpencodeAgent_FullFlow tests the full session lifecycle using a mock HTTP server.
 func TestOpencodeAgent_FullFlow(t *testing.T) {
-	prompt := ExecutionContextPromptSection(t.TempDir())
+	prompt := deliveryTestPrompt(t.TempDir())
 	calledPaths := make(map[string]bool)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calledPaths[r.Method+" "+r.URL.Path] = true
@@ -52,9 +52,9 @@ func TestOpencodeAgent_FullFlow(t *testing.T) {
 				t.Error(err)
 			}
 			if len(body.Parts) != 1 || !strings.Contains(body.Parts[0].Text, prompt) {
-				t.Error("OpenCode did not receive the complete execution context")
+				t.Error("OpenCode did not receive the complete prompt")
 			} else {
-				assertBackingGitPrompt(t, body.Parts[0].Text)
+				assertDeliveredPrompt(t, body.Parts[0].Text)
 			}
 			// Return message response with structured output
 			fmt.Fprint(w, `{"info":{"id":"msg1","role":"assistant","structured":{"success":true,"summary":"all good"},"tokens":{"input":100,"output":50}},"parts":[{"type":"text","text":"{\"success\":true,\"summary\":\"all good\"}"}]}`)
@@ -833,7 +833,7 @@ func TestThinkingToolChoiceConflictClassification(t *testing.T) {
 		{name: "canonical provider wording", text: `Thinking may not be enabled when tool_choice forces tool use.`, want: true},
 		{name: "issue wording", text: `thinking mode can't be combined with a forced tool_choice`, want: true},
 		{name: "reasoning variant", text: `Required tool choice cannot be combined with reasoning`, want: true},
-		// Review findings F1 and F2 on the #965 change: an only-auto verdict
+		// Review findings F1 and F2 on the no-mistakes issue #965 change: an only-auto verdict
 		// that names thinking is this conditional conflict, not a blanket
 		// gateway restriction, even with no relational verb to match on.
 		{name: "must be auto when thinking is enabled", text: `tool_choice must be auto when thinking is enabled`, want: true},
@@ -883,7 +883,7 @@ func TestForcedToolChoiceUnsupportedClassification(t *testing.T) {
 		{name: "429 rate limit is not a rejection", text: `429 Too Many Requests: rate-limit exceeded, retry later`, want: false},
 		{name: "generic 500 is not a rejection", text: `internal server error (status 500)`, want: false},
 		{name: "mere mention without a verdict", text: `tool_choice is required for structured output`, want: false},
-		// Review findings F1 and F2 on the #965 change: these name a thinking
+		// Review findings F1 and F2 on the no-mistakes issue #965 change: these name a thinking
 		// mode, so they are thinking conflicts even though the thinking
 		// patterns miss them for want of a relational verb. The blanket
 		// detector must decline them rather than misreport the cause.
@@ -894,7 +894,7 @@ func TestForcedToolChoiceUnsupportedClassification(t *testing.T) {
 		// A blanket rejection in one sentence still matches when an adjacent
 		// sentence happens to mention thinking.
 		{name: "blanket rejection beside an unrelated thinking sentence", text: `only "auto" is supported for "tool_choice". Thinking is configured per request.`, want: true},
-		// Gate finding review-1: the dead [^.] guard let the token and the
+		// Regression: the dead [^.] guard let the token and the
 		// verdict sit in different clauses of one sentence. Both of these
 		// matched before that guard was replaced.
 		{name: "only auto scaling in a later clause", text: `tool_choice is restricted, and only auto scaling is enabled`, want: false},

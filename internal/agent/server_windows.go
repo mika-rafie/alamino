@@ -10,7 +10,7 @@ import (
 
 // configureManagedServerCmd suppresses the visible console window Windows would
 // otherwise allocate for a managed agent server (opencode, rovodev) spawned
-// from the console-less daemon. See issue #287.
+// from a process that has no console. See no-mistakes issue #287.
 func configureManagedServerCmd(cmd *exec.Cmd) { winproc.Harden(cmd) }
 
 func signalManagedProcess(cmd *exec.Cmd, force bool) error {

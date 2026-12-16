@@ -421,7 +421,7 @@ func TestRovodevAgent_CloseWithoutServer(t *testing.T) {
 
 // TestRovodevAgent_FullFlow tests the full session lifecycle using a mock HTTP server.
 func TestRovodevAgent_FullFlow(t *testing.T) {
-	prompt := ExecutionContextPromptSection(t.TempDir())
+	prompt := deliveryTestPrompt(t.TempDir())
 	step := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -445,9 +445,9 @@ func TestRovodevAgent_FullFlow(t *testing.T) {
 				t.Error(err)
 			}
 			if body.Message != prompt {
-				t.Error("RovoDev did not receive the complete execution context")
+				t.Error("RovoDev did not receive the complete prompt")
 			}
-			assertBackingGitPrompt(t, body.Message)
+			assertDeliveredPrompt(t, body.Message)
 			if r.Header.Get("x-session-id") != "test-session-123" {
 				t.Error("expected x-session-id header")
 			}

@@ -122,7 +122,7 @@ func TestDiffHead(t *testing.T) {
 	dir := initTestRepo(t)
 	ctx := context.Background()
 
-	// No changes — should be empty
+	// No changes - should be empty
 	diff, err := DiffHead(ctx, dir)
 	if err != nil {
 		t.Fatalf("DiffHead (clean) failed: %v", err)

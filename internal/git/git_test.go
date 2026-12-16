@@ -24,10 +24,21 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// Agent harnesses inject git config (e.g. safe.bareRepository=explicit)
-	// via GIT_CONFIG_COUNT/KEY_n/VALUE_n; tests that need it re-set it with
-	// t.Setenv (issue #362).
-	if err := os.Unsetenv("GIT_CONFIG_COUNT"); err != nil {
-		panic(err)
+	// via GIT_CONFIG_COUNT/KEY_n/VALUE_n (no-mistakes issue #362), and a test run started
+	// from a git hook or `git rebase --exec` inherits GIT_DIR, the index and
+	// the identity variables. Git reads all of these ahead of any config file,
+	// so they are cleared for the whole test process. A test that needs one
+	// sets it with t.Setenv.
+	for _, key := range []string{
+		"GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX",
+		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
+	} {
+		if err := os.Unsetenv(key); err != nil {
+			panic(err)
+		}
 	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
@@ -168,7 +179,7 @@ func TestCopyLocalUserIdentityIgnoresUnreadableSiblingMetadata(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			src := initTestRepo(t)
-			bare := filepath.Join(t.TempDir(), "gate.git")
+			bare := filepath.Join(t.TempDir(), "clone.git")
 			if err := InitBare(ctx, bare); err != nil {
 				t.Fatal(err)
 			}
@@ -453,7 +464,7 @@ func TestIsDetachedHEADWhenDetached(t *testing.T) {
 
 // setSafeBareRepositoryExplicit injects the git config used by agent
 // harnesses (e.g. Claude Code) and hardened CI environments, which forbids
-// cwd-based discovery of bare repositories (issue #362).
+// cwd-based discovery of bare repositories (no-mistakes issue #362).
 func setSafeBareRepositoryExplicit(t *testing.T) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_COUNT", "1")
@@ -465,7 +476,7 @@ func TestRunOnBareRepoUnderSafeBareRepositoryExplicit(t *testing.T) {
 	setSafeBareRepositoryExplicit(t)
 	ctx := context.Background()
 
-	bare := filepath.Join(t.TempDir(), "gate.git")
+	bare := filepath.Join(t.TempDir(), "clone.git")
 	if err := InitBare(ctx, bare); err != nil {
 		t.Fatalf("init bare: %v", err)
 	}
@@ -493,7 +504,7 @@ func TestWorktreeAddRemoveOnBareRepoUnderSafeBareRepositoryExplicit(t *testing.T
 	ctx := context.Background()
 
 	work := initTestRepo(t)
-	bare := filepath.Join(t.TempDir(), "gate.git")
+	bare := filepath.Join(t.TempDir(), "clone.git")
 	if err := InitBare(ctx, bare); err != nil {
 		t.Fatalf("init bare: %v", err)
 	}

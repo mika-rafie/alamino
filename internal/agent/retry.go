@@ -226,8 +226,8 @@ var terminalNeedles = []struct {
 }{
 	// Every terminal needle is a quota-exhaustion shape: a spent
 	// subscription is the only failure a retry inside this agent can never
-	// fix. IsQuotaExhaustionError reuses exactly these so the quota-aware
-	// switch never invents a second string list.
+	// fix. IsQuotaExhaustionError reuses exactly these, so there is one
+	// string list.
 	{"freeusagelimit", "free usage limit"},
 	{"free usage limit", "free usage limit"},
 	{"free_usage_limit", "free usage limit"},
@@ -321,9 +321,9 @@ func isTerminalRetryError(msg string) bool {
 // IsQuotaExhaustionError reports whether an error is a recognised
 // subscription-quota exhaustion: the same terminal needle set the retry
 // layer has always classified (free usage limit, insufficient quota, quota
-// exceeded/exhausted) plus claude's typed usage-limit response. Only these
-// concrete shapes may trigger the quota-aware mid-run switch - transient
-// overload, unavailability, and parse failures never do.
+// exceeded/exhausted) plus claude's typed usage-limit response. Transient
+// overload, unavailability, and parse failures are never reported as quota
+// exhaustion.
 func IsQuotaExhaustionError(err error) bool {
 	if err == nil || IsStructuredOutputRejected(err) {
 		return false

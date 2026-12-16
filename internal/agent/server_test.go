@@ -104,7 +104,7 @@ func TestWaitForHealth_TimesOut(t *testing.T) {
 	defer func() { _ = cmd.Process.Kill() }()
 
 	// Port 1 has nothing listening, so health probes fail with connection
-	// refused but the process never exits — exercising the deadline path.
+	// refused but the process never exits - exercising the deadline path.
 	srv := &managedServer{cmd: cmd, port: 1, exited: make(chan struct{}), healthTimeout: 100 * time.Millisecond}
 	go func() {
 		srv.waitErr = cmd.Wait()
@@ -222,8 +222,8 @@ func TestStartServerWithPort_RemovesPIDFileOnEarlyExit(t *testing.T) {
 	}
 
 	pidsDir := t.TempDir()
-	SetServerPIDsDir(pidsDir)
-	t.Cleanup(func() { SetServerPIDsDir("") })
+	SetServerPIDsDir(pidsDir, "test")
+	t.Cleanup(func() { SetServerPIDsDir("", "") })
 
 	srv, err := startServerWithPort(context.Background(), "test", bin, nil, t.TempDir(), "/healthcheck", 1, runenv.Overlay{})
 	if err == nil {
@@ -254,8 +254,8 @@ func TestManagedServerShutdown_RemovesPIDFile(t *testing.T) {
 	}
 
 	pidsDir := t.TempDir()
-	SetServerPIDsDir(pidsDir)
-	t.Cleanup(func() { SetServerPIDsDir("") })
+	SetServerPIDsDir(pidsDir, "test")
+	t.Cleanup(func() { SetServerPIDsDir("", "") })
 
 	cmd := exec.Command(sh, "-c", "sleep 30")
 	configureManagedServerCmd(cmd)

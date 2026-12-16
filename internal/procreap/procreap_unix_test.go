@@ -18,12 +18,12 @@ import (
 
 // TestSweepReapsSetsidEscapeeThatProcessGroupTeardownCannotReach is the
 // end-to-end reproduction of the leak this package exists for, with real
-// processes. A pipeline child calls setsid(2), leaving the process group
+// processes. A run's child calls setsid(2), leaving the process group
 // alamino isolated it in; the group teardown that runs on every exit path
 // then cannot reach it, and once its parent exits it can reparent to init or a
 // process subreaper and run forever. The test asserts both halves: the escapee
-// genuinely survives the group teardown, and the worktree-scoped sweep - the
-// one the daemon runs when a run's goroutine finishes - terminates it.
+// genuinely survives the group teardown, and the worktree-scoped sweep
+// terminates it.
 func TestSweepReapsSetsidEscapeeThatProcessGroupTeardownCannotReach(t *testing.T) {
 	requireCWDLookup(t)
 	root, wt := newFakeWorktree(t)
@@ -44,9 +44,9 @@ func TestSweepReapsSetsidEscapeeThatProcessGroupTeardownCannotReach(t *testing.T
 	}
 }
 
-// TestSweepReapsStaleOrphanFromDaemonStartupShape exercises the unscoped call
-// the daemon makes on startup - the path that has to clean up after a
-// predecessor daemon that died without ever running its own teardown.
+// TestSweepReapsStaleOrphanFromDaemonStartupShape exercises the unscoped
+// call a program makes at startup - the path that has to clean up after a
+// predecessor process that died without ever running its own teardown.
 func TestSweepReapsStaleOrphanFromDaemonStartupShape(t *testing.T) {
 	requireCWDLookup(t)
 	root, wt := newFakeWorktree(t)
@@ -94,9 +94,9 @@ func TestProcReapHelper(t *testing.T) {
 		_, _ = os.Stdout.WriteString("escaped pid " + strconv.Itoa(child.Process.Pid) + "\n")
 		os.Exit(0)
 	case "escaped":
-		// Leaving the session takes this process out of every group the
-		// pipeline could signal, which is exactly what a daemonizing worker
-		// script or an agent's sandboxed tool runner does.
+		// Leaving the session takes this process out of every group its
+		// launcher could signal, which is exactly what a worker script that
+		// detaches itself or an agent's sandboxed tool runner does.
 		if _, err := syscall.Setsid(); err != nil {
 			os.Exit(4)
 		}
@@ -179,7 +179,7 @@ func newFakeWorktree(t *testing.T) (root, worktree string) {
 
 // startEscapeeUnderLeader runs a leader in its own process group, has it spawn
 // a setsid child standing in the worktree, then tears the leader's group down
-// exactly the way the pipeline does. The returned pid is what survived.
+// exactly the way internal/shellenv does. The returned pid is what survived.
 func startEscapeeUnderLeader(t *testing.T, worktree string) int {
 	t.Helper()
 	ready := filepath.Join(t.TempDir(), "escaped.ready")

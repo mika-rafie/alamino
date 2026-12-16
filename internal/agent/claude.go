@@ -19,7 +19,7 @@ import (
 
 // claudeMaxRetries is the number of additional attempts past the initial
 // invocation. With 3 retries the agent makes up to 4 total attempts before
-// surfacing a transient API error to the pipeline.
+// surfacing a transient API error to the caller.
 const claudeMaxRetries = 3
 
 // errNoStructuredOutput is returned when Claude succeeds but omits structured output.
@@ -90,7 +90,7 @@ type claudeAgent struct {
 	bin       string
 	extraArgs []string
 	subprocessContext
-	// disableProjectSettings is the resolved, trusted-only opt-out. When true,
+	// disableProjectSettings is Options.DisableProjectSettings. When true,
 	// buildArgs suppresses claude's project-level settings/memory surface.
 	disableProjectSettings bool
 }
@@ -104,19 +104,17 @@ func (a *claudeAgent) SupportsSessionResume() bool { return true }
 
 func (a *claudeAgent) ReportsAgentAttempts() bool { return true }
 
-// NeutralizesGateInstructions reports whether claude is currently launched with
-// the target repo's project-level settings/memory suppressed. It is meaningful
-// only under the opt-out (disableProjectSettings): the gate only consults it
-// when the repo opted out. It is honest about the EFFECTIVE setting sources -
-// claude's project surface (project CLAUDE.md/AGENTS.md, .claude/settings.json,
-// and .claude/settings.local.json) is dropped iff the effective
-// --setting-sources excludes both `project` and `local`. buildArgs appends
-// `--setting-sources user` when the operator did not pin their own; an operator
-// override that re-adds `project`/`local` defeats neutralization, so this
-// returns false and the gate fails closed. Verified empirically: with project
-// memory loaded claude adopts the firstmate identity; with --setting-sources
-// user it does not.
-func (a *claudeAgent) NeutralizesGateInstructions() bool {
+// SuppressesProjectInstructions reports whether claude is launched with the
+// repository's project-level settings/memory suppressed. It is true only with
+// disableProjectSettings, and it is honest about the EFFECTIVE setting
+// sources: claude's project surface (project CLAUDE.md/AGENTS.md,
+// .claude/settings.json, and .claude/settings.local.json) is dropped iff the
+// effective --setting-sources excludes both `project` and `local`. buildArgs
+// appends `--setting-sources user` when the raw arguments do not pin their
+// own; raw arguments that re-add `project`/`local` defeat the suppression, so
+// this returns false. Verified empirically: with project memory loaded claude
+// adopts an identity planted in it; with --setting-sources user it does not.
+func (a *claudeAgent) SuppressesProjectInstructions() bool {
 	return a.disableProjectSettings && claudeEffectiveSettingSourcesNeutral(a.extraArgs)
 }
 
@@ -162,7 +160,7 @@ func (a *claudeAgent) runOnce(ctx context.Context, opts RunOpts) (*Result, error
 	var result *claudeResult
 	var stdoutTail claudeStdoutTail
 	// A finished result ends the turn: background work the agent started can
-	// hold print mode open long past it (issue #1659), so after a grace the
+	// hold print mode open long past it (no-mistakes issue #1659), so after a grace the
 	// process group is stopped rather than left idling to the budget.
 	var graceTimer *time.Timer
 	onResult := func(r *claudeResult) {
@@ -176,7 +174,7 @@ func (a *claudeAgent) runOnce(ctx context.Context, opts RunOpts) (*Result, error
 	err = parseClaudeEvents(ctx, io.TeeReader(started.stdout, &stdoutTail), opts.OnChunk, &usage, &result, onResult)
 	if graceTimer != nil && !graceTimer.Stop() {
 		// RequireCompletedChildren never counts a result as success while
-		// work the agent started is still running (#1449), so it fails here.
+		// work the agent started is still running (no-mistakes issue #1449), so it fails here.
 		if opts.RequireCompletedChildren {
 			_ = started.wait()
 			stderrWG.Wait()
@@ -381,9 +379,9 @@ func finalizeClaudeResult(result *claudeResult, schema json.RawMessage, usage To
 	}, nil
 }
 
-// buildArgs constructs the claude CLI arguments. User-supplied extraArgs
-// (from agent_args_override in the global config) are inserted ahead of the
-// managed flags, so user choices win over alamino's defaults. If the user
+// buildArgs constructs the claude CLI arguments. The caller's raw extraArgs
+// are inserted ahead of the managed flags, so they win over alamino's
+// defaults. If the user
 // supplied their own permission mode, the default --dangerously-skip-permissions
 // is not added. A non-empty resumeID continues that session via --resume
 // (never --fork-session: the session identity must stay stable so later
@@ -396,16 +394,14 @@ func (a *claudeAgent) buildArgs(schema json.RawMessage, resumeID string) []strin
 		"--verbose",
 		"--output-format", "stream-json",
 	)
-	// Project-settings opt-out (trusted-only; see config.DisableProjectSettings):
-	// load only user-level settings and memory, never the target repo's
+	// With project settings disabled (Options.DisableProjectSettings), load
+	// only user-level settings and memory, never the repository's
 	// project/local CLAUDE.md/AGENTS.md, .claude/settings.json, or
-	// .claude/settings.local.json. In an agent-orchestration target (firstmate)
-	// the project memory otherwise installs a fleet-captain identity on the gate
-	// agent; `--setting-sources user` drops the project and local sources (the
-	// full project surface) while preserving the operator's own user-level config
-	// and auth. Suppressed only when the operator did not pin their own
-	// --setting-sources. When the repo did not opt out, nothing is added and
-	// claude loads its project memory exactly as before (backward-compat).
+	// .claude/settings.local.json. `--setting-sources user` drops the project
+	// and local sources (the full project surface) while preserving the user's
+	// own user-level config and auth. It is added only when the raw arguments
+	// do not pin their own --setting-sources. Without the option, nothing is
+	// added and claude loads its project memory as usual.
 	if a.disableProjectSettings && !claudeUserSetSettingSources(a.extraArgs) {
 		args = append(args, "--setting-sources", "user")
 	}
@@ -553,7 +549,7 @@ type claudeContent struct {
 
 // claudeStructuredOutputTool is the tool Claude Code exposes for submitting
 // the --json-schema payload. A run can call it several times; the latest
-// accepted call is the review's current state.
+// accepted call is the current structured output.
 const claudeStructuredOutputTool = "StructuredOutput"
 
 // parseClaudeEvents reads JSONL from the reader and dispatches events.

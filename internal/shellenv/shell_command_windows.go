@@ -76,16 +76,19 @@ func ConfigureShellCommand(cmd *exec.Cmd) {
 	configureWindowsShellCommand(cmd, false)
 }
 
-// ConfigureCooperativeShellCommand prepares a repository command that receives
+// ConfigureCooperativeShellCommand prepares a command that receives
 // CTRL+BREAK and a bounded cleanup window before the usual forced tree kill.
+// The calling program must answer RunWindowsCooperativeCommandHelper in its
+// main function, because StartShellCommand starts the command through this
+// same executable.
 func ConfigureCooperativeShellCommand(cmd *exec.Cmd) {
 	configureWindowsShellCommand(cmd, true)
 }
 
 func configureWindowsShellCommand(cmd *exec.Cmd, cooperative bool) {
 	// Suppress the visible console window Windows would otherwise allocate for
-	// this console child (agents, cmd.exe shell steps) when spawned from the
-	// console-less daemon. See issue #287. Harden allocates SysProcAttr if
+	// this console child (agents, cmd.exe shells) when spawned from a program
+	// that has no console. See no-mistakes issue #287. Harden allocates SysProcAttr if
 	// needed; the creation flags are then adjusted for the requested topology.
 	winproc.Harden(cmd)
 	if cmd.SysProcAttr == nil {
@@ -233,7 +236,7 @@ func forceKillShellCommand(cmd *exec.Cmd) error {
 // active if it moved, so a process started while the list was being inspected
 // cannot slip past. The job is re-probed on a fixed cadence until window
 // elapses: a child that was merely finishing when the leader exited (issue
-// #1614) gets the window to leave the job, and only a member still live past
+// no-mistakes issue #1614) gets the window to leave the job, and only a member still live past
 // the deadline makes the verdict active. The returned detail names up to
 // groupMemberReportLimit members seen on the last good probe so the caller's
 // error can identify what refused to exit; it is empty when the verdict rests

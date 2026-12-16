@@ -1,20 +1,19 @@
-// recordfixture captures real agent CLI output as fixture files for the
-// e2e test suite. It is operated by hand, not by CI: every recording
+// recordfixture captures real agent CLI output as the fixture files under
+// cmd/fakeagent/fixtures. It is operated by hand, not by CI: every recording
 // burns real API quota.
 //
 // Examples:
 //
-//	go run ./cmd/recordfixture claude   --out internal/e2e/fixtures/claude
-//	go run ./cmd/recordfixture codex    --out internal/e2e/fixtures/codex
-//	go run ./cmd/recordfixture opencode --out internal/e2e/fixtures/opencode
-//	go run ./cmd/recordfixture antigravity --out internal/e2e/fixtures/antigravity
+//	go run ./cmd/recordfixture claude      --out cmd/fakeagent/fixtures/claude
+//	go run ./cmd/recordfixture codex       --out cmd/fakeagent/fixtures/codex
+//	go run ./cmd/recordfixture opencode    --out cmd/fakeagent/fixtures/opencode
+//	go run ./cmd/recordfixture antigravity --out cmd/fakeagent/fixtures/antigravity
 //
-// Each agent gets a small set of fixture files (one per pipeline-step
-// flavour: review with structured output, plain text, etc). The fake
-// agent in cmd/fakeagent replays the recorded wire envelopes and patches
-// scenario-dependent response fields where needed.
+// Each agent gets two flavours: a run that asks for structured output and a
+// plain-text run. The fake agent in cmd/fakeagent replays the recorded wire
+// envelopes and patches scenario-dependent response fields where needed.
 //
-// The recorder keeps no schema knowledge of its own — it shells out to each
+// The recorder keeps no knowledge of the wire formats - it shells out to each
 // real CLI and captures that CLI's wire output to disk. If the real wire
 // format drifts upstream, re-recording produces the new fixture and the
 // fake's replay automatically reflects it.
@@ -72,7 +71,7 @@ func run() int {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: recordfixture <claude|codex|opencode|antigravity> --out <dir> [--bin <path>]")
-	fmt.Fprintln(os.Stderr, "captures real agent output as e2e fixture files. burns real API quota.")
+	fmt.Fprintln(os.Stderr, "captures real agent output as fixture files for cmd/fakeagent. burns real API quota.")
 }
 
 func splitBinArgs(args []string, def string) (string, []string) {

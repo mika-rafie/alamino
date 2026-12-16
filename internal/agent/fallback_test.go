@@ -158,7 +158,7 @@ func TestFallbackAgentDoesNotFallBackOnStructuredOutputError(t *testing.T) {
 func TestFallbackAgent_ForwardsSessionCapability(t *testing.T) {
 	first := &fallbackTestAgent{name: "codex", resumable: true, run: func() (*Result, error) { return &Result{}, nil }}
 	second := &fallbackTestAgent{name: "claude", resumable: true, run: func() (*Result, error) { return &Result{}, nil }}
-	if !SupportsSessionResume(NewFallback([]Agent{WithSteering(first, "/evidence"), WithSteering(second, "/evidence")})) {
+	if !SupportsSessionResume(NewFallback([]Agent{WithSteering(first), WithSteering(second)})) {
 		t.Fatal("fallback's primary resumable agent must retain session support")
 	}
 }
@@ -247,6 +247,61 @@ func TestFallbackAgent_AlreadyExpiredContextStartsNoCandidate(t *testing.T) {
 	_, err := NewFallback([]Agent{first, second}).Run(ctx, RunOpts{})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Run() error = %v, want context deadline", err)
+	}
+	if first.calls != 0 || second.calls != 0 {
+		t.Fatalf("calls = first %d second %d, want 0/0", first.calls, second.calls)
+	}
+}
+
+// A session can only be resumed by the provider that created it, so a run that
+// names a session goes to that provider alone, even when it is not first in
+// the order and even when it then fails as unavailable.
+func TestFallbackAgent_SessionGoesOnlyToItsProvider(t *testing.T) {
+	first := &fallbackTestAgent{
+		name:      "codex",
+		resumable: true,
+		run:       func() (*Result, error) { return &Result{Text: "codex"}, nil },
+	}
+	second := &fallbackTestAgent{
+		name:      "claude",
+		resumable: true,
+		run:       func() (*Result, error) { return &Result{Text: "claude"}, nil },
+	}
+	ag := NewFallback([]Agent{first, second})
+
+	result, err := ag.Run(context.Background(), RunOpts{Session: &SessionRef{ID: "s1", Agent: "claude"}})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Text != "claude" || result.Provider != "claude" {
+		t.Fatalf("Run() result = %+v, want the claude result", result)
+	}
+	if first.calls != 0 || second.calls != 1 {
+		t.Fatalf("calls = first %d second %d, want 0/1", first.calls, second.calls)
+	}
+
+	second.run = func() (*Result, error) {
+		return nil, errors.New(`claude start: exec: "claude": executable file not found`)
+	}
+	result, err = ag.Run(context.Background(), RunOpts{Session: &SessionRef{ID: "s1", Agent: "claude"}})
+	if err == nil {
+		t.Fatal("Run() error = nil, want the provider's failure")
+	}
+	if first.calls != 0 {
+		t.Fatalf("first.calls = %d, want 0: another provider cannot resume the session", first.calls)
+	}
+	if result == nil || result.ResumeRetryable == nil || !*result.ResumeRetryable {
+		t.Fatalf("Run() result = %+v, want ResumeRetryable defaulted to true for a failed resume", result)
+	}
+}
+
+func TestFallbackAgent_UnknownSessionProviderStartsNoAgent(t *testing.T) {
+	first := &fallbackTestAgent{name: "codex", resumable: true, run: func() (*Result, error) { return &Result{}, nil }}
+	second := &fallbackTestAgent{name: "claude", resumable: true, run: func() (*Result, error) { return &Result{}, nil }}
+
+	_, err := NewFallback([]Agent{first, second}).Run(context.Background(), RunOpts{Session: &SessionRef{ID: "s1", Agent: "pi"}})
+	if err == nil || !strings.Contains(err.Error(), `session provider "pi" is not configured`) {
+		t.Fatalf("Run() error = %v, want the unconfigured-provider error", err)
 	}
 	if first.calls != 0 || second.calls != 0 {
 		t.Fatalf("calls = first %d second %d, want 0/0", first.calls, second.calls)

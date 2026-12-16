@@ -20,14 +20,6 @@ func runClaude(args []string, promptReader io.Reader, scenario *Scenario) int {
 	if err := applyAction(action); err != nil {
 		return 1
 	}
-	if err := askQuestions(prompt, action.AskQuestions); err != nil {
-		fmt.Fprintf(os.Stderr, "fakeagent: %v\n", err)
-		return 1
-	}
-	if err := writeEvidence(prompt, action.WriteEvidence); err != nil {
-		fmt.Fprintf(os.Stderr, "fakeagent: %v\n", err)
-		return 1
-	}
 
 	// Fixture mode: replay the real claude wire envelope captured by
 	// recordfixture, but splice in scenario-driven content for the
@@ -90,12 +82,11 @@ func runClaude(args []string, promptReader io.Reader, scenario *Scenario) int {
 // patchClaudeFixture rewrites the result event's structured_output to
 // match the scenario action, leaving every other event byte-for-byte.
 // The result event is identified as the one whose top-level "type" is
-// "result" — there's exactly one per session in stream-json output.
+// "result" - there's exactly one per session in stream-json output.
 //
 // Why we don't just emit the recorded structured_output: the recorded
 // payload reflects whatever the live model returned at recording time,
-// which may not satisfy the schemas every step in the pipeline expects
-// (e.g. document.go's unmarshalRequiredFindings requires "summary").
+// which may not satisfy the schema the caller under test asked for.
 // Patching keeps the wire shape real but the content predictable.
 func patchClaudeFixture(raw []byte, action Action) ([]byte, error) {
 	if action.Structured == nil && action.StructuredRaw == "" {
@@ -220,7 +211,7 @@ func hasClaudeSchema(args []string) bool {
 
 // extractClaudePrompt mirrors Claude Code's documented print-mode contract:
 // -p selects non-interactive mode and the text user prompt is read to EOF from
-// stdin. Keeping the e2e fake on this shape ensures prompts cannot regress into
+// stdin. Keeping the fake on this shape ensures prompts cannot regress into
 // process argv unnoticed.
 func extractClaudePrompt(args []string, promptReader io.Reader) (string, error) {
 	foundPrint := false

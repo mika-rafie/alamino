@@ -25,7 +25,7 @@ func runAgy(args []string, scenario *Scenario) int {
 	// live headless run, splicing scenario-driven content into the fields
 	// alamino parses (step_update text deltas, result response and
 	// structured_output). The event ordering and field shapes stay exactly
-	// what agy emits, so wire-format drift surfaces in e2e.
+	// what agy emits, so wire-format drift surfaces in tests.
 	flavour := "plain"
 	if hasAgySchema(args) {
 		flavour = "structured"

@@ -155,7 +155,7 @@ func parseOpencodeSSE(r io.Reader, state *opencodeStreamState) error {
 		return streamErr
 	}
 	if !sawIdle {
-		// Stream ended without session.idle — not an error if message response
+		// Stream ended without session.idle - not an error if message response
 		// will provide the final result
 	}
 	return nil

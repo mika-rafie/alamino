@@ -98,14 +98,10 @@ func TestCodexAgent_SchemaRejectionUsesConfiguredFallback(t *testing.T) {
 		name     string
 		fallback bool
 		crash    bool
-		options  []FallbackOption
 	}{
 		{name: "configured fallback", fallback: true},
 		{name: "crashing fallback", fallback: true, crash: true},
 		{name: "single agent"},
-		{name: "quota-aware fallback", fallback: true, options: []FallbackOption{WithQuotaSwitch("")}},
-		{name: "quota-aware crashing fallback", fallback: true, crash: true, options: []FallbackOption{WithQuotaSwitch("")}},
-		{name: "quota-aware single agent", options: []FallbackOption{WithQuotaSwitch("")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -126,7 +122,7 @@ func TestCodexAgent_SchemaRejectionUsesConfiguredFallback(t *testing.T) {
 				agents = append(agents, second)
 			}
 			var attempts []Attempt
-			result, err := NewFallback(agents, tc.options...).Run(context.Background(), RunOpts{
+			result, err := NewFallback(agents).Run(context.Background(), RunOpts{
 				Prompt:     "review",
 				CWD:        dir,
 				JSONSchema: json.RawMessage(`{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object"}},"summary":{"type":"string"}},"required":["findings","summary"]}`),

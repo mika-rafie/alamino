@@ -19,8 +19,8 @@ import (
 
 // managedServerOutput holds the writer used for managed-server stdout and
 // stderr. Defaults to os.Stderr so debug output is visible in normal CLI
-// sessions; callers rendering to a raw terminal (e.g. the setup wizard
-// alt-screen) should override it so log lines don't corrupt the display.
+// sessions; a caller that renders to a raw terminal or has no usable stderr
+// should override it.
 var (
 	managedServerOutputMu sync.Mutex
 	managedServerOutput   io.Writer = os.Stderr
@@ -112,7 +112,7 @@ func startServerWithOptions(ctx context.Context, agentName, bin string, args []s
 		slog.Warn("managed agent server failed to start", "agent", agentName, "error", err)
 		return nil, fmt.Errorf("start server %s: %w", bin, err)
 	}
-	shellenv.RaiseStepOOMScore(cmd.Process.Pid)
+	shellenv.RaiseOOMScore(cmd.Process.Pid)
 	slog.Info("managed agent server started", "agent", agentName, "pid", cmd.Process.Pid)
 
 	pidFile := writeServerPIDFile(currentServerPIDsDir(), ServerPIDInfo{
@@ -228,7 +228,7 @@ func serverExitedBeforeHealthyError(waitErr error) error {
 // process and waits on s.exited to observe termination.
 // The PID tracking file is removed only after the process is confirmed
 // exited - if SIGKILL fails to reap it, the file is left on disk so a
-// future daemon can finish the job.
+// later process can finish the job.
 func (s *managedServer) shutdown() {
 	s.stopping.Store(true)
 	if s.stdin != nil {

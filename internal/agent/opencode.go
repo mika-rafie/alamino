@@ -227,7 +227,7 @@ func (a *opencodeAgent) runOnceWithFormat(ctx context.Context, opts RunOpts, nat
 	}
 	defer eventBody.Close()
 
-	// Send message concurrently — blocks until agent completes
+	// Send message concurrently - blocks until agent completes
 	msgCtx, msgCancel := context.WithCancel(ctx)
 	defer msgCancel()
 	msgCh := make(chan opencodeMessageResult, 1)
@@ -405,7 +405,7 @@ func (a *opencodeAgent) runOnceWithFormat(ctx context.Context, opts RunOpts, nat
 	if err != nil {
 		// A parse failure quotes the model's own output, so whether it looks
 		// transient to the shared classifier is decided by text the model
-		// wrote. It takes the same gate as the rest.
+		// wrote. It goes through the same replay check as the rest.
 		return result, opencodeTurnFailure(evidence, err)
 	}
 	return result, nil

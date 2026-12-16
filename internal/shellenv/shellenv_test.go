@@ -235,9 +235,9 @@ func envValue(env []string, key string) (string, bool) {
 	return "", false
 }
 
-// TestResolve_AugmentsPathWithWellKnownDirs covers the core launchd/systemd
-// first-run issue: the managed daemon starts with a minimal PATH from the
-// service manager, the login-shell probe fails or silently returns a bare
+// TestResolve_AugmentsPathWithWellKnownDirs covers the core first-run issue
+// of a program started by the desktop or a service manager: it starts with a
+// minimal PATH, the login-shell probe fails or silently returns a bare
 // PATH, and exec.LookPath for the agent binary fails. Well-known install
 // dirs must be merged in so Homebrew-installed agents are still discoverable.
 func TestResolve_AugmentsPathWithWellKnownDirs(t *testing.T) {
@@ -324,7 +324,7 @@ func TestResolve_DoesNotDuplicatePathEntries(t *testing.T) {
 // TestResolve_SynthesizesPathWhenMissing covers the failure mode where the
 // login shell returns an env with no PATH at all (e.g., when $SHELL is a
 // non-standard shell that doesn't source profile files). Without this, the
-// daemon would end up with an empty PATH and nothing findable.
+// process would end up with an empty PATH and nothing findable.
 func TestResolve_SynthesizesPathWhenMissing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Resolve short-circuits to os.Environ() on Windows")
@@ -396,9 +396,9 @@ type noSuchFileError struct{}
 
 func (noSuchFileError) Error() string { return "no such file or directory" }
 
-// TestResolve_DoesNotCacheDegradedFallback covers the core #143 failure mode:
-// a single shell-resolution failure at daemon startup used to be cached for the
-// daemon's whole lifetime, so every spawned agent inherited a degraded PATH that
+// TestResolve_DoesNotCacheDegradedFallback covers the core no-mistakes issue #143 failure mode:
+// a single shell-resolution failure at startup used to be cached for the
+// process's whole lifetime, so every spawned agent inherited a degraded PATH that
 // omitted version-manager dirs (nvm/fnm/volta) and could not find tools like
 // pnpm. A failed resolution must not be cached, so a later call can recover.
 func TestResolve_DoesNotCacheDegradedFallback(t *testing.T) {
@@ -476,7 +476,7 @@ func TestResolve_CachesSuccessfulResolution(t *testing.T) {
 }
 
 // TestResolve_LogsWarningOnFallback ensures the degraded fallback is no longer
-// silent. Before this, #143 was hard to diagnose because nothing recorded that
+// silent. Before this, no-mistakes issue #143 was hard to diagnose because nothing recorded that
 // the login-shell probe had failed and a degraded PATH was in use.
 func TestResolve_LogsWarningOnFallback(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -509,9 +509,9 @@ func TestResolve_LogsWarningOnFallback(t *testing.T) {
 
 // TestShellCommandTimeout_IsRelaxed locks in a forgiving default timeout. A 2s
 // budget is too tight for an interactive login shell under cold-start/system
-// load, which is the intermittent trigger for the degraded fallback in #143.
+// load, which is the intermittent trigger for the degraded fallback in no-mistakes issue #143.
 func TestShellCommandTimeout_IsRelaxed(t *testing.T) {
 	if shellCommandTimeout < 8*time.Second {
-		t.Fatalf("shell resolution timeout %v is too aggressive; interactive shells under load need headroom (#143)", shellCommandTimeout)
+		t.Fatalf("shell resolution timeout %v is too aggressive; interactive shells under load need headroom (no-mistakes issue #143)", shellCommandTimeout)
 	}
 }

@@ -5,26 +5,59 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
 
-func TestDaemonLogPolicies(t *testing.T) {
-	tests := []struct {
-		name string
-		got  Policy
-		want Policy
-	}{
-		{name: "lifecycle", got: LifecyclePolicy(), want: Policy{MaxBytes: 32 << 20, Backups: 3}},
-		{name: "managed server", got: ManagedServerPolicy(), want: Policy{MaxBytes: 16 << 20, Backups: 2}},
-		{name: "bootstrap", got: BootstrapPolicy(), want: Policy{MaxBytes: 1 << 20, Backups: 2}},
+func TestLogsAreReadableByTheirOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps access in ACLs, which the mode bits do not show")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.got != tt.want {
-				t.Fatalf("policy = %+v, want %+v", tt.got, tt.want)
-			}
-		})
+	dir := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(dir, "app.log")
+	policy := Policy{MaxBytes: 8, Backups: 2}
+
+	w, err := Open(path, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err := w.Write([]byte("0000111122223333")); err != nil {
+		t.Fatal(err)
+	}
+
+	assertMode(t, dir, 0o700)
+	assertMode(t, path, 0o600)
+	assertMode(t, path+".1", 0o600)
+}
+
+func TestOpenNarrowsALogThatWasReadableByOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps access in ACLs, which the mode bits do not show")
+	}
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := Open(path, ProgramLogPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	assertMode(t, path, 0o600)
+}
+
+func assertMode(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != want {
+		t.Errorf("%s has mode %o, want %o", path, got, want)
 	}
 }
 
@@ -132,30 +165,6 @@ func TestOpenCompactsLegacyUnboundedLogAndPrunesRetention(t *testing.T) {
 	assertFileContent(t, path+".1", "3333")
 	assertFileContent(t, path+".2", "2222")
 	assertNoBackup(t, path+".9")
-	assertBoundedFiles(t, path, policy)
-}
-
-func TestRotateAtStartupPreservesCrashOutputAndHeldDescriptor(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bootstrap.log")
-	if err := os.WriteFile(path, []byte("previous crash\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	held, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	policy := Policy{MaxBytes: 32, Backups: 2}
-
-	if err := RotateAtStartup(path, policy); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := held.WriteString("current bootstrap\n"); err != nil {
-		t.Fatal(err)
-	}
-
-	assertFileContent(t, path+".1", "previous crash\n")
-	assertFileContent(t, path, "current bootstrap\n")
 	assertBoundedFiles(t, path, policy)
 }
 

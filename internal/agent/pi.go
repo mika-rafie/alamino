@@ -20,7 +20,7 @@ import (
 type piAgent struct {
 	bin       string
 	extraArgs []string
-	// disableProjectSettings is the resolved, trusted-only opt-out. When true,
+	// disableProjectSettings is Options.DisableProjectSettings. When true,
 	// buildArgs suppresses pi's project-level AGENTS.md/CLAUDE.md discovery.
 	disableProjectSettings bool
 	subprocessContext
@@ -37,15 +37,14 @@ func (a *piAgent) SupportsSessionResume() bool { return true }
 
 func (a *piAgent) ReportsAgentAttempts() bool { return true }
 
-// NeutralizesGateInstructions reports whether pi is currently launched with the
-// target repo's project agent-instruction files suppressed. It is meaningful
-// only under the opt-out (disableProjectSettings): the gate only consults it
-// when the repo opted out. Pi's --no-context-files (-nc) disables AGENTS.md and
-// CLAUDE.md discovery for the session. buildArgs places the suppression flag
-// before user arguments so it cannot be consumed as another flag's value.
-// Verified against current pi --help: "--no-context-files, -nc Disable AGENTS.md
-// and CLAUDE.md discovery and loading".
-func (a *piAgent) NeutralizesGateInstructions() bool {
+// SuppressesProjectInstructions reports whether pi is launched with the
+// repository's instruction files suppressed, which is exactly when
+// disableProjectSettings is set. Pi's --no-context-files (-nc) disables
+// AGENTS.md and CLAUDE.md discovery for the session. buildArgs places the
+// suppression flag before user arguments so it cannot be consumed as another
+// flag's value. Verified against pi --help: "--no-context-files, -nc Disable
+// AGENTS.md and CLAUDE.md discovery and loading".
+func (a *piAgent) SuppressesProjectInstructions() bool {
 	return a.disableProjectSettings
 }
 
@@ -207,18 +206,17 @@ func piStdinError(err error) error {
 }
 
 // buildArgs returns the Pi argv for one invocation. A nil session is an
-// intentionally cold step; an empty SessionRef starts a durable session; a
+// intentionally cold run; an empty SessionRef starts a durable session; a
 // populated SessionRef resumes the UUID that alamino previously recorded.
-// Under the project-settings opt-out, the context-file suppression flag comes
+// With project settings disabled, the context-file suppression flag comes
 // first. User extras otherwise precede managed JSON/session flags.
 func (a *piAgent) buildArgs(session *SessionRef) []string {
 	args := make([]string, 0, len(a.extraArgs)+5)
-	// Project-settings opt-out (trusted-only; see config.DisableProjectSettings):
-	// disable AGENTS.md/CLAUDE.md discovery so an agent-orchestration target
-	// (firstmate) cannot install a fleet-captain identity on the gate agent.
-	// Preserve an operator-pinned -nc/--no-context-files spelling, but place it
-	// first. When the repo did not opt out, nothing is added and pi loads project
-	// instruction files exactly as before (backward-compat).
+	// With project settings disabled (Options.DisableProjectSettings), disable
+	// AGENTS.md/CLAUDE.md discovery so the repository's instruction files
+	// cannot steer the agent. Preserve a -nc/--no-context-files spelling the
+	// raw arguments already pin, but place it first. Without the option,
+	// nothing is added and pi loads project instruction files as usual.
 	pinIndex := -1
 	if a.disableProjectSettings {
 		pinIndex = piNoContextFilesArgIndex(a.extraArgs)
@@ -508,9 +506,8 @@ func (p *piParser) handleAssistantEvent(raw any) {
 	idx := piIntField(evt, "contentIndex", "content_index")
 	switch evt["type"] {
 	case "text_delta":
-		// Emit just the incremental delta. alamino's OnChunk consumers
-		// (TUI log line buffer, file logger) expect appended text, not
-		// cumulative state.
+		// Emit just the incremental delta. OnChunk consumers expect appended
+		// text, not cumulative state.
 		delta := piFirstString(evt, "delta", "text", "content")
 		if delta == "" {
 			return

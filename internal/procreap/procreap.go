@@ -1,25 +1,30 @@
-// Package procreap finds and terminates processes that outlived the pipeline
-// run whose worktree they were launched in.
+// Package procreap finds and terminates processes that outlived the run whose
+// worktree they were launched in.
 //
 // Why a sweep is needed at all. Every subprocess alamino spawns is already
 // isolated in its own process group by internal/shellenv, and that group is
 // killed on cancellation and on every exit path. A process group is, however,
 // only a *lineage* container: a descendant that calls setsid(2) or setpgid(2)
-// - which agent CLIs do for their own tool sandboxing, and which any
-// daemonizing helper script does on purpose - leaves the group and becomes
+// - which agent CLIs do for their own tool sandboxing, and which any helper
+// script that detaches itself does on purpose - leaves the group and becomes
 // invisible to kill(-pgid). Once its parent dies it reparents to init, and
 // from that moment no lineage-based mechanism (process group, parent chain,
 // exec.Cmd handle) can ever name it again. Such a process keeps burning CPU
 // and holding a deleted worktree's cwd open indefinitely.
 //
 // The one identity that survives lineage loss is where the process is
-// standing: its current working directory. Pipeline children are launched in
+// standing: its current working directory. A run's children are launched in
 // (or below) the run's worktree, so a live process whose cwd resolves under
-// <ALAMINO_HOME>/worktrees/<repoID>/<runID> belongs to that run, no matter who its
-// parent is now. That is the association this package matches on.
+// <Options.WorktreesRoot>/<repoID>/<runID>, or under a worktree named in
+// Options.Worktrees, belongs to that run, no matter who its parent is now.
+// That is the association this package matches on.
+//
+// The two directory levels under WorktreesRoot are fixed: the first is read
+// as the repository ID and the second as the run ID. A worktree laid out any
+// other way is only matched when it is named in Options.Worktrees.
 //
 // Deliberately NOT matched: the command line. A path can appear in argv for
-// entirely legitimate reasons (the daemon's own `git worktree remove`, a
+// entirely legitimate reasons (alamino's own `git worktree remove`, a
 // grep, an editor), so argv matching trades a precise signal for a
 // false-positive that would kill an innocent process. cwd is held by exactly
 // the processes that are actually running inside the run.
@@ -33,9 +38,9 @@
 //     started moments ago is never mistaken for a leak.
 //   - SIGTERM first; SIGKILL only for what is still alive after Options.Grace.
 //
-// A process whose cwd is outside <ALAMINO_HOME>/worktrees and outside the run
+// A process whose cwd is outside Options.WorktreesRoot and outside the run
 // worktrees the caller names explicitly (Options.Worktrees) can never match,
-// which is what keeps long-lived unrelated daemons (a user's LaunchAgent
+// which is what keeps long-lived unrelated processes (a user's LaunchAgent
 // worker, an editor, another tool's background job) out of reach by
 // construction rather than by name-based allowlisting.
 package procreap
@@ -48,13 +53,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mika-rafie/alamino/internal/worktrees"
+	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 const (
 	// DefaultMinAge is the age floor for an unscoped sweep. It is comfortably
-	// longer than any single pipeline step's startup so a process that belongs
-	// to a run the daemon is about to resume is never a candidate.
+	// longer than the startup of anything a run launches, so a process that
+	// belongs to a run that is about to be resumed is never a candidate.
 	DefaultMinAge = 10 * time.Minute
 
 	// DefaultGrace is how long a matched process may take to exit after
@@ -89,22 +94,22 @@ type Worktree struct {
 
 // Options configures a sweep.
 type Options struct {
-	// WorktreesRoot is <ALAMINO_HOME>/worktrees. Required.
+	// WorktreesRoot is a directory this program owns outright, holding run
+	// worktrees as <WorktreesRoot>/<repoID>/<runID>. A sweep needs it or at
+	// least one entry in Worktrees; with neither, Sweep does nothing.
 	WorktreesRoot string
 
-	// Worktrees are run worktrees that do not live under WorktreesRoot,
-	// because the operator placed that repository's runs in a directory of
-	// their own (worktree_roots in the global config). Each entry must come
-	// from the record of the run that created it, and only that directory and
-	// its subdirectories are then in reach.
+	// Worktrees are run worktrees that do not live under WorktreesRoot in
+	// that two-level shape. Each entry must come from the record of the run
+	// that created it, and only that directory and its subdirectories are
+	// then in reach.
 	//
-	// Reach there cannot be a path shape the way it is under WorktreesRoot,
-	// which this process owns outright: the operator keeps their own files,
-	// scratch checkouts, and another tool's leftovers next to our run
-	// worktrees, and a directory whose name merely looks like a run ID is not
-	// evidence that a run created it. Naming the worktrees explicitly is what
-	// makes an unclaimed directory there unmatchable, and therefore
-	// unsignallable, by construction.
+	// Reach there cannot be a path shape the way it is under WorktreesRoot:
+	// such a directory may sit next to the user's own files, scratch
+	// checkouts, and another tool's leftovers, and a directory whose name
+	// merely looks like a run ID does not show that a run created it. Naming
+	// the worktrees explicitly is what makes an unclaimed directory there
+	// unmatchable, and therefore unsignallable, by construction.
 	//
 	// An entry missing its directory, repository, or run is dropped rather
 	// than matched: without a run identity the caller's RunActive check cannot
@@ -210,9 +215,9 @@ func Sweep(opts Options) ([]Victim, error) {
 	return victims, nil
 }
 
-// SweepAndLog runs Sweep and reports the outcome on the daemon log. It is the
-// form both call sites want: a sweep is best effort, and a failure to read the
-// process table must never fail a run or block daemon startup.
+// SweepAndLog runs Sweep and reports the outcome through log/slog. A sweep is
+// best effort, and a failure to read the process table must never fail a run
+// or block startup, so the error is logged and not returned.
 func SweepAndLog(opts Options, reason string) {
 	victims, err := Sweep(opts)
 	if err != nil {
@@ -232,13 +237,11 @@ func SweepAndLog(opts Options, reason string) {
 // SweepRunWorktree terminates whatever is still standing in one run's worktree,
 // which every caller that is about to REMOVE that directory must do first.
 //
-// It is one entry point because the removal sites are spread across packages -
-// run cleanup, startup cleanup, and eject - and a directory removed without this
-// leaves a process that escaped its group holding a deleted cwd. Under
-// <ALAMINO_HOME>/worktrees that process stays reachable through the surviving root
-// prefix, but a worktree the operator placed elsewhere is named only by the run
-// record, so removing the directory (and, at eject, the record too) is the last
-// moment anything can reach it.
+// A directory removed without this leaves a process that escaped its group
+// holding a deleted cwd. Under worktreesRoot that process stays reachable
+// through the surviving root prefix, but a worktree placed elsewhere is named
+// only by the run record, so removing the directory (and the record with it)
+// is the last moment anything can reach it.
 //
 // The sweep is scoped to dir, so no age floor and no run-active check apply: the
 // caller owns this run and is about to delete its worktree.
@@ -247,18 +250,16 @@ func SweepRunWorktree(worktreesRoot, repoID, runID, dir string, reason string) {
 }
 
 // SweepRunWorktrees is SweepRunWorktree for a caller that is about to remove
-// several of a repository's worktrees at once, such as eject.
+// several worktrees at once.
 //
 // Reading the process table is the expensive part of a sweep and it is paid per
 // call, not per directory: one pass over `ps` plus one cwd read for every
 // candidate process answers any number of worktrees, while a loop over
-// SweepRunWorktree pays that pass again for each one. A repository's run rows
-// are never pruned, so the loop's cost grows with everything the machine has
-// ever run rather than with what is being removed now.
+// SweepRunWorktree pays that pass again for each one.
 //
 // With no worktree to sweep this does nothing at all, deliberately: an empty
-// scope set would turn the sweep into an unscoped one over the whole default
-// worktrees tree, with neither the age floor nor the run-active check an
+// scope set would turn the sweep into an unscoped one over the whole
+// worktreesRoot tree, with neither the age floor nor the run-active check an
 // unscoped caller must supply.
 func SweepRunWorktrees(worktreesRoot string, wts []Worktree, reason string) {
 	scopes := make([]string, 0, len(wts))
@@ -279,8 +280,8 @@ func SweepRunWorktrees(worktreesRoot string, wts []Worktree, reason string) {
 }
 
 // protectedPIDs is this process plus its ancestor chain. Signalling any of
-// them would take down the daemon (or whatever launched it) while trying to
-// clean up after it.
+// them would take down this program (or whatever launched it) while trying
+// to clean up after it.
 func protectedPIDs(byPID map[int]Process) map[int]bool {
 	protected := map[int]bool{os.Getpid(): true}
 	pid := os.Getpid()
@@ -300,7 +301,7 @@ func protectedPIDs(byPID map[int]Process) map[int]bool {
 // so a single spelling is not enough to recognise our own tree.
 //
 // The canonical form resolves symlinks through the deepest ancestor that still
-// exists (see worktrees.Canonical), which matters because the directory named
+// exists (see paths.Canonical), which matters because the directory named
 // here is often gone: a run worktree is removed at run end while a process that
 // escaped its process group keeps standing in it, and that deleted cwd is the
 // whole reason this package exists. Resolving only paths that still exist would
@@ -312,7 +313,7 @@ func pathPrefixes(dir string) []string {
 	}
 	cleaned := filepath.Clean(dir)
 	out := []string{cleaned}
-	if canonical := worktrees.Canonical(cleaned); canonical != cleaned {
+	if canonical := paths.Canonical(cleaned); canonical != cleaned {
 		out = append(out, canonical)
 	}
 	return out
@@ -320,9 +321,9 @@ func pathPrefixes(dir string) []string {
 
 // worktreeMatcher is one directory a process's cwd may sit in or under for it
 // to belong to a run worktree. A named matcher is one worktree the caller
-// identified outright (Options.Worktrees); an unnamed one is the default
-// worktrees root, which holds a repository level above the run directories and
-// therefore spells the identity out in the path itself.
+// identified outright (Options.Worktrees); an unnamed one is
+// Options.WorktreesRoot, which holds a repository level above the run
+// directories and therefore spells the identity out in the path itself.
 type worktreeMatcher struct {
 	prefix string
 	named  bool
@@ -350,7 +351,7 @@ func worktreeMatchers(opts Options) []worktreeMatcher {
 
 // worktreeRef reports the run worktree that path sits in. A named worktree
 // matches that directory and anything below it, and carries the identity the
-// path no longer spells out. Under the default worktrees root the path must
+// path no longer spells out. Under Options.WorktreesRoot the path must
 // reach at least <root>/<repoID>/<runID>, so a process standing in the root
 // itself, or in a repository directory with no run below it, never matches.
 func worktreeRef(matchers []worktreeMatcher, path string) (dir, repoID, runID string, ok bool) {

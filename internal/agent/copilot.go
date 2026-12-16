@@ -138,8 +138,8 @@ func copilotErrorDetail(copilotErr, stderr string) string {
 	return stderr
 }
 
-// buildArgs constructs the copilot CLI arguments. User-supplied extraArgs
-// (from agent_args_override) are inserted ahead of the managed flags so user
+// buildArgs constructs the copilot CLI arguments. The caller's raw extraArgs
+// are inserted ahead of the managed flags so user
 // choices (e.g. --model, --effort) win over alamino's defaults. If the user
 // supplied their own permission flag, the default --allow-all-tools is not
 // added; --no-ask-user is always added so the agent never blocks waiting for

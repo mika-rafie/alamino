@@ -17,7 +17,7 @@ import (
 )
 
 // runOpencode boots a long-running HTTP server that mimics OpenCode's
-// REST + SSE surface. It blocks until the parent (alamino' agent
+// REST + SSE surface. It blocks until the parent (alamino's agent
 // package) signals shutdown. The OpenCode wire format is documented in
 // internal/agent/opencode_types.go.
 func runOpencode(args []string, scenario *Scenario) int {
@@ -364,7 +364,7 @@ func (s *fakeOpencodeServer) handleMessage(w http.ResponseWriter, r *http.Reques
 		// info field set) stays real; only the structured payload is
 		// substituted so happy-path tests don't depend on whatever
 		// the live model returned at recording time.
-		action := s.scenario.MatchInDir(s.sessionDir(sessionID), prompt)
+		action := s.scenario.Match(prompt)
 		if err := applyActionInDir(s.sessionDir(sessionID), action); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -387,7 +387,7 @@ func (s *fakeOpencodeServer) handleMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	action := s.scenario.MatchInDir(s.sessionDir(sessionID), prompt)
+	action := s.scenario.Match(prompt)
 	if err := applyActionInDir(s.sessionDir(sessionID), action); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

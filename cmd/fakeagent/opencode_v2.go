@@ -137,7 +137,7 @@ func (s *fakeOpencodeV2Server) session(w http.ResponseWriter, r *http.Request) {
 
 func (s *fakeOpencodeV2Server) execute(id string, session *fakeOpencodeV2Session, prompt string) {
 	defer close(session.done)
-	action := s.base.scenario.MatchInDir(session.directory, prompt)
+	action := s.base.scenario.Match(prompt)
 	err := applyActionInDir(session.directory, action)
 	text := action.textOrDefault()
 	if action.hasStructuredOutput() {

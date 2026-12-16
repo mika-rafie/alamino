@@ -21,7 +21,7 @@ func TestGrokAgentBuildArgsUsesManagedHeadlessContractWithoutPinningModel(t *tes
 		{"--output-format", "streaming-messages-json"},
 		{"--json-schema", string(schema)},
 		{"--permission-mode", "bypassPermissions"},
-		{"--system-prompt-override", grokGateSystemPrompt},
+		{"--system-prompt-override", grokSystemPromptOverride},
 	}
 	for _, pair := range wantPairs {
 		if !grokArgsContainPair(args, pair[0], pair[1]) {
@@ -139,12 +139,12 @@ func TestGrokHTTP402Helper(t *testing.T) {
 	os.Exit(1)
 }
 
-func TestGrokAgentNeutralizationFailsClosedUntilEmpiricallyVerified(t *testing.T) {
-	if (&grokAgent{disableProjectSettings: true}).NeutralizesGateInstructions() {
+func TestGrokAgentSuppressionClaimFailsClosedUntilEmpiricallyVerified(t *testing.T) {
+	if (&grokAgent{disableProjectSettings: true}).SuppressesProjectInstructions() {
 		t.Fatal("system prompt replacement is not enough to claim complete project-setting isolation")
 	}
-	if (&grokAgent{}).NeutralizesGateInstructions() {
-		t.Fatal("agent without the trusted opt-out must not claim neutralization")
+	if (&grokAgent{}).SuppressesProjectInstructions() {
+		t.Fatal("agent without DisableProjectSettings must not claim suppression")
 	}
 	for _, args := range [][]string{
 		{"--system-prompt-override", "operator prompt"},
@@ -153,8 +153,8 @@ func TestGrokAgentNeutralizationFailsClosedUntilEmpiricallyVerified(t *testing.T
 		{"--rules", "operator rules"},
 		{"--append-system-prompt=operator rules"},
 	} {
-		if (&grokAgent{disableProjectSettings: true, extraArgs: args}).NeutralizesGateInstructions() {
-			t.Fatalf("override %v must defeat the neutralization claim", args)
+		if (&grokAgent{disableProjectSettings: true, extraArgs: args}).SuppressesProjectInstructions() {
+			t.Fatalf("override %v must defeat the suppression claim", args)
 		}
 	}
 }
@@ -228,7 +228,7 @@ func TestFinalizeGrokResultValidatesStructuredOutputAgainstSchema(t *testing.T) 
 // TestFinalizeGrokResultRejectionReturnsUsageWithoutOutput proves a rejected
 // turn hands back only what telemetry needs. Returning the rejected Output
 // would have the recorder count findings for an invocation whose output the
-// pipeline discarded and then reran.
+// caller discarded and then reran.
 func TestFinalizeGrokResultRejectionReturnsUsageWithoutOutput(t *testing.T) {
 	usage := TokenUsage{InputTokens: 11, OutputTokens: 7, CacheReadTokens: 5, Reported: true}
 	schema := json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}`)

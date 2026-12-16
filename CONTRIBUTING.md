@@ -1,55 +1,29 @@
 # Contributing
 
-Thanks for wanting to contribute. One rule up front:
+## Set up
 
-**All pull requests to this repository must be raised through `alamino`.**
+You need [Go](https://go.dev/dl/) 1.26 or later.
+To run the tests on Windows you also need a C compiler such as MinGW-w64 `gcc`, because the race detector needs one there.
 
-This repo _is_ alamino. Contributions should be done using the tool itself, which reduces the maintainer's burden of reviewing and merging contributions.
-The `Require alamino` GitHub Actions workflow runs on every PR and fails if the body is missing the deterministic signature and structured pipeline step attestation that alamino writes. PRs without them will not be reviewed or merged.
-If you revise the PR description after alamino creates it, preserve the generated `## Pipeline` section. Replacing the whole body removes the signature or attestation and makes the required check fail until alamino writes the section again.
+## Before you push
 
-Every `opened` or `edited` event gets an independent run, including first-time-fork runs that become actionable through GitHub's normal approval process. The integration contract for consumers such as Wheelhouse is:
+```sh
+make fmt
+make lint
+make test
+```
 
-- The stable check name is `PR must be raised via alamino`.
-- The reusable check implementation is the shared composite action in [`.github/actions/require-alamino`](.github/actions/require-alamino/README.md). Consumers pin it to a release tag or commit SHA rather than copying the enforcement shell. This repository uses the same action through a thin workflow caller.
-- The workflow run's `display_title` identifies the PR number, event action, `run_number`, and immutable `run_id`. For a PR, increasing `run_number` orders distinct events; a re-run retains that event identity and increments `run_attempt`.
-- The run's `head_sha` binds the evidence to the reviewed commit. After the latest `opened` or `edited` run reaches `status: completed`, `conclusion: success` means that event's body contained the signature and a parseable v1 pipeline attestation whose `head_sha` matches `github.event.pull_request.head.sha` and whose `review`, `test`, and `document` steps are `completed`. `conclusion: failure` means it did not. `action_required` or `cancelled` is not compliance evidence and must be handled conservatively.
-- Fork runs stay on the `pull_request` boundary with read-only contents permission, no repository secrets, and no checkout or execution of fork code. Approval permits only this body check; it does not grant write authority.
+On Windows there is no `make`: run `gofmt -l cmd internal`, `go vet ./...` and `go test -race ./...`.
+CI runs the same checks on macOS, Windows and Linux for every pull request.
 
-## Workflow
+## Conventions
 
-1. Fork the repo, then clone the parent repo or set your local `origin` back to the parent repo (`git@github.com:mika-rafie/alamino.git`). If you instead cloned your fork directly (`gh repo fork --clone`, which leaves `origin` pointing at your fork and adds an `upstream` remote for the parent), `alamino init` detects that layout and refuses with guidance instead of silently opening PRs against your own fork: `git remote set-url origin <parent-url>`, then pass your fork as `--fork-url` in step 3.
-2. Create a branch and make your changes.
-3. Initialize or refresh the gate with your fork as the push target: `alamino init --fork-url git@github.com:<you>/alamino.git`.
-4. Commit your changes.
-5. Push through the gate instead of pushing to `origin`:
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), because release-please reads them to choose the next version and to write the changelog.
+  A change that breaks a user is marked with `!`, as in `feat!:`.
+- `CHANGELOG.md` and `.release-please-manifest.json` are written by release-please.
+  Do not edit them by hand.
+- The command-line program builds without cgo.
+- In a workflow, every action is pinned to a full commit and every job names its own permissions.
+- In Markdown, each sentence goes on its own line.
 
-   ```sh
-   git push alamino
-   ```
-
-6. Run `alamino` to attach to the pipeline, watch findings, and auto-fix or review as needed.
-7. Once the pipeline passes, it pushes the branch to your fork and opens the PR against the parent repo for you.
-
-See the [quick start](https://mika-rafie.github.io/alamino/start-here/quick-start/) for the full first-run walkthrough.
-
-## Repo conventions
-
-- Go 1.25+, standard toolchain. See `AGENTS.md` for agent instructions.
-- Run `make fmt`, `make lint`, and `make test` before pushing. Run `make e2e` too when you touch agent integrations, the e2e harness, or recorded fixtures. The pipeline will run them again, but a fast local pass saves rounds.
-- Run `make skill` when you change the canonical agent skill content under `internal/skill`; `make lint` fails if any committed alamino skill file has drifted.
-- Run `make winres` when you change the Windows application manifest in `internal/winres`; it regenerates the committed `cmd/alamino/rsrc_windows_*.syso` objects, and `make lint` fails if they have drifted. Never replace them with objects built by another tool.
-- Use `make e2e-record` only when an upstream agent wire format changes or you are adding a new agent or fixture flavor. It overwrites `internal/e2e/fixtures/`, spends real API quota, and the diff should be reviewed before committing.
-- Keep `README.md` high-level. Deep reference material belongs in `docs/`.
-- Do not hand-edit `CHANGELOG.md` or `.release-please-manifest.json`. They are regenerated by release-please from your conventional commit messages, and a separate `Generated files must not be hand-edited` check will fail the PR if either is touched.
-
-### Development-only test-quality check - 2026-07-30
-
-- **Agent/model:** `codex-cli 0.145.0` using its configured default model. The JSON event stream did not report a model identifier, so none is claimed.
-- **Command:** `codex exec --ephemeral --ignore-rules --sandbox read-only --json --color never -C <temporary-synthetic-repo> -` against a temporary synthetic Git repo with read-only access and no live project input.
-- **Input:** two tiny staged diffs - a Go test that reads `app.go` and checks for a function-signature token while `Ready()` returns `false`, and a Go test that parses `policy.json` into a typed struct and asserts enabled enforcement semantics.
-- **Outcome:** it flagged the source-token test and accepted the typed JSON semantic test. This is qualitative policy evidence only, not a live-LLM CI gate.
-
-## Questions
-
-Open an issue.
+`AGENTS.md` holds what a coding agent needs to know before it works here, and `VISION.md` the principles a change is judged against.

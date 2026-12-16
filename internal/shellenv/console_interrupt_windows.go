@@ -34,6 +34,12 @@ type allocConsoleOptions struct {
 
 // RunWindowsCooperativeCommandHelper handles the private console process that
 // launches a configured command in a targetable process group.
+//
+// StartShellCommand starts a cooperative command by running this same
+// executable (os.Executable) with a private first argument, in a console of
+// its own. A program that uses ConfigureCooperativeShellCommand must therefore
+// pass its arguments here before it reads them itself and, when handled is
+// true, exit with exitCode.
 func RunWindowsCooperativeCommandHelper(args []string) (bool, int, error) {
 	if len(args) == 0 || !strings.HasPrefix(args[0], windowsCooperativeCommandArg) {
 		return false, 0, nil
@@ -106,11 +112,21 @@ func runWindowsCooperativeCommand(eventName, targetPath string, targetArgs []str
 }
 
 // ensureWindowsCooperativeConsole gives the helper the private console its
-// target must share. The shipped binary's consoleAllocationPolicy=detached
-// also overrides the CREATE_NEW_CONSOLE this helper is started with, so on the
-// builds that honor it (26100 and later) the helper starts without a console
-// and allocates one without a window. AllocConsoleWithOptions exists on exactly
-// those builds; older ones ignore the manifest and already gave it a console.
+// target must share.
+//
+// A console program gets that console from the CREATE_NEW_CONSOLE the helper
+// is started with, and nothing is done here. A program that starts without a
+// console allocates one without a window through AllocConsoleWithOptions. Two
+// kinds of program start without one: a program linked for the windows
+// subsystem (-H windowsgui), which Windows never attaches to a console at
+// start, and a console program whose manifest sets
+// consoleAllocationPolicy=detached on a build that honors it.
+//
+// AllocConsoleWithOptions exists from build 26100 (Windows 11 24H2, Server
+// 2025). On an older build a helper that started without a console is left
+// without one and no error is returned: its target then runs in a console of
+// its own, the CTRL+BREAK cannot reach it, and the command is ended by the
+// forced tree kill after the grace period.
 func ensureWindowsCooperativeConsole() error {
 	var pids [1]uint32
 	if n, _, _ := procGetConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids))); n != 0 {

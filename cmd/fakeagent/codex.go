@@ -23,10 +23,9 @@ func runCodex(args []string, promptReader io.Reader, scenario *Scenario) int {
 	}
 
 	// Real codex constrains output to --output-schema, so the fake
-	// mirrors that by trimming the scenario's catch-all structured map
-	// to only fields declared in the schema. Otherwise alamino's
-	// schema validation rejects the extra fields the defaultScenario
-	// carries to satisfy other steps (e.g. pr's title/body).
+	// mirrors that by trimming the scenario's structured map to only
+	// fields declared in the schema. One catch-all action can then
+	// carry the fields of several schemas without failing any of them.
 	if schemaPath := extractCodexOutputSchema(args); schemaPath != "" && action.Structured != nil {
 		filtered, err := filterStructuredToSchema(action.Structured, schemaPath)
 		if err != nil {

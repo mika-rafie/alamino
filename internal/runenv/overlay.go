@@ -1,5 +1,5 @@
 // Package runenv applies immutable, run-scoped changes to subprocess
-// environments without mutating the daemon process environment.
+// environments without mutating this process's own environment.
 package runenv
 
 import (
@@ -63,7 +63,7 @@ func (o Overlay) Apply(base []string) []string {
 }
 
 // String prints the overlay's variable names only. A Set value can be a
-// credential (a forge profile's gh_user token), so formatting an overlay, or a
+// credential (a forge token, for example), so formatting an overlay, or a
 // struct holding one, must never reveal values.
 func (o Overlay) String() string {
 	keys := make([]string, 0, len(o.Set))

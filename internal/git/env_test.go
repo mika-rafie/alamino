@@ -108,7 +108,7 @@ func TestNonInteractiveEnv_SetsPWDToDir(t *testing.T) {
 // absolutized before injection, matching os/exec (go.dev/issue/50599). POSIX
 // defines PWD as an absolute pathname; a relative value like "." propagates
 // through git receive-pack into hooks, where macOS /bin/sh (bash 3.2) trusts
-// it and `pwd` collapses to "." (issue #269).
+// it and `pwd` collapses to "." (no-mistakes issue #269).
 func TestNonInteractiveEnv_AbsolutizesRelativeDir(t *testing.T) {
 	t.Setenv("PWD", "/somewhere/else")
 
@@ -142,11 +142,11 @@ func TestNonInteractiveEnv_EmptyDirLeavesAmbientPWD(t *testing.T) {
 
 func TestSubprocessEnvironmentPreservesRepositoryConfigSources(t *testing.T) {
 	base := []string{
-		"GIT_AUTHOR_NAME=Daemon", "GIT_AUTHOR_EMAIL=daemon@example.test", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
-		"GIT_COMMITTER_NAME=Daemon", "GIT_COMMITTER_EMAIL=daemon@example.test", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
-		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=include.path", "GIT_CONFIG_VALUE_0=/daemon/config",
+		"GIT_AUTHOR_NAME=Ambient", "GIT_AUTHOR_EMAIL=ambient@example.test", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
+		"GIT_COMMITTER_NAME=Ambient", "GIT_COMMITTER_EMAIL=ambient@example.test", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=include.path", "GIT_CONFIG_VALUE_0=/ambient/config",
 		"GIT_CONFIG_KEY_99=user.name", "GIT_CONFIG_VALUE_99=Orphan",
-		"GIT_CONFIG_PARAMETERS='user.name=Daemon'",
+		"GIT_CONFIG_PARAMETERS='user.name=Ambient'",
 		"GIT_CONFIG_GLOBAL=/private/global", "GIT_CONFIG_NOSYSTEM=1", "PATH=/toolchain", "GH_TOKEN=credential",
 	}
 	if runtime.GOOS == "windows" {
