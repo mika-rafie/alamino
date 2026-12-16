@@ -15,8 +15,37 @@ type migration struct {
 	sql  string
 }
 
-// migrations is the chain. It is empty until the first feature needs a table.
-var migrations = []migration{}
+// migrations is the chain.
+var migrations = []migration{
+	{name: "projects", sql: projectsStep},
+}
+
+// A project is a GitHub repository the person registered from a checkout of
+// it. The ids are never used twice (AUTOINCREMENT), because the folder of the
+// app's clone is named after the id and must never be taken for another
+// project's.
+//
+// The survey is the JSON text of the structure survey, read as a whole and
+// never queried by field. The title columns are the project's pull request
+// title convention.
+const projectsStep = `
+CREATE TABLE project (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	name           TEXT NOT NULL UNIQUE,
+	host           TEXT NOT NULL,
+	repo           TEXT NOT NULL,
+	origin         TEXT NOT NULL,
+	checkout       TEXT NOT NULL,
+	default_branch TEXT NOT NULL DEFAULT '',
+	mission        TEXT NOT NULL DEFAULT '',
+	title_kind     TEXT NOT NULL DEFAULT 'conventional',
+	title_prefixes TEXT NOT NULL DEFAULT '[]',
+	survey         TEXT NOT NULL DEFAULT '',
+	surveyed_at    TEXT NOT NULL DEFAULT '',
+	created_at     TEXT NOT NULL,
+	UNIQUE (host, repo)
+) STRICT;
+`
 
 // migrate applies the steps the database has not seen yet, each in its own
 // transaction together with the new version, so a step is applied whole or
