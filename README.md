@@ -1,43 +1,267 @@
 # alamino
 
-alamino is being rebuilt as a desktop app with a command-line companion.
-It will have two jobs: tracking the tasks you are working on, and improving a tool you build by passing each change down a line of narrow roles while measuring its quality at every step.
-[VISION.md](VISION.md) holds the principles the rebuild follows.
+alamino is a desktop app with a command-line companion.
+It has two jobs: tracking the tasks you are working on, and improving a tool you build by passing each change down a line of narrow roles while measuring its quality at every step.
+
+The two programs are `alamino-app`, the window, and `alamino`, the command-line program.
+They ship together, use the same code and read the same data.
 
 ## Status
+
+alamino is being rebuilt in phases, and this page describes what is on `main` today.
+
+| Phase | What it brings | State |
+| --- | --- | --- |
+| 0 | The app, its window, the command-line program, the build and the release | Done |
+| 1 | Track: projects, the board, the backlog, plans | Next |
+| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
+| 4 | The four-role and six-role pipelines | Planned |
+
+What works today:
+
+- The app opens its window, shows the version it was built from and links to this repository.
+- `alamino version` prints the same version.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
 
-What is here today is the base the rebuild starts from:
+## Install
 
-- the command-line program, with one command: `alamino version`
-- the packages kept from the gate for the phases to come: the adapters that run coding agents, the readers of agent session files, and the git and process helpers
+macOS is the system the app is used on and checked by hand.
+Windows and Linux are built, tested and run by CI on every change, and by nobody's hands so far.
 
-The desktop app, its release archives and the install instructions for macOS, Windows and Linux arrive with the next change.
+Releases are published on the [Releases page](https://github.com/mika-rafie/alamino/releases).
+Each release holds one archive per system and a `checksums.txt`.
+If there is no release for your system yet, build from source: the steps are given for each system below.
 
-## Build
+| System | Archive |
+| --- | --- |
+| macOS 13 or later, Apple silicon and Intel | `alamino-<version>-macos-universal.zip` |
+| Windows 10 and 11, x64 | `alamino-<version>-windows-amd64.zip` |
+| Linux, x86-64 | `alamino-<version>-linux-amd64.tar.gz` |
+| Linux, arm64 | `alamino-<version>-linux-arm64.tar.gz` |
 
-You need [Go](https://go.dev/dl/) 1.26 or later, which fetches the exact toolchain named in `go.mod` by itself.
+### macOS
+
+#### From a release
+
+Download `alamino-<version>-macos-universal.zip` and `checksums.txt` into one folder, then run this in that folder:
+
+```sh
+shasum -a 256 --ignore-missing -c checksums.txt
+unzip alamino-*-macos-universal.zip
+mv alamino.app /Applications/
+```
+
+The first command must print `OK` next to the archive's name.
+
+The app is signed ad hoc.
+It is not signed with an Apple Developer ID and it is not notarized, so macOS refuses to open a copy that was downloaded with a browser.
+Remove the mark the browser left on it, once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/alamino.app
+```
+
+Then open alamino from Launchpad, Spotlight or the Applications folder.
+
+The command-line program is inside the app.
+Link it into a folder that is on your `PATH`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/alamino.app/Contents/MacOS/alamino /usr/local/bin/alamino
+alamino version
+```
+
+#### From source
+
+You need:
+
+- the Xcode Command Line Tools, for the C compiler and `codesign`: `xcode-select --install`
+- [Go](https://go.dev/dl/) 1.26 or later, which fetches the exact toolchain named in `go.mod` by itself
+- [Node.js](https://nodejs.org/) 26 or later
+- [pnpm](https://pnpm.io/installation) 11
 
 ```sh
 git clone https://github.com/mika-rafie/alamino.git
 cd alamino
-make build
-bin/alamino version
+make app
+cp -R bin/alamino.app /Applications/
 ```
 
-On Windows there is no `make`: run `go build -o bin\alamino.exe ./cmd/alamino`.
+An app built on your own Mac carries no quarantine mark, so it opens without the `xattr` step.
+It is built for your Mac's processor only, and the command-line program is linked the same way as above.
+
+### Windows
+
+The window is drawn by the WebView2 Runtime.
+It is part of Windows 11, and most Windows 10 machines already have it.
+If it is missing, install the Evergreen Runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+#### From a release
+
+Download `alamino-<version>-windows-amd64.zip` and `checksums.txt` into one folder, then run this in PowerShell in that folder:
+
+```powershell
+$archive = (Get-Item .\alamino-*-windows-amd64.zip).Name
+(Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+Select-String -Path .\checksums.txt -Pattern $archive -SimpleMatch
+```
+
+The first line printed must be the same as the start of the second.
+Then unpack the archive and start the app:
+
+```powershell
+Unblock-File $archive
+Expand-Archive $archive -DestinationPath "$env:LOCALAPPDATA\Programs"
+& "$env:LOCALAPPDATA\Programs\alamino\alamino-app.exe"
+```
+
+The programs are not code-signed.
+`Unblock-File` removes the mark the browser left on the archive.
+Without it, Windows shows "Windows protected your PC" on the first start: choose "More info", then "Run anyway".
+
+The command-line program is `alamino.exe`, in the same folder.
+Add that folder to your `PATH`, then open a new terminal:
+
+```powershell
+$folder = "$env:LOCALAPPDATA\Programs\alamino"
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$folder", "User")
+```
+
+```powershell
+alamino version
+```
+
+#### From source
+
+You need [Git](https://git-scm.com/download/win), [Go](https://go.dev/dl/) 1.26 or later, [Node.js](https://nodejs.org/) 26 or later and [pnpm](https://pnpm.io/installation) 11.
+The app needs no C compiler on Windows.
+
+```powershell
+git clone https://github.com/mika-rafie/alamino.git
+cd alamino
+go run ./build app
+```
+
+This writes `bin\alamino-app.exe` and `bin\alamino.exe`.
+Keep the two files in one folder.
+
+### Linux
+
+The window is drawn by GTK 4 and WebKitGTK 6.0.
+On Ubuntu 24.04 or later and Debian 13 or later:
+
+```sh
+sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
+```
+
+Other distributions carry the same two libraries under their own names, for example `gtk4` and `webkitgtk6.0` on Fedora.
+Only the Ubuntu names are checked by CI.
+
+#### From a release
+
+Download the archive for your processor and `checksums.txt` into one folder, then run this in that folder:
+
+```sh
+sha256sum --ignore-missing -c checksums.txt
+mkdir -p ~/.local/opt ~/.local/bin ~/.local/share/applications
+tar -xzf alamino-*-linux-*.tar.gz -C ~/.local/opt
+ln -sf ~/.local/opt/alamino/alamino ~/.local/bin/alamino
+sed -e "s|^Exec=.*|Exec=$HOME/.local/opt/alamino/alamino-app|" \
+    -e "s|^Icon=.*|Icon=$HOME/.local/opt/alamino/alamino.png|" \
+    ~/.local/opt/alamino/alamino.desktop > ~/.local/share/applications/alamino.desktop
+```
+
+The first command must print `OK` next to the archive's name.
+The last one adds alamino to your desktop's application menu.
+You can also start the app directly:
+
+```sh
+~/.local/opt/alamino/alamino-app
+```
+
+If `~/.local/bin` is on your `PATH`, the command-line program answers:
+
+```sh
+alamino version
+```
+
+#### From source
+
+You need [Go](https://go.dev/dl/) 1.26 or later, [Node.js](https://nodejs.org/) 26 or later, [pnpm](https://pnpm.io/installation) 11, and the C compiler and headers the window is built against:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+git clone https://github.com/mika-rafie/alamino.git
+cd alamino
+make app
+```
+
+This writes `bin/alamino-app` and `bin/alamino`.
+Keep the two files in one folder.
+
+### Where alamino keeps its data
+
+Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
+Set `ALAMINO_HOME` to use another folder.
+The folder and its logs are readable by your user only.
+
+### Uninstall
+
+Remove the app (`/Applications/alamino.app`, `%LOCALAPPDATA%\Programs\alamino` or `~/.local/opt/alamino`), the link or `PATH` entry you added for the command-line program, on Linux `~/.local/share/applications/alamino.desktop`, and the data folder.
+
+## Security notes
+
+These are the risks that stay with you when you run alamino.
+They are written down so they can be weighed.
+
+What is true today:
+
+- **The archives are not signed by a publisher.**
+  The macOS app is signed ad hoc and not notarized, and the Windows programs are not code-signed.
+  What ties a download to this repository is `checksums.txt` in the same release, so check it as shown above.
+- **The window runs only the app's own script.**
+  Its pages are files built into the program.
+  Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
+  The page can ask three things of the program: the version, opening an `https` address in your browser, and logging a policy violation.
+  `make windowcheck` opens the real window and checks each refusal.
+- **The window still carries the Wails runtime.**
+  A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
+  The defence is the policy above: no script but the app's own ever runs in the page.
+  Frames are forbidden outright because of advisory [GHSA-2p5f-2gx8-mh8m](https://github.com/advisories/GHSA-2p5f-2gx8-mh8m).
+- **alamino sends nothing anywhere.**
+  There is no telemetry and no update check.
+
+What the role pipeline adds when it lands, in phase 3:
+
+- **Role agents run with their permission checks bypassed.**
+  A role is a coding agent working alone in a worktree, and it cannot stop to ask before each command.
+  Whatever an agent can do with your user account, a role can do.
+- **Role agents can read the secrets you let the app copy.**
+  A project's setup recipe names exact files, such as an `.env`, that are copied into the worktree so its tests can run.
+  The contents never enter the database, the pull request or the window, and the copies are removed with the worktree, but the agent working there can read them.
+- **The app acts on GitHub with your login.**
+  It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
 
 ## Development
 
 ```sh
-make test   # every Go test under the race detector
-make lint   # gofmt and go vet
-make fmt    # format the Go files
+make app          # build the app and the command-line program into bin/
+make run          # build, then open the app
+make test         # every Go test under the race detector, and the interface's tests
+make lint         # gofmt, go vet, the TypeScript compiler and ESLint
+make windowcheck  # open the real window and check what it refuses
+make package      # build, check and run this system's release archive
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the conventions.
+Each target is a short name for a step of the Go program in `build/`, which runs the same way on every system.
+`go run ./build` lists the steps, and on Windows that is how you run them.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the conventions and how a release is made.
+[VISION.md](VISION.md) holds the principles a change is judged against.
 
 ## Attribution
 

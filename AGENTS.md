@@ -2,11 +2,13 @@
 
 This file is for agentic coding tools working in this repo.
 
-alamino is being rebuilt as a desktop app with a command-line companion, in phases.
-Today the repository holds the command-line program, `cmd/alamino`, and the packages kept from the product it replaces.
+alamino is a desktop app and a command-line program that share their code.
+`cmd/alamino-app` is the window (Wails v3 over the system webview) and `cmd/alamino` is the command-line program, which builds without cgo.
 Implementation code lives under `internal/`, and the package names there are the layout map.
-Build, test and lint commands are owned by the `Makefile`.
+The interface is `frontend/` (React, TypeScript, Vite, pnpm).
+Every build, lint, test, package and release step is a step of the Go program in `build/`: `go run ./build` lists them, and the `Makefile` gives them short names.
 
+alamino is being rebuilt in phases, and the Status table of `README.md` says which have landed.
 Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `agentsession`, `git`, `scm`, `procreap`, `safepath` and others).
 Do not delete one for being unused, and do not describe a feature of a phase that has not landed as if it existed.
 
@@ -15,33 +17,51 @@ Safest local verification sequence after non-trivial changes:
 - `make fmt`
 - `make lint`
 - `make test`
-- `make build`
+- `make windowcheck` when touching `internal/desktop`, `internal/bridge`, `frontend/` or `cmd/windowcheck`
+- `make package` when touching `build/` or what a release holds
 
 ## Where detail lives
 
 - Principles a change is judged against: `VISION.md`.
-- What exists today: `README.md`.
-- Conventions: `CONTRIBUTING.md`.
+- What a person installs and what stays exposed to them: `README.md`.
+  Its "Security notes" must stay true, so a change that alters what is exposed updates them in the same pull request.
+- Conventions and how a release is made: `CONTRIBUTING.md`.
 - Per-area implementation maps (owning functions, invariants, regression lists): `.agents/skills/<area>/SKILL.md` (`.claude/skills` is a symlink to it).
   Read the matching skill before changing that area.
-- Never hand-edit `CHANGELOG.md` or `.release-please-manifest.json`, which release-please writes.
+- What a release archive holds: `build/targets.go`.
+- Never hand-edit `CHANGELOG.md` or `.release-please-manifest.json`, which release-please writes, or `frontend/bindings/` and `frontend/dist/`, which the build writes.
 
 ## Invariants every change must keep
 
 - This repository is public and the app is used on private projects.
   Never name or describe such a project in code, tests, fixtures, documents, commit messages or pull requests.
 - The command-line program builds with `CGO_ENABLED=0`.
-- Text from outside (task text, pull request text, branch names, agent output) reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
+  `internal/desktop` is the only package that imports Wails, and nothing reachable from `cmd/alamino` may import it, `internal/bridge` or `frontend` (`TestTheCLIDoesNotDependOnTheWindow`).
+- The window's content security policy (`internal/desktop/policy.go`) allows no inline script or style, no remote origin and no frame.
+  Never loosen a directive to make something work, and give a new kind of content in the window a new check in `cmd/windowcheck`.
+  Owner: `desktop-window` skill.
+- What the page can ask of the Go side is the method list of `internal/bridge`, pinned by `TestTheWindowCanCallOnlyTheListedMethods`.
+  Only `frontend/src/core.ts` imports the generated bindings or `@wailsio/runtime`.
+- Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
 - No telemetry, no update check and no analytics client.
-- Everything the program writes goes under the home that `internal/paths` gives (`ALAMINO_HOME`, or `~/.alamino`), in folders and logs readable by their owner only.
+  Neither program contacts a server today, and the README says so.
+- Everything the programs write goes under the home that `internal/paths` gives (`ALAMINO_HOME`, or `~/.alamino`), in folders and logs readable by their owner only.
   `paths.New()` refuses the default home under `go test`, so a test sets `ALAMINO_HOME` to a temp dir.
-- `internal/db` is the one SQLite database.
+- `internal/db` is the one SQLite database of both programs.
   Its migration chain is append-only: a step that has shipped is never edited, and a database newer than the program is refused.
-- In a workflow, every action is pinned to a full commit and every job names its own permissions.
+- `build/targets.go` is the one definition of a release.
+  The package step, the check step, the release workflow and the README's install section all follow it, and tests fail when they disagree.
+  Owner: `release-workflow` skill.
+- In a workflow, every action is pinned to a full commit, every job names its own permissions, and nothing but a `matrix` value is pasted into a script (`build/workflows_test.go`).
+- A release stays a draft until a person publishes it, and no job publishes one.
 
 ## Test and CI conventions
 
-- CI runs lint and the tests on macOS, Windows and Linux.
+- Run the Go tests through `make test` or `go run ./build test`.
+  A direct `go test` of a package that links the window works, but on macOS it prints linker warnings about the deployment target that mean nothing.
+- The tests of `frontend` under the `production` build tag read the built interface, so they need `make frontend` first, and `make test` does that.
+- CI runs lint, tests, the window check and the release archive on macOS, Windows and Linux.
+  Only macOS is ever checked by hand, so a change to the window or the build is not verified on the other two until CI has run.
 - The rest is owned by the `testing-conventions` skill.
 
 ## Maintaining this file
