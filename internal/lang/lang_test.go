@@ -1,6 +1,7 @@
 package lang
 
 import (
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -142,8 +143,19 @@ func TestTheTableIsWellFormed(t *testing.T) {
 			t.Errorf("two manifests have the file name %q", m.File)
 		}
 		files[m.File] = true
+		for _, pattern := range m.Beside {
+			if matched, err := path.Match(pattern, m.File); err != nil || matched {
+				t.Errorf("%s: the pattern %q must be valid and must not match the manifest itself (err %v)", m.File, pattern, err)
+			}
+		}
 		if got, ok := ManifestNamed(m.File); !ok || got.Ecosystem != m.Ecosystem {
 			t.Errorf("ManifestNamed(%q) = %v, %v", m.File, got.Ecosystem, ok)
+		}
+	}
+	for name, want := range map[string]bool{"requirements-dev.txt": true, "requirements_test.txt": true, "requirements.txt": false, "requirements.in": false, "notes.txt": false} {
+		m, _ := ManifestNamed("requirements.txt")
+		if got := slices.ContainsFunc(m.Beside, func(pattern string) bool { ok, _ := path.Match(pattern, name); return ok }); got != want {
+			t.Errorf("%s is read beside requirements.txt: %v, want %v", name, got, want)
 		}
 	}
 	if _, ok := ManifestNamed("Cargo.toml"); ok {

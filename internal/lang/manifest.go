@@ -16,6 +16,10 @@ import (
 type Manifest struct {
 	File      string
 	Ecosystem Ecosystem
+	// Beside are patterns (as path.Match reads them) of files in the same
+	// folder that are read the same way and add to the unit's dependencies,
+	// such as requirements-dev.txt. They do not make a folder a unit.
+	Beside []string
 	// dependencies reads the names of the packages the file asks for.
 	dependencies func(content []byte) ([]string, error)
 }
@@ -25,7 +29,10 @@ type Manifest struct {
 var manifests = []Manifest{
 	{File: "package.json", Ecosystem: NPM, dependencies: packageJSON},
 	{File: "pyproject.toml", Ecosystem: PyPI, dependencies: pyproject},
-	{File: "requirements.txt", Ecosystem: PyPI, dependencies: requirements},
+	{File: "requirements.txt", Ecosystem: PyPI, Beside: []string{"requirements?*.txt"}, dependencies: requirements},
+	// A setup.py is a program, so its dependencies are not read: it only
+	// says that the folder is a Python unit.
+	{File: "setup.py", Ecosystem: PyPI, dependencies: func([]byte) ([]string, error) { return nil, nil }},
 	{File: "go.mod", Ecosystem: Go, dependencies: goMod},
 }
 
