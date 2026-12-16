@@ -31,5 +31,5 @@ func run(args []string) int {
 	// cleans up after itself instead of being cut off halfway.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return cli.Run(ctx, args, os.Stdout, os.Stderr)
+	return cli.Run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 }

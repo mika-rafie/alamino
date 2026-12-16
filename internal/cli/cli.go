@@ -18,9 +18,13 @@ import (
 // exit code: 0 on success, 1 when the command failed. Ending ctx stops a
 // command that is waiting on git, and the command then cleans up after
 // itself before it returns.
-func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+//
+// Standard input is read only by a command that was asked to, such as
+// task add --body -.
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRoot()
 	root.SetArgs(args)
+	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	if err := root.ExecuteContext(ctx); err != nil {
@@ -63,7 +67,7 @@ func newRoot() *cobra.Command {
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(newVersion(), newProject())
+	root.AddCommand(newVersion(), newProject(), newTask(), newStatus())
 	return root
 }
 

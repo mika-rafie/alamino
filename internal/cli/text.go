@@ -33,6 +33,21 @@ func printable(text string) string {
 	return b.String()
 }
 
+// printableLines is printable for a text of several lines, such as the body
+// of a task. The lines and the tabs are kept, so the text reads as it was
+// typed, and each stretch between them is made safe on its own.
+func printableLines(text string) string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		cells := strings.Split(line, "\t")
+		for j, cell := range cells {
+			cells[j] = printable(cell)
+		}
+		lines[i] = strings.Join(cells, "\t")
+	}
+	return strings.Join(lines, "\n")
+}
+
 // counted is a number with its noun, in the singular for one: "1 file",
 // "3 files".
 func counted(n int, noun string) string {
