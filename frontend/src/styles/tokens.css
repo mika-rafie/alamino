@@ -1,0 +1,51 @@
+/*
+ * The values every screen draws from: colours, spacing, type and shape.
+ * A screen uses these names and never a raw colour, so light and dark stay
+ * in step.
+ *
+ * --color-background is also the colour the window is filled with before this
+ * file loads, in internal/desktop. A test keeps the two the same.
+ */
+:root {
+  color-scheme: light dark;
+
+  --color-background: #fafaf9;
+  --color-surface: #ffffff;
+  --color-text: #1c1917;
+  --color-text-muted: #57534e;
+  --color-border: #e7e5e4;
+  --color-accent: #1d4ed8;
+  --color-danger: #b91c1c;
+  --color-focus: #2563eb;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --font-family:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-size-small: 12px;
+  --font-size-body: 14px;
+  --font-size-title: 18px;
+  --line-height: 1.5;
+
+  --radius: 6px;
+  --header-height: 44px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #18181b;
+    --color-surface: #212124;
+    --color-text: #f4f4f5;
+    --color-text-muted: #a1a1aa;
+    --color-border: #303036;
+    --color-accent: #93c5fd;
+    --color-danger: #fca5a5;
+    --color-focus: #60a5fa;
+  }
+}
