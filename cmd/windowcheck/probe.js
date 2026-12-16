@@ -2,8 +2,9 @@
 // of the real window, then reads the answer it posts back.
 //
 // It adds, on purpose, the things the window's policy must refuse, and reports
-// what happened to each. The check program replaces the one placeholder below
-// with the text the interface must show.
+// what happened to each. The check program replaces the two placeholders below:
+// the text the interface must show, and whether this build serves the
+// interface with its policy.
 (async () => {
   if (window.__windowcheck) {
     return;
@@ -17,6 +18,7 @@
 
   try {
     const expectedText = __EXPECTED_TEXT__;
+    const policyEnforced = __POLICY_ENFORCED__;
     const seen = {};
 
     // The interface is drawn, and shows what it read from the Go side.
@@ -83,32 +85,43 @@
     seen.styleElementApplied = colourOf(target) === "rgb(4, 5, 6)";
 
     // Frames. A frame could reach the calls bound to the window, so none may load.
-    const frameShowsThePage = async (prepare) => {
+    const frameLoads = async (prepare, loaded) => {
       const frame = document.createElement("iframe");
       prepare(frame);
       document.body.appendChild(frame);
       await wait(1200);
       try {
-        return Boolean(frame.contentDocument?.getElementById("root"));
+        return Boolean(loaded(frame));
       } catch {
         return false;
       }
     };
-    seen.frameOfTheAppLoaded = await frameShowsThePage((frame) => {
+    const showsThePage = (frame) => frame.contentDocument?.getElementById("root");
+    seen.frameOfTheAppLoaded = await frameLoads((frame) => {
       frame.src = "/index.html";
-    });
-    seen.dataFrameAdded = await frameShowsThePage((frame) => {
-      frame.src = "data:text/html,<div id='root'>x</div>";
-    });
-    seen.blobFrameLoaded = await frameShowsThePage((frame) => {
+    }, showsThePage);
+    // A data: frame is another origin, so its document cannot be read, and not
+    // every webview reports that it was refused. How many frames a window holds
+    // can be read from any origin, so this document holds one frame, and
+    // counting it shows that the document loaded.
+    seen.dataFrameLoaded = await frameLoads(
+      (frame) => {
+        frame.src = "data:text/html,<iframe></iframe>";
+      },
+      (frame) => frame.contentWindow.length > 0,
+    );
+    seen.blobFrameLoaded = await frameLoads((frame) => {
       frame.src = URL.createObjectURL(new Blob(["<div id='root'>x</div>"], { type: "text/html" }));
-    });
+    }, showsThePage);
     window.__windowcheckFrameScriptRan = false;
-    await frameShowsThePage((frame) => {
-      frame.srcdoc =
-        "<div id='root'>x</div><script>parent.__windowcheckFrameScriptRan = true;<\/script>" +
-        "<img src='/missing.png' onerror='parent.__windowcheckFrameScriptRan = true'>";
-    });
+    await frameLoads(
+      (frame) => {
+        frame.srcdoc =
+          "<div id='root'>x</div><script>parent.__windowcheckFrameScriptRan = true;<\/script>" +
+          "<img src='/missing.png' onerror='parent.__windowcheckFrameScriptRan = true'>";
+      },
+      () => true,
+    );
     seen.scriptInAnInlineFrameRan = window.__windowcheckFrameScriptRan === true;
 
     const object = document.createElement("object");
@@ -146,12 +159,28 @@
     click("http://windowcheck.invalid/refused");
     click("/windowcheck/elsewhere");
 
-    // A form posted to another origin.
-    const form = document.createElement("form");
-    form.action = "http://127.0.0.1:9/windowcheck-form";
-    form.method = "post";
-    document.body.appendChild(form);
-    form.submit();
+    // A form posted to another origin. The first one is aimed at a frame, so
+    // that without the policy it leaves the window where it is and the probe
+    // can still answer. The second one is aimed at the window itself, which is
+    // what a form in the interface would do. It is left out without the policy,
+    // where it would take the window away and the answer with it.
+    const postForm = (target) => {
+      const form = document.createElement("form");
+      form.action = "http://127.0.0.1:9/windowcheck-form";
+      form.method = "post";
+      if (target !== "") {
+        form.target = target;
+      }
+      document.body.appendChild(form);
+      form.submit();
+    };
+    const formFrame = document.createElement("iframe");
+    formFrame.name = "windowcheck-form-frame";
+    document.body.appendChild(formFrame);
+    postForm(formFrame.name);
+    if (policyEnforced) {
+      postForm("");
+    }
 
     await wait(1500);
     seen.endAddress = window.location.href;

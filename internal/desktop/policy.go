@@ -32,6 +32,9 @@ var ContentSecurityPolicy = strings.Join([]string{
 
 // withSecurityHeaders serves every asset with the window's policy.
 func withSecurityHeaders(next http.Handler) http.Handler {
+	if !PolicyEnforced {
+		return next
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
 		header.Set("Content-Security-Policy", ContentSecurityPolicy)

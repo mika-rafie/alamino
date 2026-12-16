@@ -39,6 +39,11 @@ type Options struct {
 	// app leaves it nil, which drops them. The window check uses it to read
 	// what its probe saw.
 	RawMessage func(message string)
+	// Ended is called once the app has shut down, just before the process
+	// ends. On macOS quitting ends the process and Run never returns, so
+	// whatever a program must do last, such as leaving with a status of its
+	// own, is done here and not after Run.
+	Ended func()
 }
 
 // App is the running desktop app: the Wails application and its one window.
@@ -47,7 +52,8 @@ type App struct {
 	window *application.WebviewWindow
 }
 
-// Run shows the window and returns when the app quits.
+// Run shows the window and returns when the app quits. On macOS it does not
+// return: quitting ends the process there, after Options.Ended.
 func (a *App) Run() error { return a.app.Run() }
 
 // Quit closes the window and ends Run.
@@ -104,6 +110,7 @@ func New(opts Options) (*App, error) {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		PostShutdown: opts.Ended,
 	}
 	if !opts.ManyAtOnce {
 		// The engine runs inside the app, so two apps would run the same work

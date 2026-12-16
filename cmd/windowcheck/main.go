@@ -6,6 +6,11 @@
 // origin, links that leave the app), and reads back what happened to each.
 // It never opens a browser and never reaches another machine.
 //
+// The build makes it twice. The second build (the windowcheck_open tag) serves
+// the same interface without the policy, and there every check that depends on
+// the policy must fail. A check that passed both times would be reading its
+// own expectations and not the window, on that system's webview at least.
+//
 // Run it with make windowcheck. It needs a display: on Linux without one, run
 // it under xvfb-run.
 package main
@@ -39,7 +44,8 @@ var probeScript string
 const inlineScript = `<script>document.documentElement.setAttribute("data-windowcheck-inline", "ran");</script>`
 
 const (
-	expectedTextPlaceholder = "__EXPECTED_TEXT__"
+	expectedTextPlaceholder   = "__EXPECTED_TEXT__"
+	policyEnforcedPlaceholder = "__POLICY_ENFORCED__"
 
 	messagePrefix = "windowcheck:"
 	openedAddress = "https://windowcheck.invalid/opened?from=link"
@@ -63,6 +69,7 @@ func run(stdout, stderr io.Writer) int {
 	}
 
 	observed := &observations{}
+	end := &ending{}
 	done := make(chan outcome, 1)
 	finish := func(o outcome) {
 		select {
@@ -76,6 +83,9 @@ func run(stdout, stderr io.Writer) int {
 		Log:        slog.New(observed),
 		OpenURL:    observed.open,
 		ManyAtOnce: true,
+		// On macOS quitting ends the process with status 0 and Run never
+		// returns, which would report a failed check as a passed one.
+		Ended: func() { os.Exit(end.status(stderr)) },
 		RawMessage: func(message string) {
 			body, ours := strings.CutPrefix(message, messagePrefix)
 			if !ours {
@@ -109,18 +119,13 @@ func run(stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	expectedText, err := json.Marshal("Version " + buildinfo.CurrentVersion())
+	probe, err := probeFor("Version "+buildinfo.CurrentVersion(), desktop.PolicyEnforced)
 	if err != nil {
 		fmt.Fprintln(stderr, "windowcheck:", err)
 		return 2
 	}
-	if strings.Count(probeScript, expectedTextPlaceholder) != 1 {
-		fmt.Fprintln(stderr, "windowcheck: probe.js must hold its placeholder exactly once")
-		return 2
-	}
-	app.RunInPage(strings.Replace(probeScript, expectedTextPlaceholder, string(expectedText), 1))
+	app.RunInPage(probe)
 
-	exit := make(chan int, 1)
 	go func() {
 		var result outcome
 		select {
@@ -131,10 +136,12 @@ func run(stdout, stderr io.Writer) int {
 		code := 1
 		if result.err != nil {
 			fmt.Fprintln(stderr, "windowcheck:", result.err)
-		} else if report(stdout, checks(*result.seen, observed)) {
+		} else if report(stdout, checks(*result.seen, observed), desktop.PolicyEnforced) {
 			code = 0
+		} else {
+			fmt.Fprint(stdout, whatWasSeen(*result.seen, observed))
 		}
-		exit <- code
+		end.judge(code)
 		app.Quit()
 	}()
 
@@ -142,18 +149,55 @@ func run(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "windowcheck:", err)
 		return 2
 	}
-	select {
-	case code := <-exit:
-		return code
-	default:
+	return end.status(stderr)
+}
+
+// ending is the status the program leaves with. Until the check has judged
+// the window it is a failure, so a window that closes early never passes.
+type ending struct {
+	mu     sync.Mutex
+	judged bool
+	code   int
+}
+
+func (e *ending) judge(code int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.judged, e.code = true, code
+}
+
+func (e *ending) status(stderr io.Writer) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.judged {
 		fmt.Fprintln(stderr, "windowcheck: the window closed before the check ended")
 		return 1
 	}
+	return e.code
 }
 
 type outcome struct {
 	seen *seenByProbe
 	err  error
+}
+
+// probeFor returns probe.js with its two placeholders filled in.
+func probeFor(expectedText string, policyEnforced bool) (string, error) {
+	text, err := json.Marshal(expectedText)
+	if err != nil {
+		return "", err
+	}
+	probe := probeScript
+	for placeholder, value := range map[string]string{
+		expectedTextPlaceholder:   string(text),
+		policyEnforcedPlaceholder: fmt.Sprint(policyEnforced),
+	} {
+		if strings.Count(probe, placeholder) != 1 {
+			return "", fmt.Errorf("probe.js must hold %s exactly once", placeholder)
+		}
+		probe = strings.Replace(probe, placeholder, value, 1)
+	}
+	return probe, nil
 }
 
 // withInlineScript returns the built frontend with one inline script added to
@@ -202,6 +246,7 @@ type seenByProbe struct {
 	StyleElementApplied   bool `json:"styleElementApplied"`
 
 	FrameOfTheAppLoaded      bool `json:"frameOfTheAppLoaded"`
+	DataFrameLoaded          bool `json:"dataFrameLoaded"`
 	BlobFrameLoaded          bool `json:"blobFrameLoaded"`
 	ScriptInAnInlineFrameRan bool `json:"scriptInAnInlineFrameRan"`
 	ObjectLoaded             bool `json:"objectLoaded"`
@@ -300,10 +345,23 @@ func ownViolations(beforeProbe []loggedViolation) []string {
 	return own
 }
 
+// check is one thing the window must hold to.
 type check struct {
 	name   string
 	passed bool
 	detail string
+	// needsPolicy marks a check that can pass only because the window is
+	// served with its policy. In the build without the policy it must fail.
+	needsPolicy bool
+}
+
+// holds tells whether a check came out the way this build must see it: passed
+// with the policy, and failed without it when the policy is what it rests on.
+func (c check) holds(policyEnforced bool) bool {
+	if policyEnforced || !c.needsPolicy {
+		return c.passed
+	}
+	return !c.passed
 }
 
 func checks(seen seenByProbe, observed *observations) []check {
@@ -312,13 +370,14 @@ func checks(seen seenByProbe, observed *observations) []check {
 
 	own := ownViolations(observed.violationsBeforeProbe)
 	blocked := func(name string, happened bool) check {
-		return check{name: name, passed: !happened}
+		return check{name: name, passed: !happened, needsPolicy: true}
 	}
 	violation := func(name, directive, blockedPrefix string) check {
 		return check{
-			name:   name,
-			passed: seen.violated(directive, blockedPrefix),
-			detail: fmt.Sprintf("no %s violation was raised", directive),
+			name:        name,
+			passed:      seen.violated(directive, blockedPrefix),
+			detail:      fmt.Sprintf("no %s violation was raised", directive),
+			needsPolicy: true,
 		}
 	}
 
@@ -341,7 +400,7 @@ func checks(seen seenByProbe, observed *observations) []check {
 		blocked("a style attribute is not applied", seen.StyleAttributeApplied),
 		blocked("a style element is not applied", seen.StyleElementApplied),
 		blocked("a frame of the app itself does not load", seen.FrameOfTheAppLoaded),
-		violation("a frame of a data: address is refused", "frame-src", "data"),
+		blocked("a frame of a data: address does not load", seen.DataFrameLoaded),
 		blocked("a frame of a blob: address does not load", seen.BlobFrameLoaded),
 		blocked("a script in an inline frame does not run", seen.ScriptInAnInlineFrameRan),
 		blocked("an object does not load", seen.ObjectLoaded),
@@ -354,36 +413,79 @@ func checks(seen seenByProbe, observed *observations) []check {
 			detail: fmt.Sprintf("the window asked to open %q", observed.opened),
 		},
 		{
-			name:   "the window is still on the app after the links and the form",
+			name:   "the window is still on the app at the end",
 			passed: seen.StartAddress != "" && seen.EndAddress == seen.StartAddress,
 			detail: fmt.Sprintf("it started at %q and ended at %q", seen.StartAddress, seen.EndAddress),
 		},
 		{
-			name:   "the interface reports violations to the app log",
-			passed: observed.violationsDuringProbe > 0 && observed.violationsDuringProbe >= len(seen.Violations),
-			detail: fmt.Sprintf("the page saw %d and the log got %d", len(seen.Violations), observed.violationsDuringProbe),
+			name:        "the interface reports violations to the app log",
+			passed:      observed.violationsDuringProbe > 0 && observed.violationsDuringProbe >= len(seen.Violations),
+			detail:      fmt.Sprintf("the page saw %d and the log got %d", len(seen.Violations), observed.violationsDuringProbe),
+			needsPolicy: true,
 		},
 	}
 }
 
-// report prints one line per check and tells whether all passed.
-func report(out io.Writer, results []check) bool {
-	allPassed := true
+// report prints one line per check and tells whether every check came out the
+// way this build must see it.
+//
+// With the policy, every check must pass. Without it, the checks that rest on
+// the policy must fail, and the others must still pass.
+func report(out io.Writer, results []check, policyEnforced bool) bool {
+	if !policyEnforced {
+		fmt.Fprintln(out, "This build serves the interface without its policy.")
+		fmt.Fprintln(out, "A check that rests on the policy must fail here, or it proves nothing.")
+		fmt.Fprintln(out)
+	}
+	allHold, resting := true, 0
 	for _, result := range results {
-		if result.passed {
-			fmt.Fprintln(out, "ok    "+result.name)
+		name := result.name
+		if !policyEnforced && result.needsPolicy {
+			resting++
+			name = "fails without the policy: " + name
+		}
+		if result.holds(policyEnforced) {
+			fmt.Fprintln(out, "ok    "+name)
 			continue
 		}
-		allPassed = false
-		fmt.Fprintln(out, "FAIL  "+result.name)
+		allHold = false
+		if !policyEnforced && result.needsPolicy {
+			fmt.Fprintln(out, "FAIL  passes without the policy too: "+result.name)
+			continue
+		}
+		fmt.Fprintln(out, "FAIL  "+name)
 		if result.detail != "" {
 			fmt.Fprintln(out, "      "+result.detail)
 		}
 	}
-	if allPassed {
+	switch {
+	case allHold && policyEnforced:
 		fmt.Fprintf(out, "\nwindowcheck: all %d checks passed\n", len(results))
-	} else {
+	case allHold:
+		fmt.Fprintf(out, "\nwindowcheck: without the policy, the %d checks that rest on it fail and the other %d pass\n", resting, len(results)-resting)
+	case policyEnforced:
 		fmt.Fprintln(out, "\nwindowcheck: the window does not hold")
+	default:
+		fmt.Fprintln(out, "\nwindowcheck: the check cannot tell this window from one served with its policy")
 	}
-	return allPassed
+	return allHold
+}
+
+// whatWasSeen is printed after a failed report. Only macOS is ever checked by
+// hand, so on the other systems this is all there is to read a failure from.
+func whatWasSeen(seen seenByProbe, observed *observations) string {
+	observed.mu.Lock()
+	defer observed.mu.Unlock()
+
+	var out strings.Builder
+	fmt.Fprintf(&out, "\nthe page reported %d violations:\n", len(seen.Violations))
+	for _, violation := range seen.Violations {
+		fmt.Fprintf(&out, "      %s %q\n", violation.Directive, violation.Blocked)
+	}
+	fmt.Fprintf(&out, "the log got %d before the probe and %d during it\n", len(observed.violationsBeforeProbe), observed.violationsDuringProbe)
+	for _, violation := range observed.violationsBeforeProbe {
+		fmt.Fprintf(&out, "      before the probe: %s %q\n", violation.directive, violation.blocked)
+	}
+	fmt.Fprintf(&out, "the request to another origin %s\n", seen.FetchToAnotherOrigin)
+	return out.String()
 }

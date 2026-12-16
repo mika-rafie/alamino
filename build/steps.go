@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -249,22 +251,68 @@ func copyFile(source, destination string) error {
 	return os.WriteFile(destination, data, info.Mode().Perm())
 }
 
-// windowCheck opens the real window on the real interface and checks what it
-// refuses. It needs a display.
+// The two builds of the window check, as they are named in bin/.
+const (
+	windowCheckName     = "windowcheck"
+	openWindowCheckName = "windowcheck-open"
+)
+
+// openPolicyTag builds a program that serves the interface without its
+// policy. The second build of the window check carries it, and nothing else.
+const openPolicyTag = "windowcheck_open"
+
+// openPolicyGuard is what stops the compiler when the app is built with that
+// tag. It is declared nowhere, on purpose (cmd/alamino-app/policy_open.go).
+const openPolicyGuard = "theAppIsNeverBuiltWithoutItsPolicy"
+
+// windowCheck opens the real window on the real interface, twice.
+//
+// The first build serves the interface with the app's policy, and every check
+// must pass. The second serves it without the policy, and every check that
+// rests on the policy must fail: only then does a pass in the first build say
+// something about the window, on this system's webview, and not about the
+// check. Last, the app itself must refuse to be built without its policy.
 func (b *builder) windowCheck() error {
 	if err := b.frontend(); err != nil {
 		return err
 	}
-	out := b.path("bin", b.exe("windowcheck"))
+	if err := b.runWindowCheck(windowCheckName, "production"); err != nil {
+		return err
+	}
+	if err := b.runWindowCheck(openWindowCheckName, "production,"+openPolicyTag); err != nil {
+		return err
+	}
+	return b.appRefusesTheOpenPolicy()
+}
+
+func (b *builder) runWindowCheck(name, tags string) error {
+	out := b.path("bin", b.exe(name))
 	build := command{
 		env:  b.windowEnv(),
 		name: "go",
-		args: []string{"build", "-tags", "production", "-trimpath", "-o", out, "./cmd/windowcheck"},
+		args: []string{"build", "-tags", tags, "-trimpath", "-o", out, "./cmd/windowcheck"},
 	}
 	if err := b.run(build); err != nil {
 		return err
 	}
 	return b.run(command{name: out})
+}
+
+func (b *builder) appRefusesTheOpenPolicy() error {
+	args := []string{"build", "-tags", "production," + openPolicyTag, "-o", os.DevNull, "./cmd/alamino-app"}
+	fmt.Fprintln(b.stdout, "+ go "+strings.Join(args, " ")+" (this must fail)")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = b.root
+	cmd.Env = append(os.Environ(), b.windowEnv()...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return fmt.Errorf("the app was built without its policy: cmd/alamino-app must refuse the %s tag", openPolicyTag)
+	}
+	if !bytes.Contains(out, []byte(openPolicyGuard)) {
+		return fmt.Errorf("the app did not build without its policy, but not because of its guard:\n%s", out)
+	}
+	fmt.Fprintln(b.stdout, "ok    the app refuses to be built without its policy")
+	return nil
 }
 
 // clean removes what the other steps wrote, and nothing else: the folders are

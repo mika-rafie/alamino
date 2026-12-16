@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -79,20 +80,139 @@ func TestReportFailsWhenACheckFails(t *testing.T) {
 	passed := report(&out, []check{
 		{name: "first", passed: true},
 		{name: "second", passed: false, detail: "why"},
-	})
+	}, true)
 
 	if passed {
 		t.Fatal("report passed with a failed check")
 	}
-	for _, want := range []string{"ok    first", "FAIL  second", "      why"} {
+	for _, want := range []string{"ok    first", "FAIL  second", "      why", "the window does not hold"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())
 		}
 	}
 }
 
-func TestTheProbeHoldsItsPlaceholderOnce(t *testing.T) {
-	if got := strings.Count(probeScript, expectedTextPlaceholder); got != 1 {
-		t.Fatalf("probe.js holds the placeholder %d times, want 1", got)
+func TestWithoutThePolicyTheChecksThatRestOnItMustFail(t *testing.T) {
+	tests := []struct {
+		name    string
+		results []check
+		holds   bool
+		want    string
+	}{
+		{
+			name: "the policy checks fail and the others pass",
+			results: []check{
+				{name: "drawn", passed: true},
+				{name: "no inline script", passed: false, needsPolicy: true},
+			},
+			holds: true,
+			want:  "ok    fails without the policy: no inline script",
+		},
+		{
+			name: "a policy check passes all the same",
+			results: []check{
+				{name: "drawn", passed: true},
+				{name: "no inline script", passed: true, needsPolicy: true},
+			},
+			holds: false,
+			want:  "FAIL  passes without the policy too: no inline script",
+		},
+		{
+			name: "a check that does not rest on the policy fails",
+			results: []check{
+				{name: "drawn", passed: false, detail: "why"},
+				{name: "no inline script", passed: false, needsPolicy: true},
+			},
+			holds: false,
+			want:  "FAIL  drawn",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+
+			holds := report(&out, tt.results, false)
+
+			if holds != tt.holds {
+				t.Errorf("report() = %v, want %v\n%s", holds, tt.holds, out.String())
+			}
+			if !strings.Contains(out.String(), tt.want) {
+				t.Errorf("the report lacks %q:\n%s", tt.want, out.String())
+			}
+		})
+	}
+}
+
+// The checks that rest on the policy are named here on purpose. A new check is
+// either added to this count or to the other names, so nobody adds one without
+// deciding whether the build without the policy must see it fail.
+func TestTheChecksThatRestOnThePolicy(t *testing.T) {
+	var resting int
+	var others []string
+	for _, c := range checks(seenByProbe{}, &observations{}) {
+		if c.needsPolicy {
+			resting++
+			continue
+		}
+		others = append(others, c.name)
+	}
+
+	if resting != 16 {
+		t.Errorf("%d checks rest on the policy, want 16", resting)
+	}
+	want := []string{
+		"the interface is drawn and shows the version read from the Go side",
+		"the interface itself violates nothing",
+		"an https link opens in the system browser, and no other link opens anything",
+		"the window is still on the app at the end",
+	}
+	if !slices.Equal(others, want) {
+		t.Errorf("the checks that do not rest on the policy are\n%q\nwant\n%q", others, want)
+	}
+}
+
+func TestTheProbeTakesItsTwoValues(t *testing.T) {
+	for _, enforced := range []bool{true, false} {
+		probe, err := probeFor(`Version "2"`, enforced)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, placeholder := range []string{expectedTextPlaceholder, policyEnforcedPlaceholder} {
+			if strings.Contains(probe, placeholder) {
+				t.Errorf("the probe still holds %s", placeholder)
+			}
+		}
+		for _, want := range []string{
+			`const expectedText = "Version \"2\"";`,
+			fmt.Sprintf("const policyEnforced = %v;", enforced),
+		} {
+			if !strings.Contains(probe, want) {
+				t.Errorf("the probe lacks %q", want)
+			}
+		}
+	}
+}
+
+func TestTheProgramFailsUntilTheCheckHasJudgedTheWindow(t *testing.T) {
+	var stderr bytes.Buffer
+	end := &ending{}
+
+	if got := end.status(&stderr); got != 1 {
+		t.Errorf("before the check judged the window the status is %d, want 1", got)
+	}
+	if !strings.Contains(stderr.String(), "closed before the check ended") {
+		t.Errorf("an early end is not explained: %q", stderr.String())
+	}
+
+	for _, code := range []int{0, 1} {
+		stderr.Reset()
+		end.judge(code)
+		if got := end.status(&stderr); got != code {
+			t.Errorf("after the check judged %d the status is %d", code, got)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("a judged check printed %q", stderr.String())
+		}
 	}
 }
