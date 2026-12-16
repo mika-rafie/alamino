@@ -1,0 +1,125 @@
+package status
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+// every is the facts of every kind of task there is.
+var every = map[string]Facts{
+	"open":    {Closed: NotClosed},
+	"done":    {Closed: ClosedDone},
+	"dropped": {Closed: ClosedDropped},
+}
+
+func TestAnOpenTaskIsInTheBacklogAndCanBeClosedEitherWay(t *testing.T) {
+	got := Of(Facts{})
+	if got.State != Backlog || got.Label != "Backlog" || got.Lane != BacklogLane {
+		t.Errorf("an open task is %+v, want the backlog", got)
+	}
+	for _, action := range []Action{MarkDone, Drop} {
+		if c, known := got.Control(action); !known || !c.Enabled || c.Reason != "" {
+			t.Errorf("%s on an open task is %+v, want it enabled with no reason", action, c)
+		}
+	}
+}
+
+func TestAClosedTaskHasNoEnabledControlAndSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		closed Closing
+		state  State
+		label  string
+		lane   Lane
+		reason string
+	}{
+		{ClosedDone, Done, "Done", DoneLane, "This task is already done."},
+		{ClosedDropped, Dropped, "Dropped", NoLane, "This task was dropped."},
+	} {
+		got := Of(Facts{Closed: tc.closed})
+		if got.State != tc.state || got.Label != tc.label || got.Lane != tc.lane {
+			t.Errorf("closed as %q: %+v, want state %q, label %q, lane %q", tc.closed, got, tc.state, tc.label, tc.lane)
+		}
+		if enabled := got.Enabled(); len(enabled) != 0 {
+			t.Errorf("closed as %q: %v can still be used", tc.closed, enabled)
+		}
+		for _, c := range got.Controls {
+			if c.Reason != tc.reason {
+				t.Errorf("closed as %q: %s is disabled because %q, want %q", tc.closed, c.Action, c.Reason, tc.reason)
+			}
+		}
+	}
+}
+
+// A screen draws the controls it is given, so the list must be the same for
+// every task: a control that came and went would move the others.
+func TestEveryStatusListsEveryControlInTheSameOrder(t *testing.T) {
+	want := []Action{MarkDone, Drop}
+	for name, facts := range every {
+		var got []Action
+		for _, c := range Of(facts).Controls {
+			got = append(got, c.Action)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the controls are %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestAControlIsEnabledOrSaysWhyItIsNot(t *testing.T) {
+	for name, facts := range every {
+		for _, c := range Of(facts).Controls {
+			if c.Label == "" {
+				t.Errorf("%s: %s has no label", name, c.Action)
+			}
+			if c.Enabled == (c.Reason != "") {
+				t.Errorf("%s: %s is enabled=%v with the reason %q", name, c.Action, c.Enabled, c.Reason)
+			}
+		}
+	}
+}
+
+func TestATaskOnTheBoardIsInALaneTheBoardHas(t *testing.T) {
+	var lanes []Lane
+	for _, lane := range Lanes() {
+		if lane.Label == "" {
+			t.Errorf("the lane %q has no label", lane.ID)
+		}
+		lanes = append(lanes, lane.ID)
+	}
+	if want := []Lane{BacklogLane, DoneLane}; !slices.Equal(lanes, want) {
+		t.Errorf("the lanes are %v, want %v", lanes, want)
+	}
+	for name, facts := range every {
+		if lane := Of(facts).Lane; lane != NoLane && !slices.Contains(lanes, lane) {
+			t.Errorf("%s: the lane %q is not a lane of the board", name, lane)
+		}
+	}
+}
+
+func TestAnActionNobodyKnowsHasNoControl(t *testing.T) {
+	if c, known := Of(Facts{}).Control("approve"); known {
+		t.Errorf("an unknown action has the control %+v", c)
+	}
+}
+
+// The window reads a status as JSON, and a list it can loop over must never
+// arrive as null.
+func TestAStatusIsWrittenWithListsThatAreNeverNull(t *testing.T) {
+	for name, facts := range every {
+		text, err := json.Marshal(Of(facts))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read map[string]any
+		if err := json.Unmarshal(text, &read); err != nil {
+			t.Fatal(err)
+		}
+		if _, isList := read["controls"].([]any); !isList {
+			t.Errorf("%s: controls is written as %v", name, read["controls"])
+		}
+	}
+	if text, _ := json.Marshal(Of(Facts{Closed: ClosedDone}).Enabled()); string(text) != "[]" {
+		t.Errorf("no enabled control is written as %s, want []", text)
+	}
+}
