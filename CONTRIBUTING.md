@@ -63,6 +63,19 @@ On Linux it then installs the archive with the README's own commands and opens t
 
 `AGENTS.md` holds what a coding agent needs to know before it works here, and `VISION.md` the principles a change is judged against.
 
+### Adding a language or a framework
+
+The table in `internal/lang` is the one place a language is named, and the structure survey reads it.
+
+1. Add an entry to `languages` in `internal/lang/lang.go`: its id, its name, its ecosystem, its extensions, the extensions that hold parts of an interface, and the rule that tells a test file from its path.
+2. If its packages come from an ecosystem the table does not know, add the ecosystem and its manifest to `manifests` in `internal/lang/manifest.go`, with a function that reads the dependency names from the file.
+3. Add the frameworks worth knowing about to `frameworks`, each with the kind that says what it tells about a project: interface, service, data, command-line or test.
+4. Add the cases to `internal/lang/lang_test.go`.
+   `TestTheTableIsWellFormed` already fails on an extension or a package claimed twice.
+
+A stored survey is not made again by itself.
+When a change makes the survey read more, raise `survey.Version`, and every project then shows its structure as not read until it is refreshed.
+
 ## How a release is made
 
 1. release-please keeps a pull request open with the next version and its changelog.

@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans | Next |
+| 1 | Track: projects, the board, the backlog, plans | In progress: projects |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -22,6 +22,7 @@ What works today:
 
 - The app opens its window, shows the version it was built from and links to this repository.
 - `alamino version` prints the same version.
+- `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -221,12 +222,46 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
-The folder and its logs are readable by your user only.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
+The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
 
 Remove the app (`/Applications/alamino.app`, `%LOCALAPPDATA%\Programs\alamino` or `/opt/alamino`), the link or `PATH` entry you added for the command-line program, and the data folder.
 On Linux, also remove `/usr/local/share/applications/alamino.desktop`, and `/etc/apparmor.d/alamino-app` if you installed it.
+
+## Use
+
+### Register a project
+
+A project is a repository on GitHub, registered from your own checkout of it.
+Run this inside the checkout:
+
+```sh
+alamino project add
+```
+
+alamino reads the `origin` address of the checkout, makes its own clone under its data folder, and fetches the default branch with your git credentials.
+From that branch it reads the structure of the project: its languages, its units (the folders with a manifest of their own, such as a `package.json` or a `pyproject.toml`), the frameworks each unit is built on, its tests and its CI workflows.
+From the history it reads how the project writes its pull request titles: as conventional commits, or with a prefix of its own such as `backend:`.
+
+Your checkout is only read.
+Nothing is fetched into it and nothing is written to it.
+
+| Command | What it does |
+| --- | --- |
+| `alamino project add [path]` | Registers the repository the checkout at `path`, or the current folder, was cloned from. `--name` gives it a short name other than the repository's, and `--mission` a short text on what it is for. |
+| `alamino project list` | Lists the projects. |
+| `alamino project show <project>` | Shows a project and the structure read from it. |
+| `alamino project refresh <project>` | Fetches the default branch again and reads the structure it has now. |
+| `alamino project set <project>` | Changes what you decide: `--mission "..."`, `--title conventional`, or `--title prefix --prefix backend --prefix frontend`. |
+| `alamino project remove <project>` | Forgets the project and deletes alamino's clone of it. Your checkout and the repository on GitHub are not touched. |
+
+A project goes by its name or by the `owner/name` of its repository.
+`list` and `show` print JSON with `--json`.
+
+alamino reads Python, JavaScript, TypeScript and Go.
+A language is one entry of one table, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-language-or-a-framework) says how to add one.
 
 ## Security notes
 
@@ -251,8 +286,17 @@ What is true today:
   Ubuntu 23.10 and later let a program set up a user namespace only when a profile allows it, to shrink what a flaw in the kernel can be reached through.
   The profile in the archive allows it to `/opt/alamino/alamino-app`, because the sandbox of the webview is built on one, and confines the app in no other way.
   It names that one file, in a folder only root can write to, so no other program gains anything from it.
-- **alamino sends nothing anywhere.**
+- **alamino keeps a copy of each project you register.**
+  The clone under the data folder holds the default branch of the repository and its history, readable by your user only.
+  `alamino project remove` deletes it.
+  A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
+- **alamino talks to one place: the origin of a project you register.**
+  `alamino project add` and `alamino project refresh` run `git` to fetch the default branch from it.
+  Nothing is pushed, and your checkout is only read.
   There is no telemetry and no update check.
+- **Text that comes from a repository is printed as text.**
+  A file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
+  The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
 
 What the role pipeline adds when it lands, in phase 3:
 

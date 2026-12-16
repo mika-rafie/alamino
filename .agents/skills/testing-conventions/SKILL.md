@@ -21,6 +21,10 @@ metadata:
   Agent harnesses inject git config through `GIT_CONFIG_COUNT`, and a test run started from a git hook inherits `GIT_DIR` and the identity.
   A test that needs one of them sets it again with `t.Setenv`, as `setSafeBareRepositoryExplicit` does.
   Do the same in any new package whose tests run git.
+- `internal/gittest` holds the same isolation as `gittest.Main`, for a new package: `internal/clone`, `internal/core` and `internal/cli` call it from their `TestMain`.
+  It also makes repositories in temp folders (`gittest.NewRepo`) and stands one in for a repository on GitHub (`gittest.NewGitHub`): a global git config of the test's own carries a `url.<folder>.insteadOf` rule, so the code under test fetches a `github.com` address and reaches a folder on this machine.
+  `GitHub.Missing` gives an address that leads to a folder that does not exist, for the case where origin cannot be reached.
+  No test fetches from the network.
 - `internal/agent` has no `TestMain`, so its tests that run git isolate per test through `identityAgentRepo` in `internal/agent/commit_identity_test.go`.
 - A test that needs a global git config writes its own file and points `GIT_CONFIG_GLOBAL` at it with `t.Setenv`, as `internal/git/commit_identity_test.go` does.
 - Production code must keep working without these overrides, which is why `internal/git` passes `--git-dir` for bare repositories.

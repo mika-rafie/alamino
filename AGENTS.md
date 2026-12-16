@@ -9,7 +9,7 @@ The interface is `frontend/` (React, TypeScript, Vite, pnpm).
 Every build, lint, test, package and release step is a step of the Go program in `build/`: `go run ./build` lists them, and the `Makefile` gives them short names.
 
 alamino is being rebuilt in phases, and the Status table of `README.md` says which have landed.
-Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `agentsession`, `git`, `scm`, `procreap`, `safepath` and others).
+Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `agentsession`, `procreap`, `safepath` and others).
 Do not delete one for being unused, and do not describe a feature of a phase that has not landed as if it existed.
 
 Safest local verification sequence after non-trivial changes:
@@ -48,7 +48,17 @@ Safest local verification sequence after non-trivial changes:
   Only `frontend/src/core.ts` imports the generated bindings or `@wailsio/runtime`.
 - Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
 - No telemetry, no update check and no analytics client.
-  Neither program contacts a server today, and the README says so.
+  The programs contact one place, the origin of a registered project, and only to fetch (`internal/clone`).
+  The README's "Security notes" say so, and a change that adds another place updates them.
+- The person's checkout is only read: its origin address and the folder it is in.
+  Never fetch into it, write to it, or run a git command there that takes a lock.
+  Everything the app does with a repository happens in its own bare clone under the home (`internal/clone`).
+  `TestRegisteringLeavesTheCheckoutAsItWas` compares every file of a checkout before and after.
+- `internal/core` is what both programs call, and it holds the rules.
+  `internal/cli` and `internal/bridge` only print or pass on what it returns.
+- `internal/lang` is the one table of languages, manifests and frameworks.
+  No other package names a language.
+- What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.
 - Everything the programs write goes under the home that `internal/paths` gives (`ALAMINO_HOME`, or `~/.alamino`), in folders and logs readable by their owner only.
   `paths.New()` refuses the default home under `go test`, so a test sets `ALAMINO_HOME` to a temp dir.
 - `internal/db` is the one SQLite database of both programs.
@@ -64,6 +74,8 @@ Safest local verification sequence after non-trivial changes:
 - Run the Go tests through `make test` or `go run ./build test`.
   A direct `go test` of a package that links the window works, but on macOS it prints linker warnings about the deployment target that mean nothing.
 - The tests of `frontend` under the `production` build tag read the built interface, so they need `make frontend` first, and `make test` does that.
+- A package whose tests run git calls `gittest.Main` from its `TestMain`, and stands a local repository in for one on GitHub with `gittest.NewGitHub`.
+  No test fetches from the network.
 - CI runs lint, tests, the window check and the release archive on macOS, Windows and Linux, and on Linux it installs the archive with the README's own commands.
   Only macOS is ever checked by hand, so a change to the window or the build is not verified on the other two until CI has run.
 - The rest is owned by the `testing-conventions` skill.
