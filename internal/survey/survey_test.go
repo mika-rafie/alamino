@@ -37,7 +37,7 @@ dependencies = ["fastapi>=0.115", "sqlalchemy>=2"]
 [dependency-groups]
 dev = ["pytest>=8"]
 `),
-		"api/requirements.txt":                file("uvicorn\n"),
+		"api/requirements.txt":                file("uvicorn\nclick\n"),
 		"api/requirements-dev.txt":            file("hypothesis\n"),
 		"api/uv.lock":                         file("version = 1\n"),
 		"api/app/main.py":                     file("from fastapi import FastAPI\napp = FastAPI()\n"),
@@ -107,11 +107,12 @@ func TestATwoServiceProjectIsRead(t *testing.T) {
 	wantUnits := []Unit{
 		{
 			Path: "api", Language: "python", Manifest: "api/pyproject.toml",
+			// From pyproject.toml alone: the requirements files next to it
+			// are not read once it names dependencies.
 			Frameworks: []Framework{
 				{ID: "fastapi", Name: "FastAPI", Kind: lang.Service},
 				{ID: "sqlalchemy", Name: "SQLAlchemy", Kind: lang.Data},
 				{ID: "pytest", Name: "pytest", Kind: lang.Test},
-				{ID: "hypothesis", Name: "Hypothesis", Kind: lang.Test},
 			},
 			Sources: 2, Tests: 2, Interface: 0,
 		},
@@ -205,6 +206,26 @@ func TestOneFolderCanHoldAUnitOfTwoEcosystems(t *testing.T) {
 		// requirements.txt comes before setup.py in the table, so it names the unit.
 		{Path: ".", Language: "python", Manifest: "requirements.txt", Frameworks: []Framework{{ID: "click", Name: "Click", Kind: lang.CommandLine}}, Sources: 2},
 	}
+	if !reflect.DeepEqual(s.Units, want) {
+		t.Errorf("units\n%+v\nwant\n%+v", s.Units, want)
+	}
+}
+
+// A pyproject.toml that only configures tools names no dependency, so the
+// requirements files are the declaration, the ones beside it included.
+func TestTheNextManifestIsReadWhenTheFirstNamesNoDependency(t *testing.T) {
+	s := read(t, fstest.MapFS{
+		"pyproject.toml":       file("[tool.ruff]\nline-length = 100\n"),
+		"requirements.txt":     file("flask\n"),
+		"requirements-dev.txt": file("pytest\n"),
+		"notes.txt":            file("django\n"),
+		"app.py":               file("import flask\n"),
+	})
+	want := []Unit{{
+		Path: ".", Language: "python", Manifest: "pyproject.toml",
+		Frameworks: []Framework{{ID: "flask", Name: "Flask", Kind: lang.Service}, {ID: "pytest", Name: "pytest", Kind: lang.Test}},
+		Sources:    1,
+	}}
 	if !reflect.DeepEqual(s.Units, want) {
 		t.Errorf("units\n%+v\nwant\n%+v", s.Units, want)
 	}

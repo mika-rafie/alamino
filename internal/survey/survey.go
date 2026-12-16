@@ -354,14 +354,23 @@ func (r *reader) describe(u *unit) Unit {
 	return described
 }
 
-// dependencies reads every manifest of the unit's ecosystem in its folder,
-// and the files the table names beside them.
+// dependencies reads what the unit depends on from the manifests of its
+// ecosystem in its folder, in the table's order of preference, and stops at
+// the first one that names a dependency, together with the files the table
+// names beside it.
+//
+// It stops there because the manifests of one folder are not equals. A
+// pyproject.toml declares what the project asks for, and a requirements.txt
+// next to it is then usually the full list of what got installed, where a
+// library three levels down would be taken for a choice of the project. A
+// pyproject.toml that only configures tools names nothing, and then the
+// requirements.txt is the declaration.
 func (r *reader) dependencies(u *unit) []string {
-	var names []string
 	for _, m := range lang.Manifests() {
 		if m.Ecosystem != u.ecosystem {
 			continue
 		}
+		var names []string
 		for _, file := range r.names {
 			if path.Dir(file) != u.folder || !reads(m, path.Base(file)) {
 				continue
@@ -379,8 +388,11 @@ func (r *reader) dependencies(u *unit) []string {
 			}
 			names = append(names, found...)
 		}
+		if len(names) > 0 {
+			return names
+		}
 	}
-	return names
+	return nil
 }
 
 // reads reports whether a manifest's reader applies to a file name: the
