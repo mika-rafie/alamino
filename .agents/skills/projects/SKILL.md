@@ -31,6 +31,9 @@ A project is a repository on GitHub, registered from the person's checkout of it
 - An id is never used twice (`AUTOINCREMENT`), so a clone folder left behind can never be taken for another project's.
   Regression: `TestTheIDOfARemovedProjectIsNotUsedAgain`.
 - `RemoveProject` deletes the clone before the row, so a folder that cannot be deleted still has an owner and the removal can be run again.
+  The tasks of a project are deleted with it, so a project with open tasks is removed only when the person says so (`Removal.WithOpenTasks`, `--with-tasks`).
+  The count that decides is a moment old, so the statement that deletes checks the condition again (`db.DeleteProjectWithoutOpenTasks`).
+  Regression: `TestAProjectWithOpenTasksIsRemovedOnlyWhenToldTo`.
 - No secret is stored.
   `clone.Address` runs before the address reaches the database or the clone's config.
   Regression: `TestATokenInTheOriginIsStoredNowhere` reads every file under the home for the token.

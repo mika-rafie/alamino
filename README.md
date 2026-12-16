@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans | In progress: projects |
+| 1 | Track: projects, the board, the backlog, plans | In progress: projects, the backlog |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -23,6 +23,7 @@ What works today:
 - The app opens its window, shows the version it was built from and links to this repository.
 - `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
+- `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -223,6 +224,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
 It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
+The database holds what you tell alamino: your projects and the tasks you type.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -255,13 +257,54 @@ Nothing is fetched into it and nothing is written to it.
 | `alamino project show <project>` | Shows a project and the structure read from it. |
 | `alamino project refresh <project>` | Fetches the default branch again and reads the structure it has now. |
 | `alamino project set <project>` | Changes what you decide: `--mission "..."`, `--title conventional`, or `--title prefix --prefix backend --prefix frontend`. |
-| `alamino project remove <project>` | Forgets the project and deletes alamino's clone of it. Your checkout and the repository on GitHub are not touched. |
+| `alamino project remove <project>` | Forgets the project and deletes alamino's clone of it and its tasks. Your checkout and the repository on GitHub are not touched. A project that still has open tasks is removed only with `--with-tasks`. |
 
 A project goes by its name or by the `owner/name` of its repository.
 `list` and `show` print JSON with `--json`.
 
 alamino reads Python, JavaScript, TypeScript and Go.
 A language is one entry of one table, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-language-or-a-framework) says how to add one.
+
+### Keep a backlog
+
+A task is something you mean to do in a project.
+It has a title on one line and, when there is more to say, a body of any length.
+Run this inside the checkout of a registered project:
+
+```sh
+alamino task add "Show the total in the cart"
+```
+
+The task goes to the backlog of that project and gets a number.
+It stays there until you close it, as done or as dropped:
+
+```sh
+alamino task done 1
+```
+
+`alamino status` prints the board: each project with its tasks, and for each task its status and what you can do with it now.
+
+```text
+shop  acme/shop
+  ID  LANE     STATUS   YOU CAN     TASK
+  2   Backlog  Backlog  done, drop  Fix the login redirect
+  1   Done     Done     -           Show the total in the cart
+```
+
+| Command | What it does |
+| --- | --- |
+| `alamino task add <title>` | Adds a task to the project whose checkout you are in, or to the one named with `--project`. `--body "..."` takes the rest of what there is to say, and `--body -` reads it from standard input. |
+| `alamino task list` | Lists the open tasks of every project, the oldest first. `--project` keeps one project, and `--all` adds the tasks that are done or dropped. |
+| `alamino task show <number>` | Shows a task: its text, its status, and for each thing you could do with it either the command to type or the reason it is not possible. |
+| `alamino task done <number>` | Closes a task as done. It moves to the Done lane of the board. |
+| `alamino task drop <number>` | Closes a task that will not be done. It leaves the board, and `alamino task list --all` still lists it. |
+| `alamino status` | Prints the board. `--project` keeps one project. The Done lane lists the last twenty tasks and counts the older ones. |
+
+A closed task stays closed.
+`add`, `list`, `show` and `status` print JSON with `--json`, which is the form for a program or an agent to read.
+
+The status of a task is never stored.
+One function works it out from what is recorded, together with what can be done and the reason for what cannot, and the command and the app both show its answer.
 
 ## Security notes
 
@@ -294,9 +337,12 @@ What is true today:
   `alamino project add` and `alamino project refresh` run `git` to fetch the default branch from it.
   Nothing is pushed, and your checkout is only read.
   There is no telemetry and no update check.
-- **Text that comes from a repository is printed as text.**
-  A file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
+- **Text that comes from outside is printed as text.**
+  A task, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
+  A task is kept exactly as it was typed, and nothing in it is ever run.
+- **Your tasks are in the database, as plain text.**
+  Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 
 What the role pipeline adds when it lands, in phase 3:
 

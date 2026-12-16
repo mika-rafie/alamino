@@ -56,6 +56,10 @@ Safest local verification sequence after non-trivial changes:
   `TestRegisteringLeavesTheCheckoutAsItWas` compares every file of a checkout before and after.
 - `internal/core` is what both programs call, and it holds the rules.
   `internal/cli` and `internal/bridge` only print or pass on what it returns.
+- The status of a task is derived by `internal/status` from what is recorded, and never stored.
+  Its answer holds every control, enabled or disabled with a reason.
+  Both programs show that answer, and `internal/core` refuses an action whose control is disabled (`TestTheCoreDoesExactlyWhatTheStatusEnables`).
+  No other package decides a state, a lane or whether something can be done.
 - `internal/lang` is the one table of languages, manifests and frameworks.
   No other package names a language.
 - What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.
