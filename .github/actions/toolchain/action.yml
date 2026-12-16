@@ -1,0 +1,57 @@
+name: Toolchain
+description: >-
+  Go, Node and pnpm at the versions the repository names. On Linux, also the
+  libraries the window is built against and a display server to open it on.
+
+runs:
+  using: composite
+  steps:
+    # The version is the toolchain line of go.mod.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    # The version is the packageManager field of frontend/package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: frontend/package.json
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: frontend/.node-version
+        cache: pnpm
+        cache-dependency-path: frontend/pnpm-lock.yaml
+
+    # The window is GTK 4 with WebKitGTK 6.0. A runner has no screen, so the
+    # steps that open the window run under xvfb-run.
+    - name: Install what the window is built against (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb
+
+    # The Go tests start git and build programs many times over, and Defender
+    # scans every start and every file they write, which makes the same tests
+    # several times slower than on Linux. The runner is thrown away after the
+    # job, so the trees the job itself writes are left out of the scan. Best
+    # effort on purpose: an image without the Defender commands must not fail.
+    - name: Leave the build and test trees out of Defender scanning (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        try {
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $env:TEMP,
+            (go env GOCACHE),
+            (go env GOMODCACHE),
+            (go env GOROOT)
+          ) | Where-Object { $_ } | Sort-Object -Unique
+          Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+          Add-MpPreference -ExclusionProcess 'go.exe', 'git.exe' -ErrorAction Stop
+          Write-Host "Defender exclusions added for: $($paths -join ', ')"
+        } catch {
+          Write-Host "::warning::Defender exclusions are not available, so the Windows steps run untuned: $_"
+        }
