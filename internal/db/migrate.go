@@ -19,6 +19,7 @@ type migration struct {
 var migrations = []migration{
 	{name: "projects", sql: projectsStep},
 	{name: "tasks", sql: tasksStep},
+	{name: "plans", sql: plansStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -69,6 +70,54 @@ CREATE TABLE task (
 	CHECK ((closed_at = '') = (closed_as = ''))
 ) STRICT;
 CREATE INDEX task_by_project ON task (project_id, closed_as, closed_at);
+`
+
+// A plan is a plan file found in the checkout of a project, and a plan item
+// is one section of it. The file stays the source of truth: these rows are
+// what the last reading of it found, and they are replaced at every reading.
+//
+// An item is known by its anchor, which stays the same as long as its heading
+// and the headings above it do, so a task made from an item still points at
+// it after the file was edited elsewhere. An item or a plan that is no longer
+// found is deleted, unless a task was made from it: then it is kept and
+// marked gone, so the task still says where it came from.
+//
+// missing is the JSON list of the paths the item names that are not in the
+// checkout.
+//
+// plan_patterns is the JSON list of the names a plan file goes by in a
+// project. An empty list means the names the program looks for by default.
+const plansStep = `
+ALTER TABLE project ADD COLUMN plan_patterns TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE plan (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	path       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	indexed_at TEXT NOT NULL,
+	gone_at    TEXT NOT NULL DEFAULT '',
+	UNIQUE (project_id, path)
+) STRICT;
+CREATE TABLE plan_item (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	plan_id  INTEGER NOT NULL REFERENCES plan (id) ON DELETE CASCADE,
+	anchor   TEXT NOT NULL,
+	position INTEGER NOT NULL,
+	level    INTEGER NOT NULL,
+	line     INTEGER NOT NULL,
+	title    TEXT NOT NULL,
+	text     TEXT NOT NULL,
+	missing  TEXT NOT NULL DEFAULT '[]',
+	gone_at  TEXT NOT NULL DEFAULT '',
+	UNIQUE (plan_id, anchor)
+) STRICT;
+CREATE TABLE task_link (
+	task_id      INTEGER NOT NULL REFERENCES task (id) ON DELETE CASCADE,
+	plan_item_id INTEGER NOT NULL REFERENCES plan_item (id) ON DELETE CASCADE,
+	created_at   TEXT NOT NULL,
+	PRIMARY KEY (task_id, plan_item_id)
+) STRICT;
+CREATE INDEX task_link_by_item ON task_link (plan_item_id);
 `
 
 // migrate applies the steps the database has not seen yet, each in its own

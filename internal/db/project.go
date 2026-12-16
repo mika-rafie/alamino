@@ -34,6 +34,9 @@ type Project struct {
 	Survey     []byte
 	SurveyedAt time.Time
 	CreatedAt  time.Time
+	// PlanPatterns is the names a plan file goes by in this project. Empty
+	// means the names the program looks for by default.
+	PlanPatterns []string
 }
 
 // NewProject is what a project is registered with. The rest arrives with its
@@ -48,7 +51,7 @@ type NewProject struct {
 	CreatedAt time.Time
 }
 
-const projectColumns = `id, name, host, repo, origin, checkout, default_branch, mission, title_kind, title_prefixes, survey, surveyed_at, created_at`
+const projectColumns = `id, name, host, repo, origin, checkout, default_branch, mission, title_kind, title_prefixes, survey, surveyed_at, created_at, plan_patterns`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -56,12 +59,12 @@ type scanner interface {
 
 func scanProject(row scanner) (Project, error) {
 	var (
-		p                     Project
-		prefixes, survey      string
-		surveyedAt, createdAt string
+		p                       Project
+		prefixes, survey, plans string
+		surveyedAt, createdAt   string
 	)
 	err := row.Scan(&p.ID, &p.Name, &p.Host, &p.Repo, &p.Origin, &p.Checkout, &p.DefaultBranch, &p.Mission,
-		&p.TitleKind, &prefixes, &survey, &surveyedAt, &createdAt)
+		&p.TitleKind, &prefixes, &survey, &surveyedAt, &createdAt, &plans)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
@@ -70,6 +73,9 @@ func scanProject(row scanner) (Project, error) {
 	}
 	if err := json.Unmarshal([]byte(prefixes), &p.TitlePrefixes); err != nil {
 		return Project{}, fmt.Errorf("read project %d: its title prefixes are not a list: %w", p.ID, err)
+	}
+	if err := json.Unmarshal([]byte(plans), &p.PlanPatterns); err != nil {
+		return Project{}, fmt.Errorf("read project %d: its plan patterns are not a list: %w", p.ID, err)
 	}
 	p.Survey = []byte(survey)
 	if p.SurveyedAt, err = parseTime(surveyedAt); err != nil {
@@ -146,6 +152,19 @@ func (d *DB) SetProjectTitle(ctx context.Context, id int64, kind string, prefixe
 		return fmt.Errorf("store the title convention of project %d: %w", id, err)
 	}
 	return d.changeProject(ctx, id, `UPDATE project SET title_kind = ?, title_prefixes = ? WHERE id = ?`, kind, string(list), id)
+}
+
+// SetProjectPlanPatterns stores the names a plan file goes by in the project.
+// An empty list means the names the program looks for by default.
+func (d *DB) SetProjectPlanPatterns(ctx context.Context, id int64, patterns []string) error {
+	if patterns == nil {
+		patterns = []string{}
+	}
+	list, err := json.Marshal(patterns)
+	if err != nil {
+		return fmt.Errorf("store the plan patterns of project %d: %w", id, err)
+	}
+	return d.changeProject(ctx, id, `UPDATE project SET plan_patterns = ? WHERE id = ?`, string(list), id)
 }
 
 // SetProjectMission stores the project's mission text.
