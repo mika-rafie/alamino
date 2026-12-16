@@ -167,27 +167,41 @@ Download the archive for your processor and `checksums.txt` into one folder, the
 
 ```sh
 sha256sum --ignore-missing -c checksums.txt
-mkdir -p ~/.local/opt ~/.local/bin ~/.local/share/applications
-tar -xzf alamino-*-linux-*.tar.gz -C ~/.local/opt
-ln -sf ~/.local/opt/alamino/alamino ~/.local/bin/alamino
-sed -e "s|^Exec=.*|Exec=$HOME/.local/opt/alamino/alamino-app|" \
-    -e "s|^Icon=.*|Icon=$HOME/.local/opt/alamino/alamino.png|" \
-    ~/.local/opt/alamino/alamino.desktop > ~/.local/share/applications/alamino.desktop
+sudo tar -xzf alamino-*-linux-*.tar.gz -C /opt --no-same-owner
+sudo ln -sf /opt/alamino/alamino /usr/local/bin/alamino
+sudo install -Dm644 /opt/alamino/alamino.desktop /usr/local/share/applications/alamino.desktop
 ```
 
 The first command must print `OK` next to the archive's name.
+The second puts the app in `/opt/alamino`, a folder only root can write to.
 The last one adds alamino to your desktop's application menu.
-You can also start the app directly:
+
+On Ubuntu 23.10 or later, and on systems built on it, run these two commands as well:
 
 ```sh
-~/.local/opt/alamino/alamino-app
+sudo install -m 644 /opt/alamino/alamino.apparmor /etc/apparmor.d/alamino-app
+sudo apparmor_parser -r /etc/apparmor.d/alamino-app
 ```
 
-If `~/.local/bin` is on your `PATH`, the command-line program answers:
+Those systems let a program set up a user namespace only when an AppArmor profile allows it, and the sandbox of the webview needs one.
+The profile allows `/opt/alamino/alamino-app` that one thing and confines it in no other way.
+Without it the app stops at start and says why in `~/.alamino/logs/app.log`.
+A system without that rule needs no profile.
+
+Start the app from the application menu, or directly:
+
+```sh
+/opt/alamino/alamino-app
+```
+
+The command-line program answers:
 
 ```sh
 alamino version
 ```
+
+To update, run the same commands on the new archive.
+CI installs the archive with these same commands on Ubuntu 24.04 and opens the app's window there.
 
 #### From source
 
@@ -197,11 +211,11 @@ You need [Go](https://go.dev/dl/) 1.26 or later, [Node.js](https://nodejs.org/) 
 sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
 git clone https://github.com/mika-rafie/alamino.git
 cd alamino
-make app
+go run ./build package
 ```
 
-This writes `bin/alamino-app` and `bin/alamino`.
-Keep the two files in one folder.
+This writes the archive for your processor into `dist/`.
+Install it with the commands of "From a release", from the `tar` line on, with `dist/alamino-*-linux-*.tar.gz` as the archive.
 
 ### Where alamino keeps its data
 
@@ -211,7 +225,8 @@ The folder and its logs are readable by your user only.
 
 ### Uninstall
 
-Remove the app (`/Applications/alamino.app`, `%LOCALAPPDATA%\Programs\alamino` or `~/.local/opt/alamino`), the link or `PATH` entry you added for the command-line program, on Linux `~/.local/share/applications/alamino.desktop`, and the data folder.
+Remove the app (`/Applications/alamino.app`, `%LOCALAPPDATA%\Programs\alamino` or `/opt/alamino`), the link or `PATH` entry you added for the command-line program, and the data folder.
+On Linux, also remove `/usr/local/share/applications/alamino.desktop`, and `/etc/apparmor.d/alamino-app` if you installed it.
 
 ## Security notes
 
@@ -227,11 +242,15 @@ What is true today:
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
   The page can ask three things of the program: the version, opening an `https` address in your browser, and logging a policy violation.
-  `make windowcheck` opens the real window and checks each refusal.
+  `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
   The defence is the policy above: no script but the app's own ever runs in the page.
   Frames are forbidden outright because of advisory [GHSA-2p5f-2gx8-mh8m](https://github.com/advisories/GHSA-2p5f-2gx8-mh8m).
+- **On Ubuntu, the app's AppArmor profile gives it back one thing Ubuntu holds back.**
+  Ubuntu 23.10 and later let a program set up a user namespace only when a profile allows it, to shrink what a flaw in the kernel can be reached through.
+  The profile in the archive allows it to `/opt/alamino/alamino-app`, because the sandbox of the webview is built on one, and confines the app in no other way.
+  It names that one file, in a folder only root can write to, so no other program gains anything from it.
 - **alamino sends nothing anywhere.**
   There is no telemetry and no update check.
 

@@ -57,8 +57,10 @@ func (b *builder) stageLinux(folder string) error {
 	if err := b.stagePrograms(folder); err != nil {
 		return err
 	}
-	if err := copyFile(b.path("build", "linux", "alamino.desktop"), filepath.Join(folder, "alamino.desktop")); err != nil {
-		return err
+	for _, name := range []string{"alamino.desktop", "alamino.apparmor"} {
+		if err := copyFile(b.path("build", "linux", name), filepath.Join(folder, name)); err != nil {
+			return err
+		}
 	}
 	return copyFile(b.path("build", "appicon.png"), filepath.Join(folder, "alamino.png"))
 }

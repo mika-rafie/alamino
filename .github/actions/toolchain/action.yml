@@ -1,8 +1,8 @@
 name: Toolchain
 description: >-
   Go, Node and pnpm at the versions the repository names, and every Go module
-  the build needs. On Linux, also the libraries the window is built against and
-  a display server to open it on.
+  the build needs. On Linux, also the libraries the window is built against, a
+  display server to open it on, and leave to start the webview's sandbox.
 
 runs:
   using: composite
@@ -55,6 +55,17 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install --yes build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb
+
+    # Ubuntu lets a program set up a user namespace, which the webview's
+    # sandbox needs, only when an AppArmor profile allows it. This is what
+    # CONTRIBUTING.md tells a developer on Ubuntu to do: load the profile that
+    # names the programs built in this checkout.
+    - name: Let the programs built here start the webview's sandbox (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        go run ./build apparmor > "$RUNNER_TEMP/alamino-dev.apparmor"
+        sudo apparmor_parser -r "$RUNNER_TEMP/alamino-dev.apparmor"
 
     # The Go tests start git and build programs many times over, and Defender
     # scans every start and every file they write, which makes the same tests

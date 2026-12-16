@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,27 +23,44 @@ const windowReadyLine = "the window is ready"
 // second or two.
 const appStartLimit = 90 * time.Second
 
-// try unpacks this system's archive from dist and runs what it holds. The
-// command-line program must report the release's version, the macOS bundle
-// must still carry a valid signature, and the app must open its window and
-// load its interface.
+// tryFolder is where try keeps its scratch files, under the repository root.
+// It is a folder git ignores. It is not under the system's temp folder,
+// because on Ubuntu the development profile (the apparmor step) names the app
+// unpacked here, and a profile must not name a folder anyone can write to.
+const (
+	tryFolder       = "tmp"
+	tryFolderPrefix = "try-"
+	tryUnpacked     = "unpacked"
+)
+
+// try runs the released files themselves. The command-line program must
+// report the release's version, the macOS bundle must still carry a valid
+// signature, and the app must open its window and load its interface.
 //
-// The other steps check an archive without running it. This is the one that
-// runs the released files themselves, so it needs a display, and it ends at
-// once when another alamino app is open: a second launch only brings the
-// first one forward.
-func (b *builder) try() error {
+// With no flag it unpacks this system's archive from dist and runs what it
+// holds. With -installed it unpacks nothing and runs the programs in the
+// folder the archive was installed to, which is how CI runs the Linux app from
+// where the README puts it.
+//
+// The other steps check an archive without running it. This one needs a
+// display, and it ends at once when another alamino app is open: a second
+// launch only brings the first one forward.
+func (b *builder) try(args []string) error {
+	flags := flag.NewFlagSet("try", flag.ContinueOnError)
+	flags.SetOutput(b.stderr)
+	installed := flags.String("installed", "", "run the programs in this folder, where the archive was installed, and unpack nothing")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
 	t, err := hostTarget(b.goos, b.goarch)
 	if err != nil {
 		return err
 	}
-	archive := t.archiveName(b.stamp.Version)
-	files, err := readArchive(filepath.Join(b.dist, archive), t.format)
-	if err != nil {
+	if err := os.MkdirAll(b.path(tryFolder), 0o755); err != nil {
 		return err
 	}
-
-	work, err := os.MkdirTemp("", "alamino-try-")
+	work, err := os.MkdirTemp(b.path(tryFolder), tryFolderPrefix)
 	if err != nil {
 		return err
 	}
@@ -50,13 +68,22 @@ func (b *builder) try() error {
 	// the app is stopped, and a leftover scratch folder is not a failed check.
 	defer os.RemoveAll(work)
 
-	unpacked := filepath.Join(work, "unpacked")
-	if err := unpack(files, unpacked); err != nil {
-		return err
+	folder, tried := *installed, "what is installed in "+*installed
+	if folder == "" {
+		archive := t.archiveName(b.stamp.Version)
+		files, err := readArchive(filepath.Join(b.dist, archive), t.format)
+		if err != nil {
+			return err
+		}
+		unpacked := filepath.Join(work, tryUnpacked)
+		if err := unpack(files, unpacked); err != nil {
+			return err
+		}
+		folder, tried = filepath.Join(unpacked, t.folder), archive
 	}
 	var cli, app string
 	for _, e := range t.entries {
-		file := filepath.Join(unpacked, t.folder, filepath.FromSlash(e.path))
+		file := filepath.Join(folder, filepath.FromSlash(e.path))
 		switch e.kind {
 		case cliProgram:
 			cli = file
@@ -65,23 +92,23 @@ func (b *builder) try() error {
 		}
 	}
 
-	// Nothing the packed programs write may land in the real alamino home.
+	// Nothing the programs write may land in the real alamino home.
 	home := filepath.Join(work, "home")
 
 	if err := b.tryCLI(cli, home); err != nil {
 		return err
 	}
 	if b.goos == "darwin" {
-		if err := b.run(command{name: "codesign", args: []string{"--verify", "--deep", "--strict", filepath.Join(unpacked, t.folder)}}); err != nil {
-			return fmt.Errorf("the unpacked app is not signed as it was packed: %w", err)
+		if err := b.run(command{name: "codesign", args: []string{"--verify", "--deep", "--strict", folder}}); err != nil {
+			return fmt.Errorf("the app is not signed as it was packed: %w", err)
 		}
-		fmt.Fprintln(b.stdout, "ok    the unpacked app carries a valid signature")
+		fmt.Fprintln(b.stdout, "ok    the app carries a valid signature")
 	}
 	if err := tryApp(app, home, appStartLimit); err != nil {
 		return err
 	}
 	fmt.Fprintln(b.stdout, "ok    the app opens its window and loads its interface")
-	fmt.Fprintf(b.stdout, "ok    %s runs on this system\n", archive)
+	fmt.Fprintf(b.stdout, "ok    %s runs on this system\n", tried)
 	return nil
 }
 
@@ -104,24 +131,24 @@ func unpack(files map[string]archived, folder string) error {
 	return nil
 }
 
-// tryCLI runs the packed command-line program, which must report the version
-// of the release.
+// tryCLI runs the command-line program, which must report the version of the
+// release.
 func (b *builder) tryCLI(cli, home string) error {
 	cmd := exec.Command(cli, "version")
 	cmd.Env = append(os.Environ(), "ALAMINO_HOME="+home)
 	out, err := cmd.CombinedOutput()
 	reported := strings.TrimSpace(string(out))
 	if err != nil {
-		return fmt.Errorf("the packed command-line program failed: %w\n%s", err, reported)
+		return fmt.Errorf("the command-line program failed: %w\n%s", err, reported)
 	}
 	if !strings.Contains(reported, b.stamp.Version) {
-		return fmt.Errorf("the packed command-line program reports %q, want the version %s", reported, b.stamp.Version)
+		return fmt.Errorf("the command-line program reports %q, want the version %s", reported, b.stamp.Version)
 	}
 	fmt.Fprintf(b.stdout, "ok    the command-line program reports %q\n", reported)
 	return nil
 }
 
-// tryApp starts the packed app with a scratch home, waits until its log says
+// tryApp starts the app with a scratch home, waits until its log says
 // the window is ready, and stops it.
 func tryApp(app, home string, limit time.Duration) error {
 	var output bytes.Buffer
@@ -130,7 +157,7 @@ func tryApp(app, home string, limit time.Duration) error {
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("the packed app did not start: %w", err)
+		return fmt.Errorf("the app did not start: %w", err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -153,11 +180,11 @@ func tryApp(app, home string, limit time.Duration) error {
 			if err != nil {
 				ending = "with " + err.Error()
 			}
-			return fmt.Errorf("the packed app ended %s before its window was ready (it ends at once when another alamino app is open)\n%s", ending, seen())
+			return fmt.Errorf("the app ended %s before its window was ready (it ends at once when another alamino app is open)\n%s", ending, seen())
 		case <-deadline.C:
 			_ = cmd.Process.Kill()
 			<-exited
-			return fmt.Errorf("the packed app did not open its window within %s\n%s", limit, seen())
+			return fmt.Errorf("the app did not open its window within %s\n%s", limit, seen())
 		case <-poll.C:
 			log, err := os.ReadFile(logFile)
 			if err != nil || !bytes.Contains(log, []byte(windowReadyLine)) {

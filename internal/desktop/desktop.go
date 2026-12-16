@@ -83,6 +83,9 @@ func New(opts Options) (*App, error) {
 	if opts.Assets == nil {
 		return nil, errors.New("the window needs the built frontend")
 	}
+	if err := checkSandbox(); err != nil {
+		return nil, err
+	}
 	log := opts.Log
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)

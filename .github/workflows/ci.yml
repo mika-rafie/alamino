@@ -113,6 +113,17 @@ jobs:
       - name: Run what the archive holds
         run: ${{ matrix.display }} go run ./build try
 
+      # On Linux the archive is also installed with the README's own commands,
+      # and the app is started from where they put it. The AppArmor profile in
+      # the archive names that folder, and nothing else shows that it works.
+      - name: Install the archive the way the README says (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux
+
+      - name: Run the installed programs (Linux)
+        if: runner.os == 'Linux'
+        run: ${{ matrix.display }} go run ./build try -installed /opt/alamino
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alamino-${{ matrix.os }}

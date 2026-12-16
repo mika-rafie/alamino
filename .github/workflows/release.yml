@@ -134,7 +134,8 @@ jobs:
 
   # The last job starts from the release itself: it downloads the files a
   # person would download and, on each system, runs the ones for that system.
-  # On Linux it installs only what the README tells a person to install.
+  # On Linux it installs only what the README tells a person to install, with
+  # the README's own commands, and runs the app from where they put it.
   verify:
     name: verify (${{ matrix.target }})
     needs:
@@ -188,4 +189,13 @@ jobs:
         run: go run ./build -version "$TAG" check
 
       - name: Run what this system's archive holds
-        run: ${{ matrix.display }} go run ./build -version "$TAG" try
+        if: runner.os != 'Linux'
+        run: go run ./build -version "$TAG" try
+
+      - name: Install this system's archive the way the README says (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux
+
+      - name: Run the installed programs (Linux)
+        if: runner.os == 'Linux'
+        run: ${{ matrix.display }} go run ./build -version "$TAG" try -installed /opt/alamino

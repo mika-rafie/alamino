@@ -1,0 +1,23 @@
+name: Install on Linux
+description: >-
+  Installs the Linux release archive found in dist/ with the commands the
+  README gives a person, so that what CI runs is what a person gets.
+
+runs:
+  using: composite
+  steps:
+    # A test keeps the sudo lines below and the README's the same lines.
+    - name: Install the archive
+      shell: bash
+      run: |
+        archive=(dist/alamino-*-linux-"$(dpkg --print-architecture)".tar.gz)
+        if [ "${#archive[@]}" -ne 1 ] || [ ! -f "${archive[0]}" ]; then
+          echo "::error::dist/ must hold one Linux archive for this processor, and holds: ${archive[*]}"
+          exit 1
+        fi
+        sudo tar -xzf "${archive[0]}" -C /opt --no-same-owner
+        sudo ln -sf /opt/alamino/alamino /usr/local/bin/alamino
+        sudo install -Dm644 /opt/alamino/alamino.desktop /usr/local/share/applications/alamino.desktop
+        sudo install -m 644 /opt/alamino/alamino.apparmor /etc/apparmor.d/alamino-app
+        sudo apparmor_parser -r /etc/apparmor.d/alamino-app
+        alamino version

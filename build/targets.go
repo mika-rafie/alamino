@@ -68,7 +68,14 @@ var linuxEntries = []entry{
 	{"alamino", cliProgram},
 	{"alamino.desktop", plainFile},
 	{"alamino.png", plainFile},
+	{"alamino.apparmor", plainFile},
 }
+
+// linuxInstallFolder is where the README installs the Linux archive. The
+// desktop entry and the AppArmor profile in the archive both name it, so it
+// is decided once, here. It is a folder only root can write to, because the
+// profile lets whatever program sits there set up a user namespace.
+const linuxInstallFolder = "/opt/alamino"
 
 // archiveName is the file name of a target's archive for a version.
 func (t target) archiveName(version string) string {
