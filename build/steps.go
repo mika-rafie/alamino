@@ -9,18 +9,23 @@ import (
 	"text/template"
 )
 
-// wailsTool runs the Wails command-line tool at the release go.mod requires,
-// so the tool and the library can never be two different releases.
+// wailsToolModule is a module of its own that holds the Wails command-line
+// tool and nothing else. Its go.sum pins every module the tool is built from,
+// so a build fetches exactly those and asks no checksum server about them, and
+// the tool's dependencies never decide a version the two programs are built
+// with. A test keeps it at the Wails release go.mod requires.
+const wailsToolModule = "build/wails3/go.mod"
+
+// wailsTool runs the Wails command-line tool from the repository root.
 func (b *builder) wailsTool(args ...string) error {
-	version := b.goListModuleVersion(wailsModule)
-	if version == "" {
-		return fmt.Errorf("go.mod does not require %s", wailsModule)
-	}
-	return b.run(command{name: "go", args: append([]string{"run", wailsModule + "/cmd/wails3@" + version}, args...)})
+	tool := []string{"tool", "-modfile=" + filepath.FromSlash(wailsToolModule), "wails3"}
+	return b.run(command{name: "go", args: append(tool, args...)})
 }
 
-func (b *builder) goListModuleVersion(module string) string {
-	data, err := os.ReadFile(b.path("go.mod"))
+// moduleVersion reads the version a go.mod file requires of a module. It is
+// empty when the file does not require it.
+func moduleVersion(goMod, module string) string {
+	data, err := os.ReadFile(goMod)
 	if err != nil {
 		return ""
 	}

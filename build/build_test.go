@@ -323,12 +323,14 @@ func TestEachSystemBuildsItsOwnArchive(t *testing.T) {
 }
 
 func TestTheWailsToolIsTheReleaseGoModRequires(t *testing.T) {
-	b := &builder{root: ".."}
+	library := moduleVersion(filepath.Join("..", "go.mod"), wailsModule)
+	tool := moduleVersion(filepath.Join("..", filepath.FromSlash(wailsToolModule)), wailsModule)
 
-	version := b.goListModuleVersion(wailsModule)
-
-	if !strings.HasPrefix(version, "v3.") {
-		t.Fatalf("go.mod gives the Wails version %q, want a v3 release", version)
+	if !strings.HasPrefix(library, "v3.") {
+		t.Fatalf("go.mod gives the Wails version %q, want a v3 release", library)
+	}
+	if tool != library {
+		t.Fatalf("%s holds the Wails tool %q and go.mod requires the library %q: the two sides talk a private protocol and must be one release", wailsToolModule, tool, library)
 	}
 }
 
