@@ -3,26 +3,47 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mika-rafie/alamino/internal/buildinfo"
+	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 // Run executes the command with the given arguments and returns the process
-// exit code: 0 on success, 1 when the command failed.
-func Run(args []string, stdout, stderr io.Writer) int {
+// exit code: 0 on success, 1 when the command failed. Ending ctx stops a
+// command that is waiting on git, and the command then cleans up after
+// itself before it returns.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	root := newRoot()
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	if err := root.Execute(); err != nil {
-		fmt.Fprintln(stderr, "alamino:", err)
+	if err := root.ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(stderr, "alamino:", printable(err.Error()))
 		return 1
 	}
 	return 0
+}
+
+// withCore opens the app's home and its database for one command, and closes
+// them when the command is done. A command that needs neither, such as
+// version, does not call it, so it works before anything exists.
+func withCore(cmd *cobra.Command, run func(ctx context.Context, c *core.Core) error) error {
+	home, err := paths.New()
+	if err != nil {
+		return err
+	}
+	c, err := core.Open(home)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return run(cmd.Context(), c)
 }
 
 func newRoot() *cobra.Command {
@@ -42,7 +63,7 @@ func newRoot() *cobra.Command {
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(newVersion())
+	root.AddCommand(newVersion(), newProject())
 	return root
 }
 
