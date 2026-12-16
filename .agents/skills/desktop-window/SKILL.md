@@ -49,11 +49,35 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 
 - `go run ./build windowcheck` builds the real interface, plants one inline script in its `index.html`, opens the real window and runs `cmd/windowcheck/probe.js` in the page.
   The probe tries each thing the policy forbids and reports what happened, and the program prints one line per check.
-- Run the same build with the policy header removed and most checks fail.
-  That is the proof that the check reads the window and not its own expectations, so repeat it when you change the probe.
+- The step then builds the check a second time with the `windowcheck_open` tag, which serves the same interface without the policy (`PolicyEnforced` in `internal/desktop/policy_open.go`).
+  There every check marked `needsPolicy` must fail, and the others must still pass.
+  That is the proof, on each system's own webview, that a check reads the window and not its own expectations.
+  `TestTheChecksThatRestOnThePolicy` pins which checks are marked, so a new check is a decision about both builds.
+- The app refuses to compile with that tag (`cmd/alamino-app/policy_open.go`), and the step ends by confirming it.
+  Nothing but the second build of the check may ever carry the tag.
+- Judge what happened, not what the webview reports about it, wherever the page can see it.
+  The three webviews word their violation reports differently: Chromium reports a refused `data:` frame with an empty address, where WebKit gives the address.
+  A cross-origin frame cannot be read, but `contentWindow.length` can, which is how the `data:` frame is judged.
+- Without the policy a form aimed at the window would take the window away and the probe's answer with it, so the first form is aimed at a frame and the second one is sent only with the policy.
+- On macOS quitting ends the process inside Wails with status 0, and `Run` never returns.
+  A program that must leave with a status of its own does it in `Options.Ended`, as the window check does (`ending`), and never after `Run`.
 - `window.ExecJS` is dropped when it is called before `Run`, so the probe is started from the `WindowRuntimeReady` event (`App.RunInPage`).
 - WebKit reports the planted inline script as a violation of the page itself, so `ownViolations` leaves that one report out, once.
+- When a check fails, the program prints every violation the page reported.
+  Windows and Linux are only ever seen through CI, so that print is all there is to read a failure from.
+- macOS does not run the page of a window while the screen is locked, so the check times out there.
+  It is not a failure of the window.
 - A new kind of content in the window, such as rendered Markdown or an image from a pull request, gets a new check in the probe in the same change.
+
+## The sandbox on Linux
+
+- WebKitGTK starts its helper processes in a sandbox made by `bwrap`, which needs a user namespace.
+  Ubuntu 23.10 and later allow one only to a program with an AppArmor profile, and without it WebKit ends the whole program with a trap.
+- Never turn the sandbox off to make a window open.
+  The archive ships a profile for the app at `/opt/alamino/alamino-app` (`build/linux/alamino.apparmor`), and `go run ./build apparmor` prints one for the programs built in a checkout.
+  A profile names a program by its full path and never by a pattern that a stranger's file could match.
+- `checkSandbox` in `internal/desktop` tries `bwrap` before the window is made, only where the system says it restricts user namespaces, and returns an error that names the fix.
+  It never refuses a system on a guess: a system that restricts nothing is not tried.
 
 ## Colours
 

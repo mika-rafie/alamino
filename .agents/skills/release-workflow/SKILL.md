@@ -8,7 +8,7 @@ metadata:
 
 # Build, release and workflows
 
-Owners: `build/` (the Go program that builds, packages and checks), `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/actions/toolchain`.
+Owners: `build/` (the Go program that builds, packages and checks), `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/actions/toolchain`, `.github/actions/install-linux`.
 
 ## One set of steps
 
@@ -21,7 +21,10 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
   The command-line program is always built with `CGO_ENABLED=0` (`buildCLI`).
 - `minimumMacOS` in `build/builder.go` is the one definition of the oldest macOS.
   It feeds the `Info.plist` template and the C and link flags (`macDeploymentEnv`), and it cannot be lower than what the Go toolchain itself targets, or every link prints a warning.
-- The Wails tool that generates bindings and Windows resources is run at the version `go.mod` requires (`wailsTool`), never at a version written a second time.
+- The Wails tool that generates bindings and Windows resources is pinned by a module of its own, `build/wails3`, and run with `go tool -modfile` (`wailsTool`).
+  Its `go.sum` pins every module the tool is built from, so no build asks a checksum server about them, and the tool's dependencies never decide a version the two programs are built with.
+  `TestTheWailsToolIsTheReleaseGoModRequires` keeps the tool and the library at one release.
+  Do not go back to `go run <tool>@<version>`: it verified 150 modules over the network in every job, and one failed lookup failed the job.
 
 ## What a release holds
 
@@ -35,6 +38,19 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
 - `try` is the only step that runs the packed programs.
   It starts the app with a scratch `ALAMINO_HOME` and waits for the line `the window is ready` in the app's log, which `internal/desktop` writes when the page has loaded.
   It fails when another alamino app is open, because the app is single instance.
+  It unpacks under `tmp/` in the repository and not under the system's temp folder, because the development AppArmor profile names the app unpacked there.
+  With `-installed <folder>` it unpacks nothing and runs the programs where the archive was installed.
+
+## Linux: one install folder
+
+- `linuxInstallFolder` in `build/targets.go` is `/opt/alamino`, and the desktop entry and the AppArmor profile in the archive both name it (`TestTheLinuxArchiveIsMadeForTheFolderTheReadmeInstallsItTo`).
+  It is a folder only root can write to, because the profile lets whatever program sits there set up a user namespace.
+- `.github/actions/install-linux` installs the archive with the README's own `sudo` lines, and `TestCIInstallsOnLinuxWithTheReadmesCommands` keeps the two lists equal.
+  Change an install command in both places, or the test fails.
+- `ci.yml` and the `verify` job of `release.yml` then run `try -installed /opt/alamino`, which is the only thing that shows the shipped profile works where Ubuntu restricts user namespaces.
+- `go run ./build apparmor` prints the profile for the programs built in a checkout (`devProfileFor`).
+  The toolchain action loads it on Linux, so the window check and a plain `try` run under the same rule a person's system applies.
+  Do not turn the restriction off in a workflow instead: that would hide exactly the failure a person on Ubuntu would meet.
 - Archives are written with fixed entry order and one timestamp (`writeArchive`), and macOS bundles are signed ad hoc after the two architectures are joined with `lipo`.
   There is no Apple Developer ID signature, no notarization and no Windows code signature, and the README says so.
 
@@ -44,9 +60,10 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
   `build/workflows_test.go` fails otherwise.
 - `.github/actions/toolchain` is the one place that installs Go, Node, pnpm and the Linux libraries.
   The versions come from `go.mod` (the `toolchain` line), `frontend/.node-version` and the `packageManager` field of `frontend/package.json`.
+  It also fetches every Go module once, with retries, so a network error fails that step and never a test.
 - A step that opens a window runs under `xvfb-run` on Linux, through the `display` value of the job's matrix.
 - `release.yml`: release-please makes a draft release and its tag, `build` makes one archive per target on its own system, `upload` refuses to upload a set that `check` does not accept, and `verify` downloads the release's files and runs `check` and `try` on each system.
-  `verify` installs only the runtime libraries the README names for Linux, so it also checks that part of the README.
+  On Linux `verify` installs only the runtime libraries the README names and installs the archive with the README's commands, so it also checks that part of the README.
 - The release stays a draft, and no job publishes it.
   A draft can only be read with a token that may write, which is why `verify` has `contents: write`, and that token is given to the download step alone.
 - The rows of the `build` and `verify` jobs must be the targets of `build/targets.go` (`TestTheReleaseWorkflowBuildsAndVerifiesEveryTarget`), and the README must name every archive (`TestTheReadmeNamesEveryArchive`).

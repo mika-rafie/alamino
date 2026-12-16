@@ -39,7 +39,11 @@ Safest local verification sequence after non-trivial changes:
   `internal/desktop` is the only package that imports Wails, and nothing reachable from `cmd/alamino` may import it, `internal/bridge` or `frontend` (`TestTheCLIDoesNotDependOnTheWindow`).
 - The window's content security policy (`internal/desktop/policy.go`) allows no inline script or style, no remote origin and no frame.
   Never loosen a directive to make something work, and give a new kind of content in the window a new check in `cmd/windowcheck`.
+  Only the second build of the window check serves the window without its policy (the `windowcheck_open` tag), and the app refuses to compile with that tag.
   Owner: `desktop-window` skill.
+- The webview's sandbox stays on.
+  On Ubuntu it needs an AppArmor profile, which the Linux archive ships for `/opt/alamino/alamino-app` and the README installs.
+  Never turn the sandbox or Ubuntu's restriction off to make a window open, in the app or in a workflow.
 - What the page can ask of the Go side is the method list of `internal/bridge`, pinned by `TestTheWindowCanCallOnlyTheListedMethods`.
   Only `frontend/src/core.ts` imports the generated bindings or `@wailsio/runtime`.
 - Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
@@ -60,7 +64,7 @@ Safest local verification sequence after non-trivial changes:
 - Run the Go tests through `make test` or `go run ./build test`.
   A direct `go test` of a package that links the window works, but on macOS it prints linker warnings about the deployment target that mean nothing.
 - The tests of `frontend` under the `production` build tag read the built interface, so they need `make frontend` first, and `make test` does that.
-- CI runs lint, tests, the window check and the release archive on macOS, Windows and Linux.
+- CI runs lint, tests, the window check and the release archive on macOS, Windows and Linux, and on Linux it installs the archive with the README's own commands.
   Only macOS is ever checked by hand, so a change to the window or the build is not verified on the other two until CI has run.
 - The rest is owned by the `testing-conventions` skill.
 
