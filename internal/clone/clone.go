@@ -61,7 +61,27 @@ func (c Clone) Ensure(ctx context.Context, origin string) error {
 	if err := git.IsolateHooksPath(ctx, c.dir); err != nil {
 		return fmt.Errorf("keep the hooks of the clone its own: %w", err)
 	}
+	for _, setting := range foreground {
+		if _, err := git.RunBare(ctx, c.dir, "config", setting[0], setting[1]); err != nil {
+			return fmt.Errorf("keep the tidying of the clone in the foreground: %w", err)
+		}
+	}
 	return nil
+}
+
+// foreground is the settings that keep git's own tidying of the clone inside
+// the command that caused it.
+//
+// After a fetch git packs a repository when it has grown enough, and recent
+// versions do that in a process that goes on after the command has returned.
+// Nothing the app starts may outlive what started it: such a process would
+// still be writing into the clone while the app reads it or deletes it. With
+// these two settings the tidying still happens, before the command returns.
+// The first is read by every version of git, the second by the ones that
+// have it.
+var foreground = [][2]string{
+	{"gc.autoDetach", "false"},
+	{"maintenance.autoDetach", "false"},
 }
 
 // DefaultBranch asks origin which branch is its default.
