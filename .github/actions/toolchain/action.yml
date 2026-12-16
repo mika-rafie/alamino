@@ -2,7 +2,8 @@ name: Toolchain
 description: >-
   Go, Node and pnpm at the versions the repository names, and every Go module
   the build needs. On Linux, also the libraries the window is built against, a
-  display server to open it on, and leave to start the webview's sandbox.
+  display server and a session bus to open it on, and leave to start the
+  webview's sandbox.
 
 runs:
   using: composite
@@ -47,14 +48,17 @@ runs:
         cache: pnpm
         cache-dependency-path: frontend/pnpm-lock.yaml
 
-    # The window is GTK 4 with WebKitGTK 6.0. A runner has no screen, so the
-    # steps that open the window run under xvfb-run.
+    # The window is GTK 4 with WebKitGTK 6.0. A runner has no screen and no
+    # session bus, so the steps that open the window run under xvfb-run inside
+    # dbus-run-session. Without a bus the window still opens, but only after
+    # 75 seconds: three waits of 25 seconds, the time a call to a bus that is
+    # not there takes to give up.
     - name: Install what the window is built against (Linux)
       if: runner.os == 'Linux'
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install --yes build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb
+        sudo apt-get install --yes build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-daemon
 
     # Ubuntu lets a program set up a user namespace, which the webview's
     # sandbox needs, only when an AppArmor profile allows it. This is what

@@ -28,7 +28,8 @@ make windowcheck  # open the real window and check what it refuses
 Run `make windowcheck` when you touch the window, its content security policy or the interface.
 It opens the window twice: once with the policy, where every check must pass, and once without it, where every check that rests on the policy must fail.
 Run `make package` when you touch the build or what a release holds.
-Both open a window for a moment, so on Linux without a display they run under `xvfb-run`, and on macOS they need an unlocked screen.
+Both open a window for a moment, so on macOS they need an unlocked screen.
+On Linux without a desktop session they run under `dbus-run-session -- xvfb-run`: the display is needed to open the window at all, and without a session bus the window takes more than a minute to open.
 
 Each target is a short name for a step of the Go program in `build/`.
 On Windows there is no `make`: run `go run ./build lint`, `go run ./build test` and so on.

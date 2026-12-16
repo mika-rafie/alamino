@@ -18,9 +18,10 @@ import (
 // cannot import: that package needs cgo. A test keeps the two equal.
 const windowReadyLine = "the window is ready"
 
-// appStartLimit is how long the packed app gets to open its window. A cold
-// webview on a CI machine needs most of a minute; a healthy desktop needs a
-// second or two.
+// appStartLimit is how long the packed app gets to open its window. A healthy
+// desktop needs a second or two and a CI machine a few more. On Linux a start
+// without a session bus was measured at 75 seconds, three waits of 25 seconds
+// for a bus that never answers, which is why CI gives the window one.
 const appStartLimit = 90 * time.Second
 
 // tryFolder is where try keeps its scratch files, under the repository root.
@@ -104,10 +105,13 @@ func (b *builder) try(args []string) error {
 		}
 		fmt.Fprintln(b.stdout, "ok    the app carries a valid signature")
 	}
+	started := time.Now()
 	if err := tryApp(app, home, appStartLimit); err != nil {
 		return err
 	}
-	fmt.Fprintln(b.stdout, "ok    the app opens its window and loads its interface")
+	// The time is printed because a slow start is a finding of its own: a
+	// window that needs a minute passes this step and is still broken.
+	fmt.Fprintf(b.stdout, "ok    the app opens its window and loads its interface (in %s)\n", time.Since(started).Round(100*time.Millisecond))
 	fmt.Fprintf(b.stdout, "ok    %s runs on this system\n", tried)
 	return nil
 }

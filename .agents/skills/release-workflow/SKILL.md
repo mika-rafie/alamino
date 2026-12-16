@@ -61,7 +61,8 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
 - `.github/actions/toolchain` is the one place that installs Go, Node, pnpm and the Linux libraries.
   The versions come from `go.mod` (the `toolchain` line), `frontend/.node-version` and the `packageManager` field of `frontend/package.json`.
   It also fetches every Go module once, with retries, so a network error fails that step and never a test.
-- A step that opens a window runs under `xvfb-run` on Linux, through the `display` value of the job's matrix.
+- A step that opens a window runs under `dbus-run-session -- xvfb-run` on Linux, through the `display` value of the job's matrix.
+  The session bus is not optional: without one the window opens after three waits of 25 seconds, which is most of the 90 seconds a step gives it.
 - `release.yml`: release-please makes a draft release and its tag, `build` makes one archive per target on its own system, `upload` refuses to upload a set that `check` does not accept, and `verify` downloads the release's files and runs `check` and `try` on each system.
   On Linux `verify` installs only the runtime libraries the README names and installs the archive with the README's commands, so it also checks that part of the README.
 - The release stays a draft, and no job publishes it.

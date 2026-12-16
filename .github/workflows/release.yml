@@ -56,10 +56,10 @@ jobs:
             os: windows-2025
           - target: linux-amd64
             os: ubuntu-24.04
-            display: xvfb-run --auto-servernum
+            display: dbus-run-session -- xvfb-run --auto-servernum
           - target: linux-arm64
             os: ubuntu-24.04-arm
-            display: xvfb-run --auto-servernum
+            display: dbus-run-session -- xvfb-run --auto-servernum
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -151,10 +151,10 @@ jobs:
             os: windows-2025
           - target: linux-amd64
             os: ubuntu-24.04
-            display: xvfb-run --auto-servernum
+            display: dbus-run-session -- xvfb-run --auto-servernum
           - target: linux-arm64
             os: ubuntu-24.04-arm
-            display: xvfb-run --auto-servernum
+            display: dbus-run-session -- xvfb-run --auto-servernum
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     # GitHub shows a draft release only to a token that may write to the
@@ -177,7 +177,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libgtk-4-1 libwebkitgtk-6.0-4 xvfb
+          sudo apt-get install --yes libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-daemon
 
       - name: Download the files of the release
         env:
