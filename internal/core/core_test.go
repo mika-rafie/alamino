@@ -64,11 +64,17 @@ func shop(t *testing.T) *gittest.Repo {
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	seen := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		// Each file is asked itself, and the listing it came from is not
+		// believed. On Windows a listing holds its own copy of a folder's
+		// times, which NTFS brings up to date only when that folder is next
+		// opened. A first walk would read the old copy and open the folder,
+		// and a second walk would then read new times with nothing changed
+		// in between.
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
