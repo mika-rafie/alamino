@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -217,5 +219,42 @@ func TestAMomentKeepsItsMillisecondsAndZeroMeansNever(t *testing.T) {
 	}
 	if a, b := timeText(registered), timeText(registered.Add(time.Millisecond)); a >= b {
 		t.Errorf("%s does not sort before %s", a, b)
+	}
+}
+
+// The database holds what a person types about their work. It must be
+// readable by its owner only even in a home that lets others in, and so must
+// the files SQLite keeps next to it.
+func TestTheDatabaseFilesAreReadableByTheirOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permission bits: the folder's access list decides")
+	}
+	dir := filepath.Join(t.TempDir(), "open-home")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(filepath.Join(dir, "alamino.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.CreateProject(context.Background(), widgets()); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) < 2 {
+		t.Errorf("the folder holds %d files, want the database and its write-ahead log", len(files))
+	}
+	for _, file := range files {
+		info, err := file.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Errorf("%s has the permissions %o, want 600", file.Name(), mode)
+		}
 	}
 }
