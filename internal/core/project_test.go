@@ -106,7 +106,7 @@ func TestRegisteringLeavesTheCheckoutAsItWas(t *testing.T) {
 	}
 	sameSnapshot(t, "after refreshing", before, snapshot(t, checkout.Dir))
 
-	if _, err := c.RemoveProject(ctx, "shop"); err != nil {
+	if _, err := c.RemoveProject(ctx, "shop", Removal{}); err != nil {
 		t.Fatalf("RemoveProject: %v", err)
 	}
 	sameSnapshot(t, "after removing", before, snapshot(t, checkout.Dir))
@@ -450,7 +450,7 @@ func TestAProjectGoesByItsNameAndByItsRepository(t *testing.T) {
 		"RefreshProject":    func() error { _, err := c.RefreshProject(ctx, "nope"); return err },
 		"SetProjectMission": func() error { _, err := c.SetProjectMission(ctx, "nope", "x"); return err },
 		"SetProjectTitle":   func() error { _, err := c.SetProjectTitle(ctx, "nope", title.Default()); return err },
-		"RemoveProject":     func() error { _, err := c.RemoveProject(ctx, "nope"); return err },
+		"RemoveProject":     func() error { _, err := c.RemoveProject(ctx, "nope", Removal{}); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrNoSuchProject) {
 			t.Errorf("%s of a project that is not registered = %v, want ErrNoSuchProject", what, err)
@@ -470,9 +470,9 @@ func TestRemovingAProjectDeletesItsCloneAndNothingElse(t *testing.T) {
 	}
 	originBefore := snapshot(t, repo.Dir)
 
-	removed, err := c.RemoveProject(ctx, "shop")
-	if err != nil || removed.Name != "shop" {
-		t.Fatalf("RemoveProject = %q, %v", removed.Name, err)
+	removed, err := c.RemoveProject(ctx, "shop", Removal{})
+	if err != nil || removed.Project.Name != "shop" || removed.Tasks != 0 {
+		t.Fatalf("RemoveProject = %+v, %v", removed, err)
 	}
 	if all, _ := c.Projects(ctx); len(all) != 1 || all[0].Name != "tools" {
 		t.Errorf("the projects left: %+v", all)

@@ -192,23 +192,35 @@ func newProjectSet() *cobra.Command {
 }
 
 func newProjectRemove() *cobra.Command {
-	return &cobra.Command{
+	var withTasks bool
+	remove := &cobra.Command{
 		Use:   "remove <project>",
 		Short: "Forget a project and delete alamino's own clone of it",
-		Long: "Forgets a project and deletes the clone alamino keeps of it under its home.\n" +
-			"Your checkout and the repository on GitHub are not touched.",
+		Long: "Forgets a project and deletes the clone alamino keeps of it under its home, and its\n" +
+			"tasks. Your checkout and the repository on GitHub are not touched.\n\n" +
+			"A project that still has open tasks is removed only with --with-tasks.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
-				p, err := c.RemoveProject(ctx, args[0])
+				removed, err := c.RemoveProject(ctx, args[0], core.Removal{WithOpenTasks: withTasks})
+				var open *core.OpenTasksError
+				if errors.As(err, &open) {
+					return fmt.Errorf("%w. Close what is open, or run this again with --with-tasks", err)
+				}
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Your checkout at %s is as it was.\n", printable(p.Name), printable(p.Checkout))
+				what := printable(removed.Project.Name)
+				if removed.Tasks > 0 {
+					what += " and its " + counted(removed.Tasks, "task")
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. Your checkout at %s is as it was.\n", what, printable(removed.Project.Checkout))
 				return err
 			})
 		},
 	}
+	remove.Flags().BoolVar(&withTasks, "with-tasks", false, "remove the project even though it has open tasks, and delete them with it")
+	return remove
 }
 
 func printJSON(out io.Writer, value any) error {

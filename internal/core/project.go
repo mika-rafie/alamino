@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
@@ -173,11 +172,8 @@ func readCheckout(ctx context.Context, path string) (checkout, error) {
 
 func checkedMission(mission string) (string, error) {
 	mission = strings.TrimSpace(mission)
-	if !utf8.ValidString(mission) {
-		return "", errors.New("the mission is not valid text")
-	}
-	if n := utf8.RuneCountInString(mission); n > maxMissionLength {
-		return "", fmt.Errorf("the mission is %d characters long, and %d is the most", n, maxMissionLength)
+	if err := checkText("the mission", mission, maxMissionLength); err != nil {
+		return "", err
 	}
 	return mission, nil
 }
@@ -301,23 +297,80 @@ func (c *Core) SetProjectTitle(ctx context.Context, name string, convention titl
 	return c.reread(ctx, row.ID)
 }
 
-// RemoveProject forgets a project and deletes the app's clone of it. The
-// person's checkout and the repository on GitHub are not touched.
+// Removal is what a person decides when removing a project.
+type Removal struct {
+	// WithOpenTasks removes the project even though it has open tasks, which
+	// are deleted with it.
+	WithOpenTasks bool
+}
+
+// Removed is what removing a project deleted.
+type Removed struct {
+	Project Project
+	// Tasks is how many tasks were deleted with the project.
+	Tasks int
+}
+
+// OpenTasksError is returned when a project is removed while it has open
+// tasks and the person did not say that they go with it.
+type OpenTasksError struct {
+	Project string
+	Open    int
+}
+
+func (e *OpenTasksError) Error() string {
+	if e.Open == 1 {
+		return fmt.Sprintf("%s has 1 open task, which would be deleted with it", e.Project)
+	}
+	return fmt.Sprintf("%s has %d open tasks, which would be deleted with it", e.Project, e.Open)
+}
+
+// RemoveProject forgets a project and deletes the app's clone of it and its
+// tasks. The person's checkout and the repository on GitHub are not touched.
+//
+// A project with open tasks is removed only when the person said so, because
+// the tasks are theirs and are deleted with it.
 //
 // The clone goes first. If it cannot be deleted the project stays registered,
 // so the folder still has an owner and the removal can be tried again.
-func (c *Core) RemoveProject(ctx context.Context, name string) (Project, error) {
+func (c *Core) RemoveProject(ctx context.Context, name string, removal Removal) (Removed, error) {
 	row, err := c.find(ctx, name)
 	if err != nil {
-		return Project{}, err
+		return Removed{}, err
+	}
+	counts, err := c.db.CountTasks(ctx, row.ID)
+	if err != nil {
+		return Removed{}, err
+	}
+	if counts.Open > 0 && !removal.WithOpenTasks {
+		return Removed{}, &OpenTasksError{Project: row.Name, Open: counts.Open}
 	}
 	if err := c.cloneOf(row.ID).Remove(); err != nil {
-		return Project{}, err
+		return Removed{}, err
 	}
-	if err := c.db.DeleteProject(ctx, row.ID); err != nil {
-		return Project{}, err
+	if removal.WithOpenTasks {
+		err = c.db.DeleteProject(ctx, row.ID)
+	} else {
+		// The count above is a moment old. The condition is checked again in
+		// the statement that deletes, so a task the other program added in
+		// between is not deleted unseen.
+		err = c.db.DeleteProjectWithoutOpenTasks(ctx, row.ID)
+		if errors.Is(err, db.ErrHasOpenTasks) {
+			return Removed{}, fmt.Errorf("a task was added to %s while it was being removed, so it is still registered: refresh it to fetch its clone again", row.Name)
+		}
 	}
-	return view(row)
+	if err != nil {
+		return Removed{}, err
+	}
+	p, err := view(row)
+	if err != nil {
+		return Removed{}, err
+	}
+	tasks := counts.Open
+	for _, n := range counts.Closed {
+		tasks += n
+	}
+	return Removed{Project: p, Tasks: tasks}, nil
 }
 
 func (c *Core) reread(ctx context.Context, id int64) (Project, error) {
