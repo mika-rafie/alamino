@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -112,7 +113,8 @@ func TestTheLinuxArchiveIsMadeForTheFolderTheReadmeInstallsItTo(t *testing.T) {
 			t.Errorf("the README installs %s, which the Linux archive does not hold", file)
 		}
 	}
-	if folder, parent := linux.folder, filepath.Dir(linuxInstallFolder); filepath.Join(parent, folder) != linuxInstallFolder {
+	// A path on Linux, whatever system the test runs on: path, not filepath.
+	if folder, parent := linux.folder, path.Dir(linuxInstallFolder); path.Join(parent, folder) != linuxInstallFolder {
 		t.Errorf("the archive's folder %s unpacked in %s is not %s", folder, parent, linuxInstallFolder)
 	}
 }
@@ -141,7 +143,7 @@ func TestCIInstallsOnLinuxWithTheReadmesCommands(t *testing.T) {
 		t.Errorf("CI installs on Linux with\n  %s\nand the README tells a person\n  %s", strings.Join(ran, "\n  "), strings.Join(told, "\n  "))
 	}
 	for _, line := range told {
-		if strings.Contains(line, " -C ") && !strings.Contains(line, " -C "+filepath.Dir(linuxInstallFolder)+" ") {
+		if strings.Contains(line, " -C ") && !strings.Contains(line, " -C "+path.Dir(linuxInstallFolder)+" ") {
 			t.Errorf("the README unpacks with %q, which does not end in %s", line, linuxInstallFolder)
 		}
 	}
