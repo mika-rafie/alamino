@@ -152,6 +152,14 @@ func (g *GitHub) Host(slug string, repo *Repo) string {
 	return address
 }
 
+// Missing returns a github.com address that leads to a folder that does not
+// exist, for a test of what happens when origin cannot be reached. Nothing
+// is asked of the network.
+func (g *GitHub) Missing(slug string) string {
+	g.t.Helper()
+	return g.Host(slug, &Repo{t: g.t, Dir: filepath.Join(g.t.TempDir(), "no-such-repository")})
+}
+
 // Checkout makes a second repository that stands for the person's own
 // checkout of a repository on GitHub: it holds the same commits and its
 // origin is the github.com address.

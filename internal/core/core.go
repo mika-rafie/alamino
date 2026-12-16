@@ -1,0 +1,46 @@
+// Package core is what the two programs do. The alamino command and the
+// window of the app call the same functions here and print or draw what they
+// return, so the two never give different answers and neither holds a rule of
+// its own.
+package core
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/mika-rafie/alamino/internal/clone"
+	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/paths"
+)
+
+// Core is the open state of a program: the database and the app's home.
+type Core struct {
+	db   *db.DB
+	home *paths.Paths
+	now  func() time.Time
+}
+
+// Open makes the folders of the app's home, opens the database and brings
+// its schema up to date. Close it when the program ends.
+func Open(home *paths.Paths) (*Core, error) {
+	if err := home.EnsureDirs(); err != nil {
+		return nil, fmt.Errorf("create the folders under %s: %w", home.Root(), err)
+	}
+	database, err := db.Open(home.DB())
+	if err != nil {
+		return nil, err
+	}
+	return &Core{db: database, home: home, now: time.Now}, nil
+}
+
+// Close closes the database.
+func (c *Core) Close() error {
+	return c.db.Close()
+}
+
+// cloneOf is the app's clone of a project. Its folder is named after the id,
+// which is never given to another project.
+func (c *Core) cloneOf(projectID int64) clone.Clone {
+	return clone.At(c.home.CloneDir(strconv.FormatInt(projectID, 10)))
+}
