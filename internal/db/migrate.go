@@ -18,6 +18,7 @@ type migration struct {
 // migrations is the chain.
 var migrations = []migration{
 	{name: "projects", sql: projectsStep},
+	{name: "tasks", sql: tasksStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -45,6 +46,29 @@ CREATE TABLE project (
 	created_at     TEXT NOT NULL,
 	UNIQUE (host, repo)
 ) STRICT;
+`
+
+// A task is something a person means to do in a project. It is open until a
+// person closes it, as done or as dropped, and the two closing columns are
+// both empty or both set. Everything else shown about a task (its state, its
+// lane, what can be done with it) is derived from these columns and never
+// stored.
+//
+// The ids are never used twice, because a person types one to close a task
+// and an old id must never reach a newer task. The tasks of a project go with
+// it.
+const tasksStep = `
+CREATE TABLE task (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	title      TEXT NOT NULL,
+	body       TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	closed_at  TEXT NOT NULL DEFAULT '',
+	closed_as  TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'done', 'dropped')),
+	CHECK ((closed_at = '') = (closed_as = ''))
+) STRICT;
+CREATE INDEX task_by_project ON task (project_id, closed_as, closed_at);
 `
 
 // migrate applies the steps the database has not seen yet, each in its own
