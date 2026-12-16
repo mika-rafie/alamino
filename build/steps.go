@@ -1,0 +1,285 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/template"
+)
+
+// wailsTool runs the Wails command-line tool at the release go.mod requires,
+// so the tool and the library can never be two different releases.
+func (b *builder) wailsTool(args ...string) error {
+	version := b.goListModuleVersion(wailsModule)
+	if version == "" {
+		return fmt.Errorf("go.mod does not require %s", wailsModule)
+	}
+	return b.run(command{name: "go", args: append([]string{"run", wailsModule + "/cmd/wails3@" + version}, args...)})
+}
+
+func (b *builder) goListModuleVersion(module string) string {
+	data, err := os.ReadFile(b.path("go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == module {
+			return fields[1]
+		}
+		if len(fields) >= 3 && fields[0] == "require" && fields[1] == module {
+			return fields[2]
+		}
+	}
+	return ""
+}
+
+// bindings writes the typed calls the interface makes to the Go side.
+func (b *builder) bindings() error {
+	return b.wailsTool("generate", "bindings", "-clean=true", "-ts", "-i", "-d", "frontend/bindings", "./cmd/alamino-app")
+}
+
+// frontend builds the interface into frontend/dist, which the app embeds.
+func (b *builder) frontend() error {
+	if err := b.bindings(); err != nil {
+		return err
+	}
+	if err := b.run(command{dir: "frontend", name: "pnpm", args: []string{"install", "--frozen-lockfile"}}); err != nil {
+		return err
+	}
+	return b.run(command{dir: "frontend", name: "pnpm", args: []string{"build"}})
+}
+
+// cli builds the command-line program. It has no cgo, so it runs where there
+// is no display and cross-compiles from any system.
+func (b *builder) cli() error {
+	return b.buildCLI(b.goarch, b.path("bin", b.exe("alamino")))
+}
+
+func (b *builder) buildCLI(goarch, out string) error {
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	return b.run(command{
+		env:  []string{"CGO_ENABLED=0", "GOOS=" + b.goos, "GOARCH=" + goarch},
+		name: "go",
+		args: []string{"build", "-trimpath", "-ldflags", b.ldflags(), "-o", out, "./cmd/alamino"},
+	})
+}
+
+// app builds the desktop app for this machine. On macOS the result is the
+// bundle bin/alamino.app, which holds the command-line program too.
+func (b *builder) app() error {
+	if err := b.frontend(); err != nil {
+		return err
+	}
+	if err := b.cli(); err != nil {
+		return err
+	}
+	if err := b.buildApp(b.goarch, b.path("bin", b.exe("alamino-app"))); err != nil {
+		return err
+	}
+	if b.goos != "darwin" {
+		return nil
+	}
+	return b.macBundle(b.path("bin", "alamino.app"), b.path("bin", "alamino-app"), b.path("bin", "alamino"))
+}
+
+// buildApp builds the desktop app. The production tag embeds the interface and
+// turns off the webview's developer tools.
+func (b *builder) buildApp(goarch, out string) error {
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	extra := []string{}
+	if b.goos == "windows" {
+		// A program built for a window gets no console.
+		extra = append(extra, "-H windowsgui")
+		if err := b.windowsResources(goarch); err != nil {
+			return err
+		}
+	}
+	return b.run(command{
+		env:  append([]string{"GOOS=" + b.goos, "GOARCH=" + goarch}, b.windowEnv()...),
+		name: "go",
+		args: []string{"build", "-tags", "production", "-trimpath", "-ldflags", b.ldflags(extra...), "-o", out, "./cmd/alamino-app"},
+	})
+}
+
+// windowEnv is the environment a program with the window is built in. macOS
+// and Linux reach their webview through C, so the build needs cgo and a C
+// compiler. Windows reaches WebView2 from Go, so the Windows app builds
+// without either.
+func (b *builder) windowEnv() []string {
+	if b.goos == "windows" {
+		return []string{"CGO_ENABLED=0"}
+	}
+	return append([]string{"CGO_ENABLED=1"}, b.deploymentEnv()...)
+}
+
+// deploymentEnv is added to every Go command that compiles the window,
+// builds and tests alike.
+func (b *builder) deploymentEnv() []string {
+	if b.goos == "darwin" {
+		return macDeploymentEnv()
+	}
+	return nil
+}
+
+// macDeploymentEnv makes the C parts of the app target the same macOS as the
+// Go parts. Without it the linker warns that the two differ.
+func macDeploymentEnv() []string {
+	flag := "-mmacosx-version-min=" + minimumMacOS
+	return []string{
+		"MACOSX_DEPLOYMENT_TARGET=" + minimumMacOS,
+		"CGO_CFLAGS=" + withFlag(os.Getenv("CGO_CFLAGS"), flag),
+		"CGO_LDFLAGS=" + withFlag(os.Getenv("CGO_LDFLAGS"), flag),
+	}
+}
+
+// withFlag adds a flag to the flags already set, once.
+func withFlag(flags, flag string) string {
+	fields := strings.Fields(flags)
+	if !slices.Contains(fields, flag) {
+		fields = append(fields, flag)
+	}
+	return strings.Join(fields, " ")
+}
+
+// windowsResources writes the icon, the manifest and the version of the
+// Windows app into an object the Go linker picks up by its name.
+func (b *builder) windowsResources(goarch string) error {
+	work, err := os.MkdirTemp("", "alamino-windows-resources-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+
+	manifest := filepath.Join(work, "app.manifest")
+	info := filepath.Join(work, "info.json")
+	if err := b.renderTemplate(b.path("build", "windows", "app.manifest.tmpl"), manifest); err != nil {
+		return err
+	}
+	if err := b.renderTemplate(b.path("build", "windows", "info.json.tmpl"), info); err != nil {
+		return err
+	}
+	return b.wailsTool("generate", "syso",
+		"-arch", goarch,
+		"-icon", b.path("build", "windows", "icon.ico"),
+		"-manifest", manifest,
+		"-info", info,
+		"-out", b.path("cmd", "alamino-app", "resources_windows_"+goarch+".syso"),
+	)
+}
+
+// renderTemplate fills a packaging template with the build's version.
+func (b *builder) renderTemplate(source, destination string) error {
+	parsed, err := template.ParseFiles(source)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(destination)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	data := struct {
+		Version      string
+		Numeric      string
+		MinimumMacOS string
+	}{b.stamp.Version, b.stamp.Numeric(), minimumMacOS}
+	if err := parsed.Execute(out, data); err != nil {
+		return err
+	}
+	return out.Close()
+}
+
+// macBundle lays out alamino.app and signs it for this machine. The signature
+// is ad hoc: it lets the app run where it was built, and a downloaded copy
+// still has to be allowed by its user, as the README explains.
+func (b *builder) macBundle(bundle, appBinary, cliBinary string) error {
+	if err := os.RemoveAll(bundle); err != nil {
+		return err
+	}
+	programs := filepath.Join(bundle, "Contents", "MacOS")
+	resources := filepath.Join(bundle, "Contents", "Resources")
+	for _, dir := range []string{programs, resources} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := b.renderTemplate(b.path("build", "darwin", "Info.plist.tmpl"), filepath.Join(bundle, "Contents", "Info.plist")); err != nil {
+		return err
+	}
+	for source, destination := range map[string]string{
+		b.path("build", "darwin", "icons.icns"): filepath.Join(resources, "icons.icns"),
+		appBinary:                               filepath.Join(programs, "alamino-app"),
+		cliBinary:                               filepath.Join(programs, "alamino"),
+	} {
+		if err := copyFile(source, destination); err != nil {
+			return err
+		}
+	}
+	if err := b.run(command{name: "codesign", args: []string{"--force", "--deep", "--sign", "-", bundle}}); err != nil {
+		return err
+	}
+	return b.run(command{name: "codesign", args: []string{"--verify", "--deep", "--strict", bundle}})
+}
+
+// copyFile copies a file with its permissions.
+func copyFile(source, destination string) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(destination, data, info.Mode().Perm())
+}
+
+// windowCheck opens the real window on the real interface and checks what it
+// refuses. It needs a display.
+func (b *builder) windowCheck() error {
+	if err := b.frontend(); err != nil {
+		return err
+	}
+	out := b.path("bin", b.exe("windowcheck"))
+	build := command{
+		env:  b.windowEnv(),
+		name: "go",
+		args: []string{"build", "-tags", "production", "-trimpath", "-o", out, "./cmd/windowcheck"},
+	}
+	if err := b.run(build); err != nil {
+		return err
+	}
+	return b.run(command{name: out})
+}
+
+// clean removes what the other steps wrote, and nothing else: the folders are
+// named here, inside the repository, and never taken from a flag.
+func (b *builder) clean() error {
+	written := []string{
+		b.path("bin"),
+		b.path("dist"),
+		b.path("frontend", "dist"),
+		b.path("frontend", "bindings"),
+	}
+	resources, err := filepath.Glob(b.path("cmd", "alamino-app", "resources_windows_*.syso"))
+	if err != nil {
+		return err
+	}
+	for _, target := range append(written, resources...) {
+		fmt.Fprintln(b.stdout, "removing "+target)
+		if err := os.RemoveAll(target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
