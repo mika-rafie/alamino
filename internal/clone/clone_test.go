@@ -71,6 +71,54 @@ func TestEnsureMakesABareCloneThatFetchesOneBranchAndNoTag(t *testing.T) {
 	}
 }
 
+// Git packs a repository when it has grown enough, at the end of a fetch, and
+// recent versions do it in a process that goes on after the command has
+// returned. The clone does it before the fetch returns, so nothing is still
+// writing into it while the app reads it or deletes it.
+func TestAFetchThatMakesGitTidyTheCloneReturnsWhenThatIsDone(t *testing.T) {
+	repo, _ := origin(t)
+	c := cloneOf(t, repo)
+	ctx := context.Background()
+	for _, key := range []string{"gc.autoDetach", "maintenance.autoDetach"} {
+		if got := gitIn(t, c, "config", "--get", key); got != "false" {
+			t.Errorf("%s is %q in the clone, want false", key, got)
+		}
+	}
+
+	// Every fetch keeps its pack, and a second pack is one too many: the
+	// second fetch gives git a reason to tidy.
+	gitIn(t, c, "config", "fetch.unpackLimit", "1")
+	gitIn(t, c, "config", "gc.autoPackLimit", "1")
+	packs := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(c.Dir(), "objects", "pack", "*.pack"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if _, err := c.Fetch(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := packs(); len(got) != 1 {
+		t.Fatalf("the first fetch left %d packs, want 1: the test's setup does not hold", len(got))
+	}
+	repo.Write("api/more.py", "print('more')\n")
+	head := repo.Commit("third")
+
+	if commit, err := c.Fetch(ctx, "main"); err != nil || commit != head {
+		t.Fatalf("Fetch = %q, %v, want %s", commit, err, head)
+	}
+	if got := packs(); len(got) != 1 {
+		t.Errorf("the fetch returned with %d packs in the clone, want the 1 that the tidying leaves", len(got))
+	}
+	for _, lock := range []string{"gc.pid", filepath.Join("objects", "maintenance.lock")} {
+		if _, err := os.Stat(filepath.Join(c.Dir(), lock)); !os.IsNotExist(err) {
+			t.Errorf("the fetch returned while %s was still there: git is still at work in the clone", lock)
+		}
+	}
+}
+
 func TestEnsureAgainKeepsWhatWasFetchedAndFollowsANewOrigin(t *testing.T) {
 	repo, head := origin(t)
 	c := cloneOf(t, repo)

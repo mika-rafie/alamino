@@ -90,7 +90,12 @@ func (r *Repo) Git(args ...string) string {
 // ends the test.
 func Run(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	// Git tidies a repository now and then after a command, and recent
+	// versions do it in a process that goes on after the command has
+	// returned. In a test that process would still be writing while the test
+	// compares the folder or removes it, so the commands of a test start
+	// none. What the code under test runs is not changed by this.
+	cmd := exec.Command("git", append([]string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
