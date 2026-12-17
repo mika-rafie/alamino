@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/lang"
 )
 
 func TestARecipeIsStoredInOneWay(t *testing.T) {
@@ -141,6 +143,93 @@ func TestAStoredRecipeIsReadBack(t *testing.T) {
 	} {
 		if _, found, err := Stored([]byte(text)); found || err == nil || !strings.Contains(err.Error(), "the stored recipe is not a recipe") {
 			t.Errorf("%s: %v, %v, want an error", name, found, err)
+		}
+	}
+}
+
+func twoFolders(t *testing.T) Recipe {
+	t.Helper()
+	r, err := Checked(Recipe{
+		Folders: []Folder{
+			{Path: "api", Install: []string{"uv sync --locked"}, Test: []string{"uv run pytest"}, Lint: []string{"uv run ruff check ."}},
+			{Path: "web", Install: []string{"pnpm install --frozen-lockfile"}, Test: []string{"pnpm test"}},
+		},
+		Copy: []string{"api/.env"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestARecipeIsChangedPartByPart(t *testing.T) {
+	before := twoFolders(t)
+	for name, tc := range map[string]struct {
+		edit Edit
+		want string
+	}{
+		"the commands of one step": {
+			Edit{Folder: "api", Steps: map[lang.Step][]string{lang.StepInstall: {"uv sync --locked --all-extras"}}},
+			"api\n  install: uv sync --locked --all-extras\n  test: uv run pytest\n  lint: uv run ruff check .\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\ncopy api/.env\n",
+		},
+		"two steps at once, one of them left with nothing": {
+			Edit{Folder: "./api/", Steps: map[lang.Step][]string{lang.StepLint: {"uv run ruff check .", "uv run ruff format --check ."}, lang.StepTest: {""}}},
+			"api\n  install: uv sync --locked\n  lint: uv run ruff check .\n  lint: uv run ruff format --check .\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\ncopy api/.env\n",
+		},
+		"a folder the recipe did not have": {
+			Edit{Folder: "docs", Steps: map[lang.Step][]string{lang.StepTest: {"make linkcheck"}}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\ndocs\n  test: make linkcheck\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\ncopy api/.env\n",
+		},
+		"a folder taken out": {
+			Edit{DropFolders: []string{"web"}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\ncopy api/.env\n",
+		},
+		"a folder taken out and written again": {
+			Edit{DropFolders: []string{"web"}, Folder: "web", Steps: map[lang.Step][]string{lang.StepTest: {"npm test"}}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\nweb\n  test: npm test\ncopy api/.env\n",
+		},
+		"other files to copy": {
+			Edit{SetCopy: true, Copy: []string{"web/.env.local", "api/config/roles.py"}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\ncopy api/config/roles.py\ncopy web/.env.local\n",
+		},
+		"no file to copy": {
+			Edit{SetCopy: true, Copy: []string{""}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\n",
+		},
+		"no change at all": {
+			Edit{Copy: []string{"ignored/without/SetCopy"}},
+			"api\n  install: uv sync --locked\n  test: uv run pytest\n  lint: uv run ruff check .\nweb\n  install: pnpm install --frozen-lockfile\n  test: pnpm test\ncopy api/.env\n",
+		},
+	} {
+		got, err := before.With(tc.edit)
+		if err != nil || described(got) != tc.want {
+			t.Errorf("%s: the recipe is\n%s%v\nwant\n%s", name, described(got), err, tc.want)
+		}
+		if again, err := Checked(got); err != nil || !reflect.DeepEqual(again, got) {
+			t.Errorf("%s: the changed recipe is not as it is stored: %v", name, err)
+		}
+	}
+	// A change makes another recipe and leaves the one it was made from.
+	if after := twoFolders(t); !reflect.DeepEqual(before, after) {
+		t.Errorf("the recipe the changes were made from is now\n%s", described(before))
+	}
+}
+
+func TestAChangeThatCannotBeMadeIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit Edit
+		want string
+	}{
+		"commands for no folder":        {Edit{Steps: map[lang.Step][]string{lang.StepTest: {"pytest"}}}, "commands were given with no folder to give them to"},
+		"a folder outside":              {Edit{Folder: "../other"}, `the folder "../other": it leads out of the repository`},
+		"a folder that is not there":    {Edit{DropFolders: []string{"docs"}}, "the recipe has no folder docs to take out"},
+		"a folder taken out by no name": {Edit{DropFolders: []string{""}}, `the folder "": it is empty`},
+		"a command of two lines":        {Edit{Folder: "api", Steps: map[lang.Step][]string{lang.StepTest: {"one\ntwo"}}}, "the test commands of api"},
+		"a pattern to copy":             {Edit{SetCopy: true, Copy: []string{"api/*.env"}}, "it holds a character of a pattern"},
+	} {
+		got, err := twoFolders(t).With(tc.edit)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %s%v, want a refusal that says %q", name, described(got), err, tc.want)
 		}
 	}
 }

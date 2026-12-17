@@ -128,7 +128,7 @@ func Checked(r Recipe) (Recipe, error) {
 	slices.SortFunc(checked.Folders, func(a, b Folder) int { return cmp.Compare(a.Path, b.Path) })
 
 	for _, file := range r.Copy {
-		where, err := checkedCopy(file)
+		where, err := CheckedCopy(file)
 		if err != nil {
 			return Recipe{}, fmt.Errorf("the file to copy %q: %w", file, err)
 		}
@@ -195,7 +195,10 @@ func checkedPath(written string) (string, error) {
 	return cleaned, nil
 }
 
-func checkedCopy(written string) (string, error) {
+// CheckedCopy returns the path of a file to copy, written one way, and
+// refuses what cannot be one: a pattern, a path out of the repository, a
+// file of git itself.
+func CheckedCopy(written string) (string, error) {
 	if strings.ContainsAny(written, "*?[") {
 		return "", errors.New("it holds a character of a pattern: a recipe names each file by its exact path")
 	}
@@ -227,4 +230,65 @@ func Stored(text []byte) (Recipe, bool, error) {
 		return Recipe{}, false, fmt.Errorf("the stored recipe is not a recipe: %w", err)
 	}
 	return checked, true, nil
+}
+
+// Edit is a change a person makes to a recipe, part by part.
+type Edit struct {
+	// Folder is the folder whose commands are changed, or empty for none. A
+	// folder the recipe does not have yet is added.
+	Folder string
+	// Steps holds the new commands of each step that is changed. A step that
+	// is not in it keeps its commands, and one with no command loses them.
+	Steps map[lang.Step][]string
+	// DropFolders are the folders that leave the recipe.
+	DropFolders []string
+	// Copy replaces the files to copy when SetCopy is true.
+	Copy    []string
+	SetCopy bool
+}
+
+// With returns the recipe with a change made to it, as it is stored.
+func (r Recipe) With(edit Edit) (Recipe, error) {
+	changed := Recipe{Version: Version, Copy: slices.Clone(r.Copy)}
+	for _, folder := range r.Folders {
+		changed.Folders = append(changed.Folders, Folder{
+			Path: folder.Path, Install: slices.Clone(folder.Install), Test: slices.Clone(folder.Test), Lint: slices.Clone(folder.Lint),
+		})
+	}
+
+	for _, dropped := range edit.DropFolders {
+		where, err := checkedPath(dropped)
+		if err != nil {
+			return Recipe{}, fmt.Errorf("the folder %q: %w", dropped, err)
+		}
+		at := slices.IndexFunc(changed.Folders, func(f Folder) bool { return f.Path == where })
+		if at < 0 {
+			return Recipe{}, fmt.Errorf("the recipe has no folder %s to take out", where)
+		}
+		changed.Folders = slices.Delete(changed.Folders, at, at+1)
+	}
+
+	switch {
+	case edit.Folder != "":
+		where, err := checkedPath(edit.Folder)
+		if err != nil {
+			return Recipe{}, fmt.Errorf("the folder %q: %w", edit.Folder, err)
+		}
+		at := slices.IndexFunc(changed.Folders, func(f Folder) bool { return f.Path == where })
+		if at < 0 {
+			changed.Folders = append(changed.Folders, Folder{Path: where})
+			at = len(changed.Folders) - 1
+		}
+		for step, commands := range edit.Steps {
+			*changed.Folders[at].list(step) = slices.Clone(commands)
+		}
+	case len(edit.Steps) > 0:
+		return Recipe{}, errors.New("commands were given with no folder to give them to")
+	}
+
+	if edit.SetCopy {
+		// No file at all is said with an empty text, as no command is.
+		changed.Copy = slices.DeleteFunc(slices.Clone(edit.Copy), func(file string) bool { return strings.TrimSpace(file) == "" })
+	}
+	return Checked(changed)
 }
