@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -43,8 +44,20 @@ func settled(printed string) string {
 	return lastChanged.ReplaceAllString(printed, "last changed WHEN.")
 }
 
-const proposedShop = `shop: the proposed recipe, read from commit COMMIT. You changed nothing, so it follows the repository.
+// notConfirmed is what is printed of a recipe nobody confirmed: the line
+// under its first, and what can be done with it.
+const notConfirmed = "Not confirmed: nothing of it runs until you confirm it.\n"
 
+const unconfirmedControls = `
+You can
+  Confirm  alamino recipe confirm --project shop
+
+You cannot
+  Check  This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+`
+
+// shopFolders is the proposed recipe of the shop, under its first lines.
+const shopFolders = `
 api
   install  uv sync --locked
   test     uv run pytest
@@ -58,6 +71,9 @@ web
 No file is copied from your checkout.
 `
 
+const proposedShop = "shop: the proposed recipe, read from commit COMMIT. You changed nothing, so it follows the repository.\n" +
+	notConfirmed + shopFolders + unconfirmedControls
+
 func TestTheRecipeOfAProjectIsShownChangedAndReset(t *testing.T) {
 	checkout := lockedShop(t)
 	checkout.Write("api/.env", "TOKEN=not-a-real-one\n")
@@ -68,7 +84,7 @@ func TestTheRecipeOfAProjectIsShownChangedAndReset(t *testing.T) {
 	}
 
 	mine := `shop: your recipe, last changed WHEN.
-
+` + notConfirmed + `
 api
   install  uv sync --locked --all-extras
   test     uv run pytest
@@ -83,7 +99,7 @@ web
 Copied from your checkout
   api/.env
   api/config/roles.py  not in your checkout now
-`
+` + unconfirmedControls
 	got := settled(ok(t, "recipe", "set", "--project", "shop", "--folder", "api",
 		"--install", "uv sync --locked --all-extras", "--lint", "uv run ruff check .", "--lint", "uv run ruff format --check .",
 		"--copy", "api/config/roles.py", "--copy", "api/.env"))
@@ -96,7 +112,7 @@ Copied from your checkout
 
 	// A step is emptied, a folder leaves, another comes, and no file is copied.
 	smaller := `shop: your recipe, last changed WHEN.
-
+` + notConfirmed + `
 . (the top of the repository)
   install  -
   test     make check
@@ -108,7 +124,7 @@ api
   lint     -
 
 No file is copied from your checkout.
-`
+` + unconfirmedControls
 	got = settled(ok(t, "recipe", "set", "--project", "shop", "--folder", "api", "--lint", "", "--drop-folder", "web", "--copy", ""))
 	if want := "Stored the recipe of shop.\n\n" + strings.Replace(smaller, "\n. (the top of the repository)\n  install  -\n  test     make check\n  lint     -\n", "", 1); got != want {
 		t.Errorf("the second set printed\n%s\nwant\n%s", got, want)
@@ -118,8 +134,7 @@ No file is copied from your checkout.
 	}
 
 	// What alamino proposes can be looked at without taking it.
-	proposal := strings.Replace(proposedShop, "the proposed recipe, read from commit COMMIT. You changed nothing, so it follows the repository.",
-		"what alamino proposes now, read from commit COMMIT.", 1)
+	proposal := "shop: what alamino proposes now, read from commit COMMIT.\n" + shopFolders
 	if got := settled(ok(t, "recipe", "show", "--proposed", "--project", "shop")); got != proposal {
 		t.Errorf("show --proposed printed\n%s\nwant\n%s", got, proposal)
 	}
@@ -147,7 +162,7 @@ func TestARecipeCommandIsAboutTheProjectOfTheFolderItIsRunIn(t *testing.T) {
 	}
 
 	t.Chdir(t.TempDir())
-	for _, command := range [][]string{{"recipe", "show"}, {"recipe", "set", "--copy", ""}, {"recipe", "reset"}, {"recipe", "files"}} {
+	for _, command := range [][]string{{"recipe", "show"}, {"recipe", "set", "--copy", ""}, {"recipe", "reset"}, {"recipe", "files"}, {"recipe", "confirm"}, {"recipe", "check"}} {
 		if got := refused(t, command...); !strings.Contains(got, "is not inside a git repository. Run this inside the checkout of a project, or name one with --project") {
 			t.Errorf("alamino %s outside a checkout says %q", strings.Join(command, " "), got)
 		}
@@ -175,7 +190,7 @@ func TestAWholeRecipeIsReadFromAFileOrFromStandardInput(t *testing.T) {
 	want := `Stored the recipe of shop.
 
 shop: your recipe, last changed WHEN.
-
+` + notConfirmed + `
 api
   install  uv sync --locked
   test     uv run pytest -x
@@ -188,7 +203,7 @@ web
   lint     pnpm lint
 
 No file is copied from your checkout.
-`
+` + unconfirmedControls
 	if got := settled(ok(t, "recipe", "set", "--project", "shop", "--from", "recipe.json")); got != want {
 		t.Errorf("set --from a file printed\n%s\nwant\n%s", got, want)
 	}
@@ -337,5 +352,127 @@ func TestWhatARecipeHoldsIsPrintedAsTextAndRunsNothing(t *testing.T) {
 	ok(t, "recipe", "reset", "--project", "shop")
 	if _, err := os.Stat("owned"); !os.IsNotExist(err) {
 		t.Errorf("a command of the recipe was run: owned exists (err %v)", err)
+	}
+}
+
+// hasFile is a command that passes when a file is in the folder it runs in,
+// and printsFile one that prints it, each for the shell of the system.
+func hasFile(file string) string {
+	if runtime.GOOS == "windows" {
+		return "if exist " + file + " (exit 0) else (exit 7)"
+	}
+	return "test -f " + file
+}
+
+func printsFile(file string) string {
+	if runtime.GOOS == "windows" {
+		return "type " + file
+	}
+	return "cat " + file
+}
+
+var (
+	fingerprint = regexp.MustCompile(`confirm --project shop ([0-9a-f]{16})\n`)
+	confirmedAt = regexp.MustCompile(`(?m)^Confirmed \d{4}-\d\d-\d\d \d\d:\d\d\.$`)
+	checkedAt   = regexp.MustCompile(`of commit [0-9a-f]{12} at \d{4}-\d\d-\d\d \d\d:\d\d:`)
+	checkedOf   = regexp.MustCompile(`working tree of commit [0-9a-f]{12}\.`)
+	tookSo      = regexp.MustCompile(`(?m)  [0-9][0-9.hm]*s$`)
+)
+
+// checkSettled replaces what changes from run to run in what confirm and
+// check print.
+func checkSettled(printed string) string {
+	printed = settled(printed)
+	printed = confirmedAt.ReplaceAllString(printed, "Confirmed WHEN.")
+	printed = checkedAt.ReplaceAllString(printed, "of commit COMMIT at WHEN:")
+	printed = checkedOf.ReplaceAllString(printed, "working tree of commit COMMIT.")
+	printed = tookSo.ReplaceAllString(printed, "  TIME")
+	return strings.ReplaceAll(printed, filepath.Join(os.Getenv("ALAMINO_HOME"), "logs", "check-1.log"), "LOG")
+}
+
+func TestARecipeIsConfirmedAsItWasShownAndThenChecked(t *testing.T) {
+	checkout := lockedShop(t)
+	checkout.Write("api/.env", "KEY=from-the-checkout\n")
+	t.Chdir(t.TempDir())
+	ok(t, "recipe", "set", "--project", "shop", "--drop-folder", "web", "--folder", "api",
+		"--install", "echo installed> made.txt", "--test", hasFile(".env"), "--lint", printsFile(".env"), "--copy", "api/.env")
+
+	if got := refused(t, "recipe", "check", "--project", "shop"); got != "alamino: Check is not possible for the recipe of shop. This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.\n" {
+		t.Errorf("checking a recipe nobody confirmed gives %q", got)
+	}
+
+	recipeText := `
+api
+  install  echo installed> made.txt
+  test     ` + hasFile(".env") + `
+  lint     ` + printsFile(".env") + `
+
+Copied from your checkout
+  api/.env
+`
+	shown := ok(t, "recipe", "confirm", "--project", "shop")
+	found := fingerprint.FindStringSubmatch(shown)
+	if found == nil {
+		t.Fatalf("confirm printed no command to confirm with:\n%s", shown)
+	}
+	want := "shop: your recipe, last changed WHEN.\n" + notConfirmed + recipeText + `
+Before you confirm
+  ` + strings.Join(core.RecipeNotice, "\n  ") + `
+
+If this is the recipe you want run, confirm it as it is shown here:
+  alamino recipe confirm --project shop ` + found[1] + "\n"
+	if got := settled(shown); got != want {
+		t.Errorf("confirm printed\n%s\nwant\n%s", got, want)
+	}
+
+	if got := refused(t, "recipe", "confirm", "--project", "shop", "0123456789abcdef"); !strings.Contains(got, "is not the one that was shown") {
+		t.Errorf("a fingerprint of another recipe gives %q", got)
+	}
+	confirmedControls := `
+You can
+  Check  alamino recipe check --project shop
+
+You cannot
+  Confirm  This recipe is confirmed as it is.
+`
+	want = "Confirmed the recipe of shop.\n\nshop: your recipe, last changed WHEN.\nConfirmed WHEN.\n" + recipeText + confirmedControls
+	if got := checkSettled(ok(t, "recipe", "confirm", "--project", "shop", found[1])); got != want {
+		t.Errorf("confirm with the fingerprint printed\n%s\nwant\n%s", got, want)
+	}
+	if got := refused(t, "recipe", "confirm", "--project", "shop"); got != "alamino: Confirm is not possible for the recipe of shop. This recipe is confirmed as it is.\n" {
+		t.Errorf("confirming a confirmed recipe gives %q", got)
+	}
+
+	ran := `  passed     api  install  echo installed> made.txt  TIME
+  passed     api  test     ` + hasFile(".env") + `  TIME
+  passed     api  lint     ` + printsFile(".env") + `  TIME
+`
+	want = `Checking the recipe of shop in a fresh working tree of commit COMMIT.
+What the commands print goes to LOG.
+
+` + ran + `
+The check passed.
+`
+	if got := checkSettled(ok(t, "recipe", "check", "--project", "shop")); got != want {
+		t.Errorf("check printed\n%s\nwant\n%s", got, want)
+	}
+	want = "shop: your recipe, last changed WHEN.\nConfirmed WHEN.\n" + recipeText + `
+Last check, of commit COMMIT at WHEN: it passed.
+` + ran + `What the commands printed is in LOG, until the next check.
+` + confirmedControls
+	if got := checkSettled(ok(t, "recipe", "show", "--project", "shop")); got != want {
+		t.Errorf("show after the check printed\n%s\nwant\n%s", got, want)
+	}
+
+	// A command that fails fails the check, and the command with it.
+	ok(t, "recipe", "set", "--project", "shop", "--folder", "api", "--lint", "exit 3")
+	found = fingerprint.FindStringSubmatch(ok(t, "recipe", "confirm", "--project", "shop"))
+	ok(t, "recipe", "confirm", "--project", "shop", found[1])
+	code, stdout, stderr := run(t, "recipe", "check", "--project", "shop")
+	if code != 1 || stderr != "alamino: the recipe of shop did not pass its check\n" {
+		t.Errorf("a failed check: code %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(checkSettled(stdout), "\n  failed     api  lint     exit 3  exit 3  TIME\n") || strings.Contains(stdout, "The check passed") {
+		t.Errorf("a failed check printed\n%s", stdout)
 	}
 }

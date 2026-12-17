@@ -7,12 +7,15 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/setup"
+	"github.com/mika-rafie/alamino/internal/status"
 )
 
 // maxRecipeRead bounds what is read as a recipe written in a file.
@@ -29,7 +32,9 @@ func newRecipe() *cobra.Command {
 			"the proposal follows the repository until you change something. From then on the\n" +
 			"recipe is yours and stays as you left it. It is kept in alamino's own database and\n" +
 			"never in the repository.\n\n" +
-			"This version stores the recipe and runs none of it.\n\n" +
+			"Nothing of a recipe runs until you confirm it as it is, and a change asks for the\n" +
+			"confirmation again. Once it is confirmed, alamino recipe check tries it in a fresh\n" +
+			"working tree of the project.\n\n" +
 			"Each command is about the project whose checkout you are in, or the one named with\n" +
 			"--project.",
 		Args: cobra.NoArgs,
@@ -37,7 +42,7 @@ func newRecipe() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	r.AddCommand(newRecipeShow(), newRecipeSet(), newRecipeReset(), newRecipeFiles())
+	r.AddCommand(newRecipeShow(), newRecipeSet(), newRecipeReset(), newRecipeFiles(), newRecipeConfirm(), newRecipeCheck())
 	return r
 }
 
@@ -68,10 +73,14 @@ func newRecipeShow() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				out := cmd.OutOrStdout()
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), r)
+					return printJSON(out, r)
 				}
-				return printRecipe(cmd.OutOrStdout(), r, !proposed)
+				if proposed {
+					return printRecipe(out, r, false)
+				}
+				return printRecipeAndControls(out, r)
 			})
 		},
 	}
@@ -162,7 +171,7 @@ func newRecipeSet() *cobra.Command {
 					return printJSON(out, r)
 				}
 				fmt.Fprintf(out, "Stored the recipe of %s.\n\n", printable(r.Project))
-				return printRecipe(out, r, true)
+				return printRecipeAndControls(out, r)
 			})
 		},
 	}
@@ -230,7 +239,7 @@ func newRecipeReset() *cobra.Command {
 					return printJSON(out, r)
 				}
 				fmt.Fprintf(out, "%s has the proposed recipe again.\n\n", printable(r.Project))
-				return printRecipe(out, r, true)
+				return printRecipeAndControls(out, r)
 			})
 		},
 	}
@@ -276,6 +285,180 @@ func newRecipeFiles() *cobra.Command {
 	return files
 }
 
+func newRecipeConfirm() *cobra.Command {
+	var (
+		project string
+		asJSON  bool
+	)
+	confirm := &cobra.Command{
+		Use:   "confirm [fingerprint]",
+		Short: "Let alamino run the recipe of a project as it is",
+		Long: "Without a fingerprint, prints the recipe as it is, what confirming it allows, and the\n" +
+			"command that confirms it, which ends with the fingerprint of the recipe shown.\n\n" +
+			"With the fingerprint, confirms the recipe. A recipe that changed since it was shown\n" +
+			"has another fingerprint and is not confirmed, so what you confirm is what you read.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				name, err := projectFor(ctx, c, project)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if len(args) == 0 {
+					r, err := c.Recipe(ctx, name)
+					if err != nil {
+						return err
+					}
+					// The answer of the status is shown, and nothing is decided
+					// here: the core refuses the same.
+					if control, _ := r.Status.Control(status.ConfirmRecipe); !control.Enabled {
+						return &core.Refusal{Subject: "the recipe of " + r.Project, Control: control}
+					}
+					return printConfirmation(out, r)
+				}
+				r, err := c.ConfirmRecipe(ctx, name, args[0])
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(out, r)
+				}
+				fmt.Fprintf(out, "Confirmed the recipe of %s.\n\n", printable(r.Project))
+				return printRecipeAndControls(out, r)
+			})
+		},
+	}
+	confirm.Flags().StringVar(&project, "project", "", "the project (default: the one whose checkout you are in)")
+	confirm.Flags().BoolVar(&asJSON, "json", false, "print the confirmed recipe as JSON")
+	return confirm
+}
+
+func newRecipeCheck() *cobra.Command {
+	var (
+		project string
+		asJSON  bool
+	)
+	check := &cobra.Command{
+		Use:   "check",
+		Short: "Try the confirmed recipe of a project in a fresh working tree",
+		Long: "Makes a fresh working tree of the default branch, as alamino last fetched it, copies\n" +
+			"the files of the recipe into it from your checkout, and runs the commands of the\n" +
+			"recipe there: the installs of every folder, then the tests and the lints of each\n" +
+			"folder whose installs passed. The tree is removed with everything in it when the check\n" +
+			"ends, however it ends. Ctrl-C stops it.\n\n" +
+			"What each command came to is kept until the recipe changes. What the commands print\n" +
+			"goes to a log file, readable by you only, that the next check writes anew.\n\n" +
+			"The command exits with 1 when a command of the recipe did not pass.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				name, err := projectFor(ctx, c, project)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				progress := core.CheckProgress{}
+				if !asJSON {
+					progress.Started = func(commit, log string) {
+						fmt.Fprintf(out, "Checking the recipe of %s in a fresh working tree of commit %s.\n", printable(name), printable(short(commit)))
+						fmt.Fprintf(out, "What the commands print goes to %s.\n\n", printable(log))
+					}
+					progress.Ran = func(command setup.Command) {
+						fmt.Fprintf(out, "  %s\n", commandLine(command))
+					}
+				}
+				r, err := c.CheckRecipe(ctx, name, progress)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					if err := printJSON(out, r); err != nil {
+						return err
+					}
+				}
+				if r.Check == nil || !r.Check.Passed {
+					return fmt.Errorf("the recipe of %s did not pass its check", r.Project)
+				}
+				if !asJSON {
+					fmt.Fprintln(out, "\nThe check passed.")
+				}
+				return nil
+			})
+		},
+	}
+	check.Flags().StringVar(&project, "project", "", "the project (default: the one whose checkout you are in)")
+	check.Flags().BoolVar(&asJSON, "json", false, "print the checked recipe as JSON once the check ends")
+	return check
+}
+
+// printConfirmation prints a recipe with what confirming it allows and the
+// command that confirms it as it is shown.
+func printConfirmation(out io.Writer, r core.ProjectRecipe) error {
+	if err := printRecipe(out, r, true); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "\nBefore you confirm")
+	for _, sentence := range core.RecipeNotice {
+		fmt.Fprintf(out, "  %s\n", printable(sentence))
+	}
+	fmt.Fprintln(out, "\nIf this is the recipe you want run, confirm it as it is shown here:")
+	_, err := fmt.Fprintf(out, "  alamino recipe confirm --project %s %s\n", printable(r.Project), printable(r.Fingerprint))
+	return err
+}
+
+// printRecipeAndControls prints the recipe a project has, its last check, and
+// what can be done with it.
+func printRecipeAndControls(out io.Writer, r core.ProjectRecipe) error {
+	if err := printRecipe(out, r, true); err != nil {
+		return err
+	}
+	if check := r.Check; check != nil {
+		result := "passed"
+		if !check.Passed {
+			result = "did not pass"
+		}
+		fmt.Fprintf(out, "\nLast check, of commit %s at %s: it %s.\n", printable(short(check.Commit)), moment(check.CheckedAt), result)
+		for _, command := range check.Commands {
+			fmt.Fprintf(out, "  %s\n", commandLine(command))
+		}
+		fmt.Fprintf(out, "What the commands printed is in %s, until the next check.\n", printable(check.Log))
+	}
+	return printControls(out, r.Status.Controls, func(action status.Action) string {
+		return fmt.Sprintf("alamino recipe %s --project %s", action, r.Project)
+	})
+}
+
+// outcomeColumn is the width of the column the outcome of a command is
+// printed in.
+const outcomeColumn = len(setup.TimedOut) + 2
+
+// commandLine is a command of a check on one line: what came of it, where
+// and what it is, and why it did not pass or how long it ran.
+func commandLine(command setup.Command) string {
+	line := fmt.Sprintf("%-*s%s  %-*s%s", outcomeColumn, command.Outcome, printable(command.Folder), stepColumn, command.Step, printable(command.Command))
+	if command.ExitCode != 0 {
+		line += fmt.Sprintf("  exit %d", command.ExitCode)
+	}
+	if command.Note != "" {
+		line += "  " + printable(command.Note)
+	}
+	switch command.Outcome {
+	case setup.Passed, setup.TimedOut, setup.Stopped:
+		line += "  " + took(command.Millis)
+	case setup.Failed:
+		if command.ExitCode != 0 {
+			line += "  " + took(command.Millis)
+		}
+	}
+	return line
+}
+
+// took is how long a command ran, to a tenth of a second.
+func took(millis int64) string {
+	return (time.Duration(millis) * time.Millisecond).Round(100 * time.Millisecond).String()
+}
+
 // stepColumn is the width of the column the name of a step is printed in.
 const stepColumn = len("install") + 2
 
@@ -290,6 +473,13 @@ func printRecipe(out io.Writer, r core.ProjectRecipe, inUse bool) error {
 			printable(r.Project), printable(short(r.Commit)))
 	default:
 		fmt.Fprintf(out, "%s: what alamino proposes now, read from commit %s.\n", printable(r.Project), printable(short(r.Commit)))
+	}
+	if inUse {
+		if r.ConfirmedAt != nil {
+			fmt.Fprintf(out, "Confirmed %s.\n", moment(r.ConfirmedAt))
+		} else {
+			fmt.Fprintln(out, "Not confirmed: nothing of it runs until you confirm it.")
+		}
 	}
 
 	if len(r.Recipe.Folders) == 0 {
