@@ -5,6 +5,7 @@ import { App } from "./App";
 import type { About, Core, ProjectBoard, Task } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { aProject, never, standIn } from "./test/core";
+import { aMadeTask, anItem, aPlan, aReading, taken } from "./test/plans";
 
 function coreThatAnswers(about: Promise<About>): Core {
   return standIn({ about: () => about }).core;
@@ -139,6 +140,35 @@ describe("App", () => {
     expect(row.getAttribute("aria-current")).toBe("true");
     fireEvent.click(within(panel).getByRole("button", { name: "Close the project" }));
     expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("opens an item of a plan beside the plans, then the task made from it, and the item again from the task", async () => {
+    const free = anItem(2, "The cart");
+    const made = aMadeTask(9, free, "docs/shop_plan.md");
+    const item = anItem(2, "The cart", { tasks: [made], controls: [taken(9)] });
+    const plan = aPlan(1, "shop", "docs/shop_plan.md", [item]);
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [] }),
+        projects: () => Promise.resolve([aProject("shop")]),
+        refreshPlans: () => Promise.resolve([aReading("shop", [plan])]),
+        planItem: () => Promise.resolve(plan),
+        task: () => Promise.resolve(made),
+      }).core,
+    );
+
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Screens" })).getByRole("button", { name: "Plans" }));
+    fireEvent.click(await screen.findByRole("button", { name: "The cart" }));
+    const itemPanel = await screen.findByRole("complementary", { name: "The cart" });
+    expect(within(itemPanel).getByText("Plan item")).toBeTruthy();
+
+    fireEvent.click(within(itemPanel).getByRole("button", { name: "Task #9" }));
+    const taskPanel = await screen.findByRole("complementary", { name: "The cart" });
+    expect(within(taskPanel).getByText("Task")).toBeTruthy();
+    expect(screen.getAllByRole("complementary")).toHaveLength(1);
+
+    fireEvent.click(within(taskPanel).getByRole("button", { name: "item 2" }));
+    expect(within(await screen.findByRole("complementary", { name: "The cart" })).getByText("Plan item")).toBeTruthy();
   });
 
   it("goes to the backlog of a project that has no task, to add one", async () => {

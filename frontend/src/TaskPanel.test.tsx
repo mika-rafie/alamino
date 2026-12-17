@@ -40,10 +40,14 @@ function task(changes: Partial<Task> = {}): Task {
   };
 }
 
-function renderPanel(core: Core, onClose: () => void = () => undefined) {
+function renderPanel(
+  core: Core,
+  onClose: () => void = () => undefined,
+  onOpenItem: (item: number) => void = () => undefined,
+) {
   return render(
     <CoreProvider core={core}>
-      <TaskPanel id={12} onClose={onClose} />
+      <TaskPanel id={12} onClose={onClose} onOpenItem={onOpenItem} />
     </CoreProvider>,
   );
 }
@@ -85,6 +89,16 @@ describe("TaskPanel", () => {
     expect(facts["Added"]).toMatch(/ago$/);
     expect(facts["Closed"]).toMatch(/ago$/);
     expect(screen.getByText((_, element) => element?.className === "panel-body").textContent).toBe(body);
+  });
+
+  it("opens the item of a plan the task was made from", async () => {
+    const onOpenItem = vi.fn();
+    const from = { plan: "docs/plan.md", itemId: 3, item: "The cart", gone: false };
+    renderPanel(standIn({ task: () => Promise.resolve(task({ from })) }).core, undefined, onOpenItem);
+
+    fireEvent.click(await screen.findByRole("button", { name: "item 3" }));
+
+    expect(onOpenItem).toHaveBeenCalledWith(3);
   });
 
   it("says when nothing more was written", async () => {

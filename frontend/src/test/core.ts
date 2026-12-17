@@ -1,5 +1,5 @@
 // A stand-in for the Go side, for the tests of a screen.
-import type { About, Board, Core, Project, Removed, Task } from "../core";
+import type { About, Board, Core, Plan, PlanReading, Project, Removed, Task } from "../core";
 
 /** A call that never answers, for a screen that is still waiting. */
 export function never<T>(): Promise<T> {
@@ -51,6 +51,10 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     addTask: () => never<Task>(),
     markTaskDone: () => never<Task>(),
     dropTask: () => never<Task>(),
+    refreshPlans: () => never<PlanReading[]>(),
+    plans: () => never<Plan[]>(),
+    planItem: () => never<Plan>(),
+    addTaskFromPlanItem: () => never<Task>(),
     openExternal: () => Promise.resolve(),
     reportViolation: () => Promise.resolve(),
     ...parts,
@@ -66,6 +70,8 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     addTask: written(given.addTask),
     markTaskDone: written(given.markTaskDone),
     dropTask: written(given.dropTask),
+    refreshPlans: written(given.refreshPlans),
+    addTaskFromPlanItem: written(given.addTaskFromPlanItem),
     onChange: (listener) => {
       const own = () => {
         listener();
