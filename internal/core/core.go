@@ -5,6 +5,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -44,6 +45,18 @@ func Open(home *paths.Paths) (*Core, error) {
 		// the environment the program was started in.
 		sessions: agentsession.Options{Homes: runenv.CaptureTranscriptHomes()},
 	}, nil
+}
+
+// changeCheck is how often WatchChanges looks at the database. A change made
+// by the other program shows in the window within about this long.
+const changeCheck = 500 * time.Millisecond
+
+// WatchChanges calls changed soon after anything is written to the database,
+// by this program or by the other one, and returns when ctx ends. The window
+// reads again what it shows when it is told, so a task added on the command
+// line appears there without a restart.
+func (c *Core) WatchChanges(ctx context.Context, changed func()) error {
+	return c.db.Watch(ctx, changeCheck, changed)
 }
 
 // Close closes the database.
