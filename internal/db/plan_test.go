@@ -266,18 +266,21 @@ func TestATaskMadeFromASectionIsStoredWithItsLinkOrNotAtAll(t *testing.T) {
 	phase, intro := items["delivery/phase-1"], items["context"]
 
 	first := taskFrom(t, d, p.ID, phase.ID, "Do phase 1")
-	second := taskFrom(t, d, p.ID, phase.ID, "Do the rest of phase 1")
-	third := taskFrom(t, d, p.ID, intro.ID, "Read the context")
-	plain := addTask(t, d, p.ID, "typed by hand")
 	if first.ID == 0 || first.Title != "Do phase 1" || first.ClosedAs != "" || !first.CreatedAt.Equal(typed) {
 		t.Errorf("the task made from a section reads %+v", first)
 	}
-
-	if _, err := d.CreateTaskFromPlanItem(ctx, NewTask{ProjectID: p.ID, Title: "From nowhere", CreatedAt: typed}, 999); err == nil {
-		t.Error("a task was made from a section that does not exist")
+	if err := d.CloseTask(ctx, first.ID, "done", typed.Add(time.Minute)); err != nil {
+		t.Fatal(err)
 	}
-	if open, _ := d.OpenTasks(ctx, p.ID); len(open) != 4 {
-		t.Errorf("%d tasks are stored, want 4: the refused one must leave nothing", len(open))
+	second := taskFrom(t, d, p.ID, phase.ID, "Do the rest of phase 1")
+	third := taskFrom(t, d, p.ID, intro.ID, "Read the context")
+	plain := addTask(t, d, p.ID, "typed by hand")
+
+	if _, err := d.CreateTaskFromPlanItem(ctx, NewTask{ProjectID: p.ID, Title: "From nowhere", CreatedAt: typed}, 999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a task from a section that does not exist: %v, want ErrNotFound", err)
+	}
+	if open, _ := d.OpenTasks(ctx, p.ID); len(open) != 3 {
+		t.Errorf("%d open tasks are stored, want 3: the refused one must leave nothing", len(open))
 	}
 
 	origins, err := d.TaskOrigins(ctx, p.ID, 0)
@@ -301,6 +304,46 @@ func TestATaskMadeFromASectionIsStoredWithItsLinkOrNotAtAll(t *testing.T) {
 	}
 	if none, err := d.TaskOrigins(ctx, 0, plain.ID); err != nil || len(none) != 0 {
 		t.Errorf("a task typed by hand has the origins %+v, %v", none, err)
+	}
+}
+
+// The rule that a section becomes a task once at a time is the core's, and
+// the condition is in the statement so that it holds between two programs.
+func TestATaskIsMadeFromASectionOnlyWhileItIsFree(t *testing.T) {
+	d, p := withProject(t)
+	ctx := context.Background()
+	store(t, d, p.ID, read, shopPlan())
+	phase := byAnchor(t, itemsOf(t, d, p.ID))["delivery/phase-1"]
+	again := NewTask{ProjectID: p.ID, Title: "Do phase 1 again", CreatedAt: typed}
+
+	first := taskFrom(t, d, p.ID, phase.ID, "Do phase 1")
+	if _, err := d.CreateTaskFromPlanItem(ctx, again, phase.ID); !errors.Is(err, ErrPlanItemNotFree) {
+		t.Errorf("a second task while the first is open: %v, want ErrPlanItemNotFree", err)
+	}
+
+	// A closed task frees the section, however it was closed.
+	if err := d.CloseTask(ctx, first.ID, "dropped", typed.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	second := taskFrom(t, d, p.ID, phase.ID, "Do phase 1 after all")
+
+	// A section that left its file makes no task, with or without one open.
+	shorter := shopPlan()
+	shorter.Items = shorter.Items[:2]
+	store(t, d, p.ID, read.Add(time.Hour), shorter)
+	if err := d.CloseTask(ctx, second.ID, "done", typed.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateTaskFromPlanItem(ctx, again, phase.ID); !errors.Is(err, ErrPlanItemNotFree) {
+		t.Errorf("a task from a section that left its file: %v, want ErrPlanItemNotFree", err)
+	}
+
+	counts, err := d.CountTasks(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Open != 0 || counts.Closed["done"]+counts.Closed["dropped"] != 2 {
+		t.Errorf("the tasks stored are %+v, want the two that were made and nothing of the refused ones", counts)
 	}
 }
 

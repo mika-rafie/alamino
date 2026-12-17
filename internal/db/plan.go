@@ -282,8 +282,15 @@ func (d *DB) PlanItem(ctx context.Context, id int64) (PlanItem, Plan, error) {
 	return item, p, nil
 }
 
+// ErrPlanItemNotFree is returned when a task is made from a section that has
+// left its file, or that an open task was made from already.
+var ErrPlanItemNotFree = errors.New("plan item not free")
+
 // CreateTaskFromPlanItem stores a new task and the link to the section it
-// was made from, both or neither.
+// was made from, both or neither, on the condition that the section is still
+// in its file and that no open task was made from it. It returns
+// ErrPlanItemNotFree when that does not hold, and ErrNotFound for a section
+// nobody has.
 func (d *DB) CreateTaskFromPlanItem(ctx context.Context, n NewTask, planItemID int64) (task Task, err error) {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -294,11 +301,34 @@ func (d *DB) CreateTaskFromPlanItem(ctx context.Context, n NewTask, planItemID i
 			_ = tx.Rollback()
 		}
 	}()
+	// The condition is part of the statement, so of two programs making a
+	// task from the same section at the same moment exactly one succeeds.
 	result, err := tx.ExecContext(ctx,
-		`INSERT INTO task (project_id, title, body, created_at) VALUES (?, ?, ?, ?)`,
-		n.ProjectID, n.Title, n.Body, timeText(n.CreatedAt))
+		`INSERT INTO task (project_id, title, body, created_at)
+		 SELECT ?1, ?2, ?3, ?4
+		 WHERE EXISTS (SELECT 1 FROM plan_item WHERE id = ?5 AND gone_at = '')
+		   AND NOT EXISTS (
+			SELECT 1 FROM task_link JOIN task ON task.id = task_link.task_id
+			WHERE task_link.plan_item_id = ?5 AND task.closed_as = '')`,
+		n.ProjectID, n.Title, n.Body, timeText(n.CreatedAt), planItemID)
 	if err != nil {
 		return Task{}, fmt.Errorf("store task: %w", err)
+	}
+	stored, err := result.RowsAffected()
+	if err != nil {
+		return Task{}, fmt.Errorf("store task: %w", err)
+	}
+	if stored == 0 {
+		var there int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM plan_item WHERE id = ?`, planItemID).Scan(&there); err != nil {
+			return Task{}, fmt.Errorf("read plan item %d: %w", planItemID, err)
+		}
+		if there == 0 {
+			err = ErrNotFound
+			return Task{}, err
+		}
+		err = ErrPlanItemNotFree
+		return Task{}, err
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
