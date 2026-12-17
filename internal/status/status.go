@@ -1,11 +1,12 @@
 // Package status derives where a task stands and what can be done with it,
-// and what can be done with an item of a plan.
+// what can be done with an item of a plan, and where the setup recipe of a
+// project stands.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The window and the alamino command both show
-// what Of and OfPlanItem return, and the core refuses an action whose control
-// they disabled, so the screen, the command and the guard all follow one
-// rule.
+// what Of, OfPlanItem and OfRecipe return, and the core refuses an action
+// whose control they disabled, so the screen, the command and the guard all
+// follow one rule.
 package status
 
 import "fmt"
@@ -179,4 +180,76 @@ func OfPlanItem(f PlanItemFacts) []Control {
 		add.Enabled, add.Reason = false, fmt.Sprintf("Task %d was made from this item and is still open.", f.OpenTask)
 	}
 	return []Control{add}
+}
+
+// What a person can do with the setup recipe of a project.
+const (
+	// ConfirmRecipe says the recipe may be run as it is.
+	ConfirmRecipe Action = "confirm"
+	// CheckRecipe tries the recipe in a fresh working tree.
+	CheckRecipe Action = "check"
+)
+
+// RecipeState is where the setup recipe of a project stands.
+type RecipeState string
+
+const (
+	// RecipeUnconfirmed is a recipe nobody confirmed as it is now. Nothing
+	// of it is run.
+	RecipeUnconfirmed RecipeState = "unconfirmed"
+	// RecipeConfirmed is a recipe a person read and confirmed, and that
+	// nobody changed since.
+	RecipeConfirmed RecipeState = "confirmed"
+)
+
+// RecipeFacts is what the app has recorded about the recipe of a project.
+type RecipeFacts struct {
+	// Confirmed says a person confirmed the recipe as it is now.
+	Confirmed bool
+	// Empty says the recipe has no command and no file to copy.
+	Empty bool
+}
+
+// RecipeStatus is where a recipe stands and what can be done with it.
+type RecipeStatus struct {
+	State RecipeState `json:"state"`
+	// Label is what the state is called.
+	Label string `json:"label"`
+	// Controls is every action there is, in the same order for every
+	// recipe, each enabled or disabled with its reason.
+	Controls []Control `json:"controls"`
+}
+
+// OfRecipe derives where the setup recipe of a project stands.
+//
+// The commands of a recipe are run by a shell, and its files can hold
+// secrets. So a recipe is run only as a person confirmed it, and a change
+// to it asks for the confirmation again.
+func OfRecipe(f RecipeFacts) RecipeStatus {
+	confirm := Control{Action: ConfirmRecipe, Label: "Confirm", Enabled: true}
+	check := Control{Action: CheckRecipe, Label: "Check", Enabled: true}
+	status := RecipeStatus{State: RecipeUnconfirmed, Label: "Not confirmed"}
+	switch {
+	case !f.Confirmed:
+		check.Enabled, check.Reason = false, "This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."
+	case f.Empty:
+		check.Enabled, check.Reason = false, "This recipe has no command to run and no file to copy."
+	}
+	if f.Confirmed {
+		status.State, status.Label = RecipeConfirmed, "Confirmed"
+		confirm.Enabled, confirm.Reason = false, "This recipe is confirmed as it is."
+	}
+	status.Controls = []Control{confirm, check}
+	return status
+}
+
+// Control returns the control of an action on a recipe. The second result is
+// false for an action a recipe does not have.
+func (s RecipeStatus) Control(action Action) (Control, bool) {
+	for _, c := range s.Controls {
+		if c.Action == action {
+			return c, true
+		}
+	}
+	return Control{}, false
 }

@@ -144,3 +144,46 @@ func TestAnItemOfAPlanBecomesATaskOnceAtATime(t *testing.T) {
 		}
 	}
 }
+
+func TestARecipeIsCheckedOnlyAsAPersonConfirmedIt(t *testing.T) {
+	const (
+		unconfirmed = "This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."
+		confirmed   = "This recipe is confirmed as it is."
+		empty       = "This recipe has no command to run and no file to copy."
+	)
+	for name, tc := range map[string]struct {
+		facts          RecipeFacts
+		state          RecipeState
+		label          string
+		confirm, check string
+	}{
+		"a recipe nobody confirmed":        {RecipeFacts{}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed},
+		"an empty recipe nobody confirmed": {RecipeFacts{Empty: true}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed},
+		"a confirmed recipe":               {RecipeFacts{Confirmed: true}, RecipeConfirmed, "Confirmed", confirmed, ""},
+		"a confirmed recipe with nothing":  {RecipeFacts{Confirmed: true, Empty: true}, RecipeConfirmed, "Confirmed", confirmed, empty},
+	} {
+		got := OfRecipe(tc.facts)
+		if got.State != tc.state || got.Label != tc.label {
+			t.Errorf("%s: %+v, want the state %q called %q", name, got, tc.state, tc.label)
+		}
+		// The same controls in the same order for every recipe, so a screen
+		// that draws them never moves one.
+		if len(got.Controls) != 2 || got.Controls[0].Action != ConfirmRecipe || got.Controls[1].Action != CheckRecipe {
+			t.Fatalf("%s: the controls are %+v, want confirm then check", name, got.Controls)
+		}
+		for action, reason := range map[Action]string{ConfirmRecipe: tc.confirm, CheckRecipe: tc.check} {
+			c, known := got.Control(action)
+			if !known || c.Label == "" || c.Reason != reason || c.Enabled != (reason == "") {
+				t.Errorf("%s: %s is %+v, want enabled=%v because %q", name, action, c, reason == "", reason)
+			}
+		}
+		if _, known := got.Control(MarkDone); known {
+			t.Errorf("%s: a recipe has a control that closes a task", name)
+		}
+	}
+	if text, err := json.Marshal(OfRecipe(RecipeFacts{})); err != nil || string(text) !=
+		`{"state":"unconfirmed","label":"Not confirmed","controls":[{"action":"confirm","label":"Confirm","enabled":true,"reason":""},`+
+			`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."}]}` {
+		t.Errorf("a status is written as %s (err %v)", text, err)
+	}
+}
