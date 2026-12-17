@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,8 +80,14 @@ func TestTheSessionsOfCodexAreFoundInItsIndex(t *testing.T) {
 		t.Errorf("since two hours before noon: %+v, %v, want a and b", recent, err)
 	}
 
-	// The home the caller names is the one read.
-	named := filepath.Join(t.TempDir(), "codex with a ? in its name")
+	// The home the caller names is the one read, whatever it is named with:
+	// characters an address reads as its own are part of the name here.
+	name := "codex #1 at 100%41"
+	if runtime.GOOS != "windows" {
+		// Windows allows no question mark in a name.
+		name += " or ?"
+	}
+	named := filepath.Join(t.TempDir(), name)
 	codexIndexFile(t, filepath.Join(named, "state_7.sqlite"), codexTable,
 		insert+`('named', '', 1, 2, '`+shop+`', '', '', 'main')`)
 	got, err = codexReader{}.Recent(ctx, Options{HomeDir: home, Homes: &runenv.TranscriptHomes{ClaudeConfigDir: named, CodexHome: named}})
