@@ -466,5 +466,26 @@ func Stored(text []byte) (Survey, bool, error) {
 	if s.Version != Version {
 		return Survey{}, false, nil
 	}
+	s.listed()
 	return s, true, nil
+}
+
+// listed makes each list of a survey a list, also where the stored text has
+// null or nothing, because the window loops over them without a check.
+func (s *Survey) listed() {
+	s.Languages = listOf(s.Languages)
+	s.Folders = listOf(s.Folders)
+	s.Units = listOf(s.Units)
+	for i := range s.Units {
+		s.Units[i].Frameworks = listOf(s.Units[i].Frameworks)
+	}
+	s.Workflows = listOf(s.Workflows)
+	s.Notes = listOf(s.Notes)
+}
+
+func listOf[T any](list []T) []T {
+	if list == nil {
+		return []T{}
+	}
+	return list
 }

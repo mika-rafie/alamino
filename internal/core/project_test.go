@@ -497,3 +497,35 @@ func mustJSON(t *testing.T, s *survey.Survey) string {
 	}
 	return text
 }
+
+// The window loops over the lists of a project, so they are never null: not
+// its title prefixes or plan names, and not the lists of its survey, even one
+// stored with null in their place. A project not read yet has a null survey.
+func TestAProjectIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
+	c, _ := newCore(t)
+	row := project(t, c, "shop", "/work/shop")
+
+	unread, err := c.Project(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := jsonText(unread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(text, "null") != 1 || !strings.Contains(text, `"survey":null`) {
+		t.Errorf("a project not read yet is written as %s, want a null survey and nothing else null", text)
+	}
+
+	stored := `{"version":1,"commit":"c0ffee","files":1,"languages":null,"folders":null,"units":[{"path":".","language":"go","frameworks":null}],"workflows":null,"notes":null}`
+	if err := c.db.SetProjectSurvey(ctx, row.ID, db.ProjectSurvey{DefaultBranch: "main", Survey: []byte(stored), At: clock}); err != nil {
+		t.Fatal(err)
+	}
+	projects, err := c.Projects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := jsonText(projects); strings.Contains(text, "null") {
+		t.Errorf("a project read from a survey with nulls is written as %s", text)
+	}
+}
