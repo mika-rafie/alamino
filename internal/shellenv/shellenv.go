@@ -23,15 +23,15 @@ var shellCommandOutput = defaultShellCommandOutput
 
 // DefaultShellProbeTimeout bounds each login-shell probe. It is deliberately
 // forgiving: a 2s budget was too tight for an interactive login shell under
-// cold-start/system load, and exceeding it silently dropped the daemon onto a
+// cold-start/system load, and exceeding it silently dropped the program onto a
 // degraded fallback PATH that omitted version-manager dirs (nvm/fnm/volta),
-// the intermittent trigger behind #143.
+// the intermittent trigger behind no-mistakes issue #143.
 const DefaultShellProbeTimeout = 30 * time.Second
 
 var shellCommandTimeout = DefaultShellProbeTimeout
 
-// DefaultShellRetryWindow is how long a daemon startup keeps re-probing while
-// the login shell binary itself is missing. The window only needs to cover a
+// DefaultShellRetryWindow is how long a program that starts at login can keep
+// re-probing while the login shell binary itself is missing. The window only needs to cover a
 // boot-time race: on macOS with nix-darwin the login shell lives under
 // /run/current-system, a symlink that the org.nixos.activate-system daemon
 // recreates only after the Nix store volume is mounted, and a RunAtLoad launch
@@ -95,9 +95,9 @@ func ResolveWithShellRetry(window time.Duration) ([]string, error) {
 	resolved, resolvedFromShell := resolveUncached(window)
 
 	// Only cache a successful shell resolution. A degraded fallback (the shell
-	// probe failed or returned nothing) must never be cached: one bad daemon
-	// startup would otherwise poison every spawned agent for the daemon's whole
-	// lifetime - the failure mode behind #143. Leaving it uncached lets a later
+	// probe failed or returned nothing) must never be cached: one bad probe
+	// at startup would otherwise poison every spawned agent for the process's
+	// whole lifetime - the failure mode behind no-mistakes issue #143. Leaving it uncached lets a later
 	// call retry and recover the real login-shell PATH.
 	if resolvedFromShell {
 		cacheMu.Lock()
@@ -157,7 +157,7 @@ func resolveUncached(window time.Duration) ([]string, bool) {
 	resolved, err := probeLoginShell(shell)
 	backoff := shellRetryInitialBackoff
 	for attempt := 1; shellBinaryMissing(err) && backoff <= window; attempt++ {
-		slog.Warn("login shell binary is missing, waiting for it before resolving the login shell environment (#143)",
+		slog.Warn("login shell binary is missing, waiting for it before resolving the login shell environment (no-mistakes issue #143)",
 			"shell", shell, "attempt", attempt, "backoff", backoff, "err", err)
 		shellRetrySleep(backoff)
 		window -= backoff
@@ -168,10 +168,10 @@ func resolveUncached(window time.Duration) ([]string, bool) {
 	}
 	switch {
 	case errors.Is(err, errNoEntries):
-		slog.Warn("login shell environment resolution returned no entries; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (#143)",
+		slog.Warn("login shell environment resolution returned no entries; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
 			"shell", shell)
 	case err != nil:
-		slog.Warn("login shell environment resolution failed; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (#143)",
+		slog.Warn("login shell environment resolution failed; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
 			"shell", shell, "err", err)
 	}
 	if err != nil {
@@ -212,7 +212,7 @@ func shellBinaryMissing(err error) bool {
 // managers (Go, Rust). Non-existent directories are included unchanged
 // because Go's exec.LookPath ignores missing PATH entries - filtering here
 // would require filesystem access in resolution, which complicates testing
-// without adding value for daemon launch.
+// without adding value.
 func WellKnownBinDirs() []string {
 	return WellKnownBinDirsForHome(homeDir())
 }

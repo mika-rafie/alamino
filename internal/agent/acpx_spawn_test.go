@@ -37,7 +37,7 @@ fi
 
 // TestAcpxAgent_Run_AliasSpawnsDefaultCommandWithoutOverrides proves both
 // spellings of every first-class ACP alias drive a real acpx spawn with the
-// alias default raw command - no acp_registry_overrides entry configured.
+// alias default raw command - no ACPRegistryOverrides entry configured.
 func TestAcpxAgent_Run_AliasSpawnsDefaultCommandWithoutOverrides(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -89,9 +89,9 @@ func TestAcpxAgent_Run_AliasSpawnsDefaultCommandWithoutOverrides(t *testing.T) {
 	}
 }
 
-// TestAcpxAgent_Run_DevinOverrideAndModelReachTheSpawn proves an operator's
-// acp_registry_overrides.devin replaces the `devin acp` default in the real
-// spawn, and an agent_config model rides acpx's own --model ahead of exec.
+// TestAcpxAgent_Run_DevinOverrideAndModelReachTheSpawn proves an
+// ACPRegistryOverrides entry for devin replaces the `devin acp` default in the
+// real spawn, and a Profile model rides acpx's own --model ahead of exec.
 func TestAcpxAgent_Run_DevinOverrideAndModelReachTheSpawn(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

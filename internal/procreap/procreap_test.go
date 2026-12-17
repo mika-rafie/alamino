@@ -145,7 +145,7 @@ func TestSweepReapsStaleWorktreeProcessAndSparesEverythingElse(t *testing.T) {
 }
 
 // TestSweepSparesActiveRunWorktree pins the guard that keeps the reaper from
-// killing a live pipeline: an active run still owns its worktree, so nothing
+// killing a live run: an active run still owns its worktree, so nothing
 // standing in it is a leak, no matter how long it has been running.
 func TestSweepSparesActiveRunWorktree(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "worktrees")
@@ -177,9 +177,9 @@ func TestSweepSparesActiveRunWorktree(t *testing.T) {
 	}
 }
 
-// TestSweepMinAgeSparesYoungProcesses guards the startup sweep against
+// TestSweepMinAgeSparesYoungProcesses guards an unscoped sweep against
 // terminating a process that just started, which is what a run beginning
-// concurrently with daemon startup would look like.
+// at the same moment as the sweep would look like.
 func TestSweepMinAgeSparesYoungProcesses(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "worktrees")
 	fake := &fakeSystem{
@@ -197,12 +197,11 @@ func TestSweepMinAgeSparesYoungProcesses(t *testing.T) {
 	}
 }
 
-// TestSweepRunWorktreesReapsEveryTargetFromOneProcessSnapshot covers the eject
-// call, which removes every worktree a repository recorded outside the default
-// tree at once. Reading the process table is what a sweep costs, and run rows
-// are never pruned, so a per-directory sweep makes eject cost one `ps` plus one
-// cwd read per run the repository has ever had. One snapshot must answer all of
-// them, with the per-directory reach unchanged.
+// TestSweepRunWorktreesReapsEveryTargetFromOneProcessSnapshot covers a caller
+// that removes several named worktrees at once. Reading the process table is
+// what a sweep costs, so a per-directory sweep would cost one `ps` plus one
+// cwd read per worktree. One snapshot must answer all of them, with the
+// per-directory reach unchanged.
 func TestSweepRunWorktreesReapsEveryTargetFromOneProcessSnapshot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "worktrees")
 	operatorRoot := filepath.Join(t.TempDir(), "repo-runs")
@@ -306,7 +305,7 @@ func TestSweepScopeIgnoresAgeAndOtherWorktrees(t *testing.T) {
 }
 
 // TestSweepNeverSignalsItselfOrItsAncestors is the guard that keeps a sweep
-// from taking down the daemon that is running it - the daemon's own working
+// from taking down the program that is running it - that program's own working
 // directory is not normally a worktree, but a fixture, a test, or a future
 // caller must not be able to make it one and lose the process.
 func TestSweepNeverSignalsItselfOrItsAncestors(t *testing.T) {
@@ -423,12 +422,12 @@ func TestWorktreeRefRequiresRunDirectory(t *testing.T) {
 	}
 }
 
-// TestSweepNamedWorktreesReachOnlyWhatARunRecorded covers a repository whose
-// runs the operator placed in a directory of their own (worktree_roots). Reach
-// there is the worktrees the caller names, one per run record, so a stale run
+// TestSweepNamedWorktreesReachOnlyWhatARunRecorded covers run worktrees that
+// live in a directory outside WorktreesRoot, next to somebody else's files.
+// Reach there is the worktrees the caller names, one per run record, so a stale run
 // process is still reaped - while everything else in that directory is out of
 // reach, including a directory whose name looks exactly like a run worktree but
-// that no run created. The name is not evidence in somebody else's directory.
+// that no run created. The name proves nothing in somebody else's directory.
 func TestSweepNamedWorktreesReachOnlyWhatARunRecorded(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "worktrees")
 	repoRoot := filepath.Join(t.TempDir(), "repo-runs")
@@ -478,8 +477,8 @@ func TestSweepNamedWorktreesReachOnlyWhatARunRecorded(t *testing.T) {
 }
 
 // TestSweepReachesDeletedNamedWorktreeThroughSymlinkedRoot is the deleted-cwd
-// case this package exists for, in an operator's own directory. The worktree is
-// gone - the daemon removed it at run end while a process that had left its
+// case this package exists for, in a named worktree outside WorktreesRoot. The
+// worktree is gone - it was removed at run end while a process that had left its
 // process group kept standing in it - so the only spelling left to resolve is
 // the directory that held it. On macOS every path under /tmp goes through a
 // symlink, so the recorded spelling and the process's cwd differ, and matching

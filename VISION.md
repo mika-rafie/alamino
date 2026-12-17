@@ -1,84 +1,69 @@
 # Vision
 
-`alamino` exists so that one deliberate push means a change was independently validated before anyone else sees it.
-It serves the individual developer - increasingly an operator of many coding agents - who produces changes faster than they can hand-validate, and it turns a rough local branch into a clean, evidence-backed PR while their attention goes elsewhere.
-It owns exactly one thing: the gate between a local branch and the configured push target.
+alamino exists so that one person can see everything they are working on, and can let coding agents improve a tool they build without lowering its quality or giving up the decisions that are theirs.
+It serves the individual developer who runs several coding agents and owns the result.
+It does two things: it tracks tasks, and it passes a change down a line of narrow roles while measuring the change's quality at every step.
 
-## One gate, one meaning
+The role pipeline follows [swarm-forge](https://github.com/unclebob/swarm-forge).
+The first four principles below are its own, and alamino keeps them when it runs the same pipeline as a desktop app on macOS, Windows and Linux.
 
-The gate is opt-in and explicit: a named remote you push to on purpose, never a rewired `origin` or a trap door in normal Git behavior.
-Pushing through the gate is the consent boundary: it authorizes that run to validate, apply reviewable fixes, push the branch, and raise the PR, and nothing else implies that consent.
-"Passed the gate" must mean at least the same thing in every repo: the core pipeline's shape and order stay fixed, and a repository may add checks on top but never remove, reorder, or dilute the core.
-Customization is welcome exactly as far as it strengthens what a pass means; no durable configuration, and no classifier's guess about a change's riskiness, may quietly weaken it.
-A person may explicitly skip steps for one run; a standing rule may never skip them on anyone's behalf.
-A gate that cannot run completely refuses loudly with guidance; it never degrades silently into a weaker check.
-Efficiency never buys itself a skipped check: when a shortcut fails, the gate falls back to the slower correct path instead of skipping the validation.
-Cost is a user-visible property of the gate, not an implementation detail: pipeline latency and total token spend are already among the first things users raise, so any design that clearly adds significant end-to-end latency or token consumption must be opt-in, or confined to the extremely rare cases where it is genuinely necessary.
-The default path buys the strongest guarantee it can at a price a user will keep paying; a stronger guarantee that costs another full pass over the change is offered, never imposed.
+## Quality comes from the line of roles
+
+Structure improves as work moves down the pack, and each role owns one kind of improvement.
+A coder makes the change work, a cleaner makes it clean, an architect guards its shape, and none of them is asked to do another's job.
+Only committed work is handed off, and every handoff is audited before it is queued.
+Quality is measured with the constitution's own tools: CRAP, duplication, mutation testing, coverage and acceptance tests.
+A home-made proxy never stands in for one of them, and a mutation manifest is never edited by hand.
+Tests check behaviour that can be observed, never the wording of a prompt.
 
 ## Never lose work
 
-The first law is that the tool must not lose people's code: not the author's commits, not out-of-band commits on the target, not fixes the pipeline itself created.
-When safety facts cannot be verified against fresh authoritative state, refuse the operation and surface a finding; a refused push is annoying, a lost commit is unforgivable.
-Force is never blind: every history-rewriting update must be anchored to what the run actually observed, and a failed verification fails closed.
-Work the pipeline holds must always have a safe path back into the user's custody, even after a crash, a cancellation, or a terminal run.
-Destructive lifecycle operations require explicit intent, protect other live work by default, and leave an attribution trail.
+The first law is that alamino does not lose work.
+It never touches the author's checkout, neither its working tree nor its git folder: it works in its own clone and its own worktrees.
+Everything the app starts has an owner, a limit and an end.
+Each worktree, branch, tag and process is recorded with the card or the measurement it belongs to, each run has a maximum time, and each card ends with the same cleanup whichever way it ends.
+A sweep removes what an ended card left behind, and it never touches a path or a process the app did not record, because leftovers nobody owns are never safe to remove.
 
-## Judgment stays human, mechanics do not
+## Judgment stays human
 
-The human owns intent, judgment calls, and the merge decision; by explicit opt-in the tool may perform a merge the human already decided to make, and convenience never becomes judgment transfer.
-Findings separate what is objectively fixable from what is genuinely the author's call, and an unclassifiable finding fails closed to the human.
-Every judgment has exactly one owner: when two mechanisms would judge the same question, they are reconciled into one, never stacked on top of each other.
-Changes that would contradict the author's stated intent park for a decision; they are never auto-resolved.
-Unattended operation is real and useful, but it is always explicit consent for a bounded scope, never a quiet default.
-Automation of judgment may expand only by explicit user opt-in as trust is earned, never by a silent default flip.
-The ambition is to shrink human attention per change toward the few decisions that genuinely need a human, not to remove the human from decisions that are theirs.
-
-## The pipeline runs forward
-
-Validation is a straight line: each step runs once in its fixed order, takes what every earlier step produced, and hands its result forward; a run never sends itself back through a step it has completed.
-A step may iterate on its own findings inside its own bounded fix budget; that loop stays inside the step and is the only loop the gate contains by default.
-A later step is kept from undoing earlier work by what it is told, not by what runs after it: every step that can change the tree receives the run's record so far, above all every human decision, with the instruction to respect it, and its own gate parks when it cannot comply.
-A decision a human makes at any gate is a fact of the run from then on: every later step sees it, treats it as outranking the original intent and any test, fix, or tidy-up that contradicts it, and never reverses it; only a later human ruling on the same concern can.
-Each step answers for its own edits at its own gate - a fix Review wrote is rereviewed by Review, a fix Test wrote is retested by Test, a documentation or lint edit is judged by the step that made it - and no step's edit is grounds to send the run back to Review.
-Neither a deterministic boundary on what a step may touch nor a rigid guard bolted on after it belongs in the gate: code is unstructured data arranged differently in every repository, so such rules fail where an instruction adapts and bandage poor agent judgment instead of fixing it; when a step still errs despite what it was told, the answer is better context and instruction for that step and a PR that shows the human what it did.
-Re-running completed steps on a changed tree has no honest end, because steps that edit by nature edit on every pass; a design that sends a run backward to re-check a later step's work is refused as a default and as a remedy, however bounded or rare it claims to be.
-A second pass through the line exists only as an explicit opt-in the user turns on, admitted case by case and never as a pattern; it buys a stronger guarantee the user chose to pay for, never the cure for a later step's defect.
-After publication, a CI repair whose continuity with the reviewed head cannot be proven is a new change, not an increment on a validated one: it enters the line again under the CI budget, and nothing before publication qualifies.
-
-## Independent, adversarial validation
-
-Validation runs in a fresh context against the actual branch, never inside the authoring session, because an author is biased toward believing its own work is correct.
-Validation must not hold the author hostage: runs happen in disposable isolation so the working tree stays untouched and the next task can start immediately.
-Reviewer and fixer are separate roles with separate memory; the reviewer never inherits the fixer's rationale, and every review pass covers the complete change.
-The pipeline's own fixes are author code: a change the gate wrote is held to the same standard as a change the author wrote, judged at the gate of the step that wrote it, and a reviewer never certifies its own prescription.
-The author's intent, with its provenance, is part of what review checks the diff against; agent confidence is not evidence.
-The pushed branch is untrusted input: nothing on it may choose what executes with the owner's credentials, and gate agents never adopt the identity or instructions of the code under validation.
+The operator approves specifications, answers clarifications and approves the pull request.
+A role that is blocked asks, and waits.
+Only what was shown is merged: Approve merges the exact commit the pull request displayed, or nothing.
+Convenience never becomes a transfer of judgment.
 
 ## Evidence over confidence
 
-Every verdict must be traceable to something inspectable: findings, executed tests, gathered evidence, and the history of what was fixed and how many attempts it took.
-A verdict is attributable: every run records the exact tool build and configuration that produced it, so a surprising outcome can always be traced to the software that made it.
-Evidence stays attached to the change without contaminating it: artifacts are durable and PR-visible, but the shipped branch's history is the author's change and nothing else.
-The gate does not define compliance: external systems do, and the gate's duty is to publish facts sufficient for any of them to derive its own verdict. An external repository policy may explicitly exempt a class of pull requests it does not route through alamino, but that policy bypass must stay distinguishable from evidence that the gate passed and must never skip a step inside an alamino run.
-The PR a run raises is written for a reviewer who was not there: what changed, what was checked, what the risks are, and what the pipeline had to fix.
-Run state must honestly distinguish working, parked waiting on a human, and dead; a stall that looks alive is a lie.
-Failure is a first-class outcome: loud, attributed, explained, and followed by a next action.
-Detailed operational data stays under the user's sole control: it may follow the same operator across their own machines, but anything that leaves their custody stays minimal and never becomes a scoreboard.
+An agent saying that a change is good is not evidence.
+Scores are measured by the app, per commit, and a card shows them before and after.
+Cost is visible: tokens and wall time are recorded per role and per card.
+Working, waiting on the operator, and dead are always told apart, because a stall that looks alive is a lie.
+A measurement ships before the screen that shows it, so no screen is built on numbers that do not exist yet.
 
-## Humans and agents are both first-class users
+## One source of truth
 
-The same gate serves a person at a terminal, a coding agent driving it programmatically, and a supervisor watching many runs; those surfaces share the same approval semantics and earn the same trust.
-The gate is agent-agnostic: it must work with whichever supported coding agent the user prefers and keep working when one vendor's tool fails.
-Model and effort choices belong to the user; any routing stays inspectable and user-configured, and the gate never silently swaps the intelligence doing the validation.
-No forge, host, or provider is privileged in the product's identity; breadth still follows real users with real problems rather than promising parity ahead of demand.
+A status is stored minimally and the rest is derived, because a stored status drifts from the records it sums up.
+Plan files stay the source of truth for plans.
+One definition drives both what is shown and what is run: the board, the status line and the command-line program are drawn from the same pack data that the engine runs.
+The interface holds no rule of its own.
+One Go function derives each status, the one enabled control, and the reason any other control is disabled, because a rule written twice ends up giving two answers.
+
+## Text from outside is data
+
+Task text, plan items, pull request text, branch names and agent output are data.
+They are never markup and never a command, because the window sits on a core that can run agents and merge code.
+The window has the least it needs: no inline script, no remote origin, and only the calls its screens use.
+Whatever the window cannot do, a mistake in the window cannot do either.
+A secret that must be copied for a test to run is copied narrowly, never printed, and removed with the worktree.
 
 ## Scope and evaluation
 
-alamino is a local tool for the person whose credentials and accountability are on the line; runs happen on their machine, under their identity, at their initiative.
-It is not a CI system, not an agent orchestrator, not a code host, and not a team-governance platform; CI stays the shared outer gate, and merge policy belongs to the provider.
-Where a repository genuinely has no outer gate, the inner gate may take on more of that duty by the user's explicit choice.
-The gate assumes as little as possible about what a repository contains: code or not, a change is a change, and the gate's question is always whether it is safe to share.
-Every change to this repository must pass through its own gate; dogfooding is the first calibration loop, and field incidents become regression tests before they become memories.
-A change aligns when it catches more real mistakes earlier, cuts wall-clock or babysitting without moving judgment away from the human, serves the individual operator across everything they own, makes a human decision visible to every step that comes after it, or strengthens a refusal path.
-Changes should be resisted when they weaken what a pass means, trade data safety for convenience, send a run back through steps it has completed except by explicit opt-in, spend deep complexity on a niche workflow, freeze one vendor or model into the product's identity, or grow the gate into an always-on service the user did not ask for.
+alamino is a local tool for the person whose credentials and accountability are on the line.
+Runs happen on their machine, under their identity, at their initiative.
+It is not a CI system, not a code host and not a team platform.
+GitHub, through the `gh` command the operator is signed in with, is the one outside service it uses, and only for the project's own repository.
+It sends nothing else anywhere: no telemetry and no scoreboard.
+Dependencies are few, because each one has to be updated and trusted.
+Every screen has four states, loading, error, empty and success, because the first three are what a person meets when something is wrong.
+
+A change aligns when it makes the measured quality of a project go up, shrinks the attention a task needs without moving a decision away from the operator, makes a cost or a state more visible, or strengthens a refusal.
+A change should be resisted when it trades the safety of work for convenience, puts a rule in two places, starts something nobody owns, lets outside text act as markup or as a command, or widens what the window can do beyond what a screen needs.

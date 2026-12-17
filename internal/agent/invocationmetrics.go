@@ -7,11 +7,11 @@ import (
 
 // This file is the single authoritative definition of the local per-invocation
 // performance metrics and their boundaries. Every count, category, and timing
-// split recorded to agent_invocations is defined here so the semantics live in
-// exactly one place; the codex adapter fills them from its event stream, the
-// pipeline records them, and `alamino stats` renders them, all against
-// these definitions. Nothing here reads or stores prompts, outputs, diffs, or
-// raw command arguments - only bounded counts, categories, and durations.
+// split is defined here so the semantics live in exactly one place; the codex
+// adapter fills them from its event stream, and whatever stores or shows them
+// uses these definitions. Nothing here reads or stores prompts, outputs,
+// diffs, or raw command arguments - only bounded counts, categories, and
+// durations.
 
 // ToolCategory is a bounded bucket for a single tool sub-command. The set is
 // fixed and low-cardinality so the histogram stays bounded and privacy-safe:
@@ -71,9 +71,9 @@ func (c ToolCategoryCounts) Total() int {
 	return c.Wait + c.TestLint + c.Edit + c.Read + c.Git + c.Other
 }
 
-// InvocationMetrics is the bounded activity evidence an adapter extracts from
+// InvocationMetrics is the bounded activity record an adapter extracts from
 // one invocation's event stream. A nil *InvocationMetrics means the adapter
-// reported nothing (recorded as NULL, never a fabricated zero); a non-nil value
+// reported nothing (unknown, never a fabricated zero); a non-nil value
 // means every field is meaningful, including a genuine zero.
 type InvocationMetrics struct {
 	// ModelRoundtrips counts the model-authored items in the turn (assistant

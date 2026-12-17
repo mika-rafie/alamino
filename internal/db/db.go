@@ -1,90 +1,139 @@
+// Package db is the app's one SQLite database. The desktop app and the
+// alamino command open the same file, so every setting here assumes two
+// programs reading and writing at the same time.
 package db
 
 import (
-	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite" // the pure-Go driver, so the command builds without cgo
 )
 
-var (
-	entropyMu sync.Mutex
-	entropy   = ulid.Monotonic(rand.Reader, 0)
-)
-
-// DB wraps a SQLite database connection.
+// DB is an open database whose schema is up to date.
 type DB struct {
 	sql *sql.DB
 }
 
-// Open opens (or creates) the SQLite database at path and runs migrations.
+// Open opens the database at path, creating it when it does not exist, and
+// brings its schema up to date.
+//
+// It refuses a database whose schema is newer than this program knows, so an
+// older program never writes rows a newer one would misread.
 func Open(path string) (*DB, error) {
-	sqlDB, err := sql.Open("sqlite", path+"?_pragma=journal_mode(wal)&_pragma=foreign_keys(on)&_pragma=busy_timeout(5000)")
-	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	if _, err := sqlDB.Exec(schemaSQL); err != nil {
-		sqlDB.Close()
-		return nil, fmt.Errorf("migrate db: %w", err)
-	}
-	for _, stmt := range migrationStatements {
-		if _, err := sqlDB.Exec(stmt); err != nil && !isDuplicateColumnErr(err) {
-			sqlDB.Close()
-			return nil, fmt.Errorf("migrate db: %w", err)
-		}
-	}
-	return &DB{sql: sqlDB}, nil
+	return open(path, migrations)
 }
 
-// OpenReadOnly opens an existing database without creating or migrating it.
-// It is used by pre-mutation authorization, where even schema repair would be
-// an unacceptable side effect before the caller is classified.
-func OpenReadOnly(path string) (*DB, error) {
-	if _, err := os.Stat(path); err != nil {
+func open(path string, steps []migration) (*DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+	source, err := dsn(path)
+	if err != nil {
 		return nil, err
 	}
-	sqlDB, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	sqlDB, err := sql.Open("sqlite", source)
 	if err != nil {
-		return nil, fmt.Errorf("open db read-only: %w", err)
+		return nil, fmt.Errorf("open database: %w", err)
 	}
+	// One connection per program keeps a transaction and the statements
+	// around it on the same connection. The other program is a second
+	// connection, which the write-ahead log and the busy timeout handle.
 	sqlDB.SetMaxOpenConns(1)
-	if err := sqlDB.Ping(); err != nil {
+	if err := migrateWhenFree(sqlDB, steps); err != nil {
 		sqlDB.Close()
-		return nil, fmt.Errorf("open db read-only: %w", err)
+		return nil, err
 	}
 	return &DB{sql: sqlDB}, nil
 }
 
-// isDuplicateColumnErr reports whether err is SQLite's "duplicate column name"
-// error, which ALTER TABLE ADD COLUMN emits when the column already exists.
-// Treating this as a no-op keeps migrations idempotent without a version table.
-func isDuplicateColumnErr(err error) bool {
-	if err == nil {
-		return false
+// openTimeout bounds how long Open waits for another program that is
+// creating the same database.
+const openTimeout = 10 * time.Second
+
+// migrateWhenFree runs the migrations, and tries again while another program
+// holds the database.
+//
+// The busy timeout covers every ordinary wait. It does not cover the moment a
+// new database is switched to the write-ahead log: when two programs create
+// the file together, SQLite refuses one of them at once, because waiting there
+// could deadlock. That program only has to try again, and it finds the switch
+// already made.
+func migrateWhenFree(sqlDB *sql.DB, steps []migration) error {
+	deadline := time.Now().Add(openTimeout)
+	for {
+		err := migrate(sqlDB, steps)
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return strings.Contains(err.Error(), "duplicate column name")
 }
 
-// Close closes the database connection.
+// sqliteBusy is SQLITE_BUSY, the primary result code of every "the database
+// is held by someone else" error. Extended codes keep it in their low byte.
+const sqliteBusy = 5
+
+func isBusy(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqliteBusy
+}
+
+// dsn builds the connection string as a file: URI, the one form SQLite reads
+// the same way on every system. The path is made absolute and escaped, so a
+// home directory with a space, a question mark or a hash in its name still
+// opens, and so does a Windows path with a drive letter (file:///C:/...).
+//
+//   - journal_mode(wal): a reader in one program does not block a writer in
+//     the other.
+//   - busy_timeout: a writer waits for the other program's write to end
+//     instead of failing at once.
+//   - foreign_keys: SQLite leaves them off unless asked.
+//   - _txlock=immediate: a transaction takes the write lock when it starts,
+//     so it can never fail halfway because the other program wrote first.
+func dsn(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve database path: %w", err)
+	}
+	slashed := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed // C:/Users/... becomes /C:/Users/...
+	}
+	u := url.URL{Scheme: "file", Path: slashed}
+	q := url.Values{}
+	q.Add("_pragma", "journal_mode(wal)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "foreign_keys(on)")
+	q.Set("_txlock", "immediate")
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// Close closes the database.
 func (d *DB) Close() error {
 	return d.sql.Close()
 }
 
-// newID generates a new ULID with monotonic ordering.
-func newID() string {
-	entropyMu.Lock()
-	defer entropyMu.Unlock()
-	return ulid.MustNew(ulid.Timestamp(time.Now()), entropy).String()
+// SchemaVersion is the number of migration steps applied to the database.
+func (d *DB) SchemaVersion() (int, error) {
+	return schemaVersion(d.sql)
 }
 
-// now returns the current unix timestamp in seconds.
-func now() int64 {
-	return time.Now().Unix()
+type queryer interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func schemaVersion(q queryer) (int, error) {
+	var version int
+	if err := q.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return version, nil
 }

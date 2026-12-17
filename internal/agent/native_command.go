@@ -14,7 +14,7 @@ import (
 
 // ownedChildrenSettleWindow bounds how long the owned-children probe re-checks
 // an exited agent's process group or job before refusing its result (issue
-// #1614). A member that was merely finishing when the leader exited - a test
+// no-mistakes issue #1614). A member that was merely finishing when the leader exited - a test
 // runner's last worker, a toolchain helper mid-shutdown - leaves inside this
 // window, while a genuinely surviving child is still refused and reaped by the
 // deferred group terminate.
@@ -49,7 +49,7 @@ type nativeAgentPipe struct {
 	done     func()
 	doneOnce sync.Once
 	// activity, when set, is called for every non-empty read. It is the only
-	// evidence alamino has that a native agent is still alive during the
+	// sign alamino has that a native agent is still alive during the
 	// long tool-using stretches that produce no assistant prose.
 	activity func()
 }

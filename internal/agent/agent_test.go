@@ -330,11 +330,8 @@ func TestNew_Unknown(t *testing.T) {
 	if !strings.Contains(err.Error(), "unknown agent") {
 		t.Errorf("expected 'unknown agent' in error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), string(types.AgentAuto)) {
-		t.Errorf("expected auto agent option in error, got: %v", err)
-	}
-	if !strings.Contains(err.Error(), "config.yaml") {
-		t.Errorf("expected config guidance in error, got: %v", err)
+	if !strings.Contains(err.Error(), "acp:<target>") {
+		t.Errorf("expected the valid options in error, got: %v", err)
 	}
 }
 
@@ -548,9 +545,8 @@ func TestFinalizeTextResult_WithSchemaRejectsAmbiguousBareJSON(t *testing.T) {
 	}
 }
 
-// reviewOutputTestSchema mirrors the review step's structured-output contract
-// (internal/pipeline/steps/common.go reviewFindingsSchema) for the fields the
-// parse-failure regressions below exercise.
+// reviewOutputTestSchema is a findings-list structured-output schema with the
+// fields the parse-failure regressions below exercise.
 func reviewOutputTestSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -823,7 +819,7 @@ func TestFinalizeTextResult_WithSchemaAllowsNullOptionalFieldsInTextFallback(t *
 }
 
 func TestFinalizeTextResult_WithSchemaParsesCodexRealWorldOutput(t *testing.T) {
-	// Regression: real codex output from pipeline 01KPYD4SD644SR9JCNX6Y.
+	// Regression: real codex output from a recorded run.
 	// Reasoning sentences were concatenated with no newlines, and the
 	// opening ```json fence was glued to the end of the last sentence.
 	text := "Reviewing the diff between `ba90e3c` and `6fdb361` first.I'm reading the patch now.I'm down to edge cases: timer semantics after multiple `result` events.```json\n" +

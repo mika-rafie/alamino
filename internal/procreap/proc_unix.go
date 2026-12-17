@@ -23,12 +23,11 @@ const (
 
 // cwdLookupTimeout bounds the external cwd lookup. It is a diagnostic read on
 // a cleanup path, so a wedged or missing helper must degrade to "found
-// nothing" rather than stall daemon startup or a run's teardown.
+// nothing" rather than stall startup or a run's teardown.
 const cwdLookupTimeout = 10 * time.Second
 
 // listProcesses reads the whole process table. `ps` is used rather than /proc
-// so one implementation covers macOS and Linux, matching how the daemon's
-// other process inspection works (internal/daemon/proc_unix.go).
+// so one implementation covers macOS and Linux.
 func listProcesses() ([]Process, error) {
 	cmd := exec.Command(psExecutable(), "-ww", "-eo", "pid=,ppid=,pgid=,etime=,command=")
 	cmd.Env = cEnv()

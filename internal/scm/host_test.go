@@ -38,15 +38,13 @@ func TestExtractHost(t *testing.T) {
 	}
 }
 
-func TestRepoPathPreservesNonAzureGitNamespace(t *testing.T) {
+func TestRepoPathPreservesNestedNamespace(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		remote string
 		want   string
 	}{
 		{"https://gitlab.example.com/group/_git/project.git", "group/_git/project"},
-		{"https://dev.azure.com/org/project/_git/repo", "project/repo"},
-		{"https://org.visualstudio.com/project/_git/repo", "project/repo"},
 	}
 	for _, tt := range tests {
 		if got := RepoPath(tt.remote); got != tt.want {
@@ -142,8 +140,5 @@ func (fakeHost) GetChecks(context.Context, *PR) ([]Check, error) {
 	return nil, nil
 }
 func (fakeHost) GetMergeableState(context.Context, *PR) (MergeableState, error) {
-	return "", ErrUnsupported
-}
-func (fakeHost) FetchFailedCheckLogs(context.Context, *PR, string, string, []string) (string, error) {
 	return "", ErrUnsupported
 }

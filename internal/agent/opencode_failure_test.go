@@ -80,7 +80,7 @@ const providerRejectedBody = `{"info":{"id":"msg1","role":"assistant","tokens":{
 	`[invalid_request_error] Thinking mode does not support this tool_choice","statusCode":400,"isRetryable":false}}},"parts":[]}`
 
 // TestOpencodeAgent_FailedTurnSurfacesProviderErrorInsteadOfEmptyOutput is
-// the regression for a review step that failed in seconds with zero tokens
+// the regression for a run that failed in seconds with zero tokens
 // and reported only "opencode returned no text output". opencode reports a
 // failed turn on info.error with HTTP 200, so every variant other than
 // StructuredOutputError used to be dropped and the run fell through to the
@@ -132,7 +132,7 @@ func TestOpencodeAgent_StructuredOutputErrorReadsNestedErrorData(t *testing.T) {
 
 // TestOpencodeAgent_RetriesRetryableProviderErrorThenSucceeds covers the
 // other half: a provider blip opencode itself marks retryable costs a retry,
-// not the whole pipeline round.
+// not the whole run.
 func TestOpencodeAgent_RetriesRetryableProviderErrorThenSucceeds(t *testing.T) {
 	defer withFastBackoff(t)()
 
@@ -281,7 +281,7 @@ func TestOpencodeAgent_RetryableFailureAfterToolActivityIsNotRetried(t *testing.
 }
 
 // TestOpencodeAgent_RetryableFailureWithoutToolActivityStillRetries pins the
-// other side of the gate: the motivating failure mode is a provider blip that
+// other side of the replay check: the motivating failure mode is a provider blip that
 // kills the turn before any tool runs, and that must still cost only a retry.
 // A step-finish part alone is not tool activity - every turn emits one.
 func TestOpencodeAgent_RetryableFailureWithoutToolActivityStillRetries(t *testing.T) {
@@ -326,7 +326,7 @@ func TestOpencodeAgent_ToolPartInTheMessageResponseAlsoBlocksRetry(t *testing.T)
 }
 
 // TestOpencodeAgent_ThinkingConflictAfterToolActivityDoesNotFallBack applies
-// the same gate to the prompt-only structured-output fallback. That fallback
+// the same check to the prompt-only structured-output fallback. That fallback
 // is also a second attempt in a fresh session, and a session.error can arrive
 // at any point in a turn, so a conflict reported after the model already ran
 // a tool would replay that tool's side effects.
@@ -399,7 +399,7 @@ func killResponseStream(t *testing.T, w http.ResponseWriter) {
 // opencodeStreamDeathServer serves a first turn whose SSE stream dies
 // mid-flight after replaying events, and a healthy turn on every later
 // attempt. It reports how many sessions were created, which is the fact the
-// gate is about: a retry is a fresh session that replays the whole prompt.
+// check is about: a retry is a fresh session that replays the whole prompt.
 func opencodeStreamDeathServer(t *testing.T, events string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var sessions, streams atomic.Int32
@@ -477,10 +477,10 @@ func TestOpencodeAgent_SSEFailureWithoutToolActivityStillRetries(t *testing.T) {
 	}
 }
 
-// TestOpencodeTurnFailure_GatesTheSharedClassifier covers the paths that
+// TestOpencodeTurnFailure_GuardsTheSharedClassifier covers the paths that
 // carry no verdict from opencode. The classifier sees only text there, so
 // the marker is what stands between a dropped stream and a replayed tool.
-func TestOpencodeTurnFailure_GatesTheSharedClassifier(t *testing.T) {
+func TestOpencodeTurnFailure_GuardsTheSharedClassifier(t *testing.T) {
 	streamDrop := fmt.Errorf("opencode events: unexpected EOF")
 
 	if _, retry := classifyOpencodeTransient(opencodeTurnFailure(opencodeToolsRan, streamDrop)); retry {
@@ -490,7 +490,7 @@ func TestOpencodeTurnFailure_GatesTheSharedClassifier(t *testing.T) {
 		t.Errorf("expected the withheld retry to be named, got %q", msg)
 	}
 
-	// The blip the retry exists for is untouched by the gate.
+	// The blip the retry exists for is untouched by the check.
 	if _, retry := classifyOpencodeTransient(opencodeTurnFailure(opencodeToolsNone, streamDrop)); !retry {
 		t.Error("a dropped stream proven to be before any tool ran must still be retried")
 	}
@@ -514,7 +514,7 @@ func TestOpencodeTurnFailure_GatesTheSharedClassifier(t *testing.T) {
 
 	// The thinking-conflict trigger reaches the retry loop by the same route,
 	// and the prompt-only fallback reads the same markers. The blanket
-	// only-auto trigger shares the fallback and its gate, under its own
+	// only-auto trigger shares the fallback and its check, under its own
 	// sentinel so it never reports a thinking conflict.
 	for _, evidence := range []opencodeToolEvidence{opencodeToolsRan, opencodeToolsUnknown} {
 		conflict := thinkingConflict(evidence, fmt.Errorf("connection reset by peer"))
@@ -719,7 +719,7 @@ func withFastEvidenceWait(t *testing.T) func() {
 }
 
 // TestOpencodeAgent_InFlightMessageResponseWithholdsTheRetry is the race the
-// tool-activity gate had left: a stream that dies after opencode ran a tool
+// tool-activity check had left: a stream that dies after opencode ran a tool
 // but before the tool event arrives leaves NO evidence at classification
 // time - the stream carries no tool part, and the message response that
 // would list one is still in flight. Reading that silence as "no tools ran"

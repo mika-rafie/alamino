@@ -54,30 +54,19 @@ type RunOpts struct {
 	// fallback via an empty Result.SessionID.
 	Session *SessionRef
 	// SessionFallback marks this invocation as the fresh-session retry after
-	// a failed resume. Instrumentation only; adapters ignore it.
+	// a failed resume. It is copied to each Attempt; adapters ignore it.
 	SessionFallback bool
-	// Purpose labels the pipeline duty this invocation serves (review,
-	// review-fix, test-evidence, ...). The review-role router uses review and
-	// review-fix to select a harness; concrete adapters ignore it.
-	Purpose string
-	// Round is the 1-based review-loop round this invocation belongs to, or 0
-	// when the caller does not number rounds. The review-role router uses it to
-	// apply an operator-configured later-round role override; concrete adapters
-	// ignore it. An unknown round always keeps the primary role selection.
-	Round int
-	// SessionFallbackReason is the low-cardinality reason a failed resume forced
-	// this fresh-session retry (see db.FallbackReason*). Set only when
-	// SessionFallback is true. Instrumentation only; adapters ignore it.
+	// SessionFallbackReason is the caller's short reason a failed resume forced
+	// this fresh-session retry. Set only when SessionFallback is true. Nothing
+	// in this package reads it.
 	SessionFallbackReason string
-	// Workload, when non-nil, records the bounded size of the change this
-	// invocation is working over (files and net lines), so review/fix telemetry
-	// can be normalized without external git archaeology. Instrumentation only;
-	// adapters ignore it.
-	Workload *InvocationWorkload
 	// OnAttempt receives each concrete adapter attempt, including retries and
 	// fallback-provider attempts, after it completes. It is instrumentation
 	// only and must not change invocation behavior.
-	OnAttempt       func(Attempt)
+	OnAttempt func(Attempt)
+	// ConfiguredModel is the model the caller configured for this invocation.
+	// It is copied to each Attempt, next to the model the adapter reports in
+	// Result.Model; adapters ignore it.
 	ConfiguredModel string
 }
 
@@ -93,8 +82,8 @@ func IsStructuredOutputRejected(err error) bool {
 }
 
 // IsUsageLimitReached reports the adapter's terminal usage-limit signal. The
-// signal remains matchable through pipeline error wrappers, even when a
-// timeout diagnostic bounds the adapter's displayed error text.
+// signal remains matchable through error wrappers, even when a caller bounds
+// the adapter's displayed error text.
 func IsUsageLimitReached(err error) bool {
 	var limit interface {
 		UsageLimitReached() bool
@@ -102,6 +91,8 @@ func IsUsageLimitReached(err error) bool {
 	return errors.As(err, &limit) && limit.UsageLimitReached()
 }
 
+// IsTerminalProviderError reports whether an adapter marked err as final: it
+// already made its own retry decision, so the caller must not retry it.
 func IsTerminalProviderError(err error) bool {
 	var terminal interface {
 		TerminalProviderError() bool
@@ -192,68 +183,62 @@ func ReportsAgentAttempts(a Agent) bool {
 	return ok && r.ReportsAgentAttempts()
 }
 
-// GateInstructionNeutralizer is the optional adapter capability that reports the
-// adapter neutralizes the target repository's project agent-instruction files
-// (AGENTS.md/CLAUDE.md) for this invocation, so they cannot install a governing
-// identity on the gate agent.
+// ProjectInstructionSuppressor is the optional adapter capability that
+// reports the adapter runs without the repository's own instruction files and
+// settings (AGENTS.md, CLAUDE.md and the harness's project-level settings) for
+// this invocation. Options.DisableProjectSettings asks for that.
 //
-// A gate agent runs with cmd.Dir set to the target checkout and a free shell. If
-// the checkout is itself an agent-orchestration harness (for example firstmate),
-// its AGENTS.md can otherwise convince the gate agent it is the fleet captain and
-// drive it to spawn a crew and reset the branch it is validating (the
-// ambient-authority incident). Only adapters whose suppression knob is
-// empirically verified implement this and return true, and only while that knob
-// is actually in effect for the invocation (an operator override that defeats the
-// knob must report false so the gate fails closed rather than launching
-// unneutralized).
-type GateInstructionNeutralizer interface {
-	NeutralizesGateInstructions() bool
+// An agent runs with cmd.Dir set to the checkout and a free shell, so those
+// files normally steer it. A checkout whose instruction files tell an agent to
+// take on another role can otherwise redirect the run. Only adapters whose
+// suppression mechanism has been verified against the real CLI implement this
+// and return true, and only while that mechanism is actually in effect for the
+// invocation: raw arguments or an ACP command that defeat it must report
+// false.
+type ProjectInstructionSuppressor interface {
+	SuppressesProjectInstructions() bool
 }
 
-// NeutralizesGateInstructions reports whether a (possibly wrapped) agent
-// neutralizes the target repo's project agent-instruction files during a gate
-// run. It fails closed: an adapter that does not implement the capability, a
-// nil agent, or a wrapper any member of which does not neutralize, is reported
-// as NOT neutralized.
-func NeutralizesGateInstructions(a Agent) bool {
+// SuppressesProjectInstructions reports whether a (possibly wrapped) agent
+// runs without the repository's instruction files and settings. It fails
+// closed: an adapter that does not implement the capability, a nil agent, or a
+// wrapper any member of which does not suppress them, is reported as NOT
+// suppressing.
+func SuppressesProjectInstructions(a Agent) bool {
 	if a == nil {
 		return false
 	}
-	n, ok := a.(GateInstructionNeutralizer)
-	return ok && n.NeutralizesGateInstructions()
+	n, ok := a.(ProjectInstructionSuppressor)
+	return ok && n.SuppressesProjectInstructions()
 }
 
-// EnsureGateNeutralized fails closed when the agent that will run gate steps in
-// the target checkout does not neutralize that checkout's project
-// agent-instruction files. Callers must invoke it before launching any gate
-// agent so an unverified harness is refused with a clear error rather than run
-// unneutralized in the target checkout. Only codex, claude, pi, and acp:omp have
-// a verified neutralization knob today.
-func EnsureGateNeutralized(a Agent) error {
+// EnsureProjectInstructionsSuppressed returns an error when the agent would
+// load the repository's instruction files. A caller that requires
+// Options.DisableProjectSettings to hold calls it before launching, so an
+// adapter without a verified mechanism is refused with a clear error rather
+// than run with those files loaded. Only codex, claude, pi, and acp:omp have a
+// verified mechanism today.
+func EnsureProjectInstructionsSuppressed(a Agent) error {
 	if a == nil {
-		return fmt.Errorf("no gate agent configured")
+		return fmt.Errorf("no agent configured")
 	}
-	if NeutralizesGateInstructions(a) {
+	if SuppressesProjectInstructions(a) {
 		return nil
 	}
-	return fmt.Errorf("gate agent %q does not neutralize the target repository's project "+
-		"agent-instruction files (AGENTS.md/CLAUDE.md); refusing to launch it in the target "+
-		"checkout. Only codex, claude, pi, and acp:omp have a verified neutralization knob (and only "+
-		"when it is not overridden by agent_args_override or an acp_registry_overrides entry); set "+
-		"'agent' to codex, claude, pi, or acp:omp in ~/.alamino/config.yaml", a.Name())
+	return fmt.Errorf("agent %q does not suppress the repository's instruction files "+
+		"(AGENTS.md/CLAUDE.md); refusing to launch it in the checkout. Only codex, claude, pi, "+
+		"and acp:omp have a verified way to suppress them, and only when it is requested with "+
+		"DisableProjectSettings and not defeated by raw agent arguments or an ACP command override",
+		a.Name())
 }
 
-// LifecycleEvent describes process-level activity for an agent invocation.
-// The pipeline records these as step log lines and active-step heartbeats.
+// LifecycleEvent describes process-level activity for an agent invocation:
+// start, exit, retry, fallback, and observed output.
 type LifecycleEvent struct {
 	Agent   string
 	Phase   string
 	PID     int
 	Message string
-	// NextAgent names the agent a LifecyclePhaseQuotaSwitch event moves the
-	// run to, so the executor can record the switch on the run's quota-routing
-	// record without parsing the prose. Empty on every other phase.
-	NextAgent string
 }
 
 // Result holds the output of an agent invocation.
@@ -274,29 +259,26 @@ type Result struct {
 	Resumed         bool
 	ResumeRetryable *bool
 	// Model is the model the adapter reported serving this invocation, when
-	// available. Instrumentation records it, and eval replay validates it
-	// against the requested candidate.
+	// available.
 	Model string
 	// ModelProvider is the provider that served the model (e.g. "openai",
-	// "anthropic"), when the adapter can report it. Instrumentation records it
-	// as telemetry; eval model identity matching deliberately ignores it.
+	// "anthropic"), when the adapter can report it.
 	ModelProvider string
 	// Provider is the adapter provider that served this invocation. It lets
 	// fallback wrappers persist a session against the provider that minted it.
 	Provider string
-	// Metrics is the bounded per-invocation activity evidence the adapter
+	// Metrics is the bounded per-invocation activity record the adapter
 	// extracted from its event stream (round-trips, tool calls + categories,
-	// subprocess wait time). Nil means the adapter reported nothing, which is
-	// recorded as unknown (NULL) rather than a fabricated zero.
+	// subprocess wait time). Nil means the adapter reported nothing, which a
+	// caller must treat as unknown rather than as zero.
 	Metrics *InvocationMetrics
 	// CacheCreationReported reports whether Usage.CacheCreationTokens is a
 	// meaningful value. Adapters whose provider does not surface cache-creation
-	// cost (codex) leave it false so the field is recorded as unknown instead of
-	// a fabricated zero.
+	// cost (codex) leave it false, so the value is unknown rather than zero.
 	CacheCreationReported bool
 	// SessionUsageCumulative reports that Usage accumulates across a resumed
-	// durable session, so round N's counters include rounds 1..N-1. The pipeline
-	// uses it to record correct per-round token deltas (see PerRoundTokens).
+	// durable session, so invocation N's counters include invocations 1..N-1.
+	// A caller uses it to compute per-invocation amounts (see PerRoundTokens).
 	SessionUsageCumulative bool
 }
 
@@ -316,13 +298,6 @@ type TokenUsage struct {
 	CacheCreationReported bool
 }
 
-// InvocationWorkload is the bounded size of the change an invocation works
-// over: changed files and net changed lines. It carries no paths or content.
-type InvocationWorkload struct {
-	Files int
-	Lines int
-}
-
 // Options configures backend-specific agent construction behavior.
 // ACPRegistryOverrides maps acpx target names, including first-class alias
 // targets, to raw ACP agent commands.
@@ -330,26 +305,24 @@ type Options struct {
 	ACPRegistryOverrides map[string]string
 	Environment          runenv.Overlay
 	// DisableProjectSettings, when true, asks a supported adapter (codex,
-	// claude, pi, and the acp:omp target) to launch with the target repo's
-	// project-level agent settings/instructions suppressed. It is the resolved,
-	// trusted-only opt-out from config.Config; adapters without a verified
-	// suppression knob ignore it and are refused separately by
-	// EnsureGateNeutralized when the opt-out is on.
+	// claude, pi, and the acp:omp target) to launch with the repository's
+	// project-level agent settings and instruction files suppressed. Adapters
+	// without a verified way to do that ignore it (grok only replaces its
+	// system prompt), and SuppressesProjectInstructions reports false for
+	// them; EnsureProjectInstructionsSuppressed turns that into an error.
 	DisableProjectSettings bool
 	// Profile is the harness-neutral model/effort selection (see
 	// internal/agentcfg). NewWithOptions maps it down to whatever mechanism the
 	// named harness actually uses - injected argv flags for most CLIs, the
 	// session-message body for opencode, acpx's own --model for ACP targets -
 	// and refuses a knob the harness cannot express. A zero Profile leaves every
-	// harness on its own defaults, which is what every configuration that
-	// predates the common layer resolves to.
+	// harness on its own defaults.
 	Profile agentcfg.Profile
 }
 
 // resultFromUsage returns a Result carrying the adapter's parsed usage so a
-// failed or cancelled invocation can still record honest token counts. Nil
-// when the adapter did not report usage, which recording stores as unknown
-// rather than a fabricated zero.
+// failed or cancelled invocation still reports honest token counts. Nil when
+// the adapter did not report usage, which means unknown rather than zero.
 func resultFromUsage(usage TokenUsage) *Result {
 	if !usage.Reported && !usage.CacheCreationReported {
 		return nil
@@ -589,7 +562,7 @@ func fenceContentStart(text string, fenceStart int) (int, string) {
 // after ```) together with its end offset within s. The token is a word
 // made of letters/digits/`-`/`_`; anything else (whitespace, `{`, `[`, …)
 // terminates it. This tolerates ```json glued directly to a JSON body on
-// the same line (e.g. ```json{"findings":[]}) — a shape real pi JSONL
+// the same line (e.g. ```json{"findings":[]}) - a shape real pi JSONL
 // streams produce when content blocks are concatenated without separators.
 func fenceInfoToken(s string) (string, int) {
 	i := 0
@@ -1340,8 +1313,8 @@ func (u *TokenUsage) Add(other TokenUsage) {
 }
 
 // New creates an agent by name with the given binary path.
-// For native agents, extraArgs are user CLI flags from agent_args_override that
-// are injected into the underlying tool's argv ahead of alamino's managed flags.
+// For native agents, extraArgs are the caller's raw CLI flags, injected into
+// the underlying tool's argv ahead of alamino's managed flags.
 // ACP agents and aliases ignore extraArgs; use NewWithOptions to provide
 // registry overrides and the harness-neutral model/effort Profile.
 func New(name types.AgentName, bin string, extraArgs []string) (Agent, error) {
@@ -1350,10 +1323,9 @@ func New(name types.AgentName, bin string, extraArgs []string) (Agent, error) {
 
 // NewWithOptions creates an agent by name with additional backend-specific options.
 func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts Options) (Agent, error) {
-	// Fail closed on a knob this harness cannot express. Config load performs
-	// the same check, but this is the funnel every caller reaches - including
-	// eval replay and programmatic callers that build a profile directly - so a
-	// run can never report a model or effort it did not actually use.
+	// Fail closed on a knob this harness cannot express. Every agent is built
+	// here, so a run can never report a model or effort it did not actually
+	// use.
 	if err := agentcfg.Validate(name, opts.Profile); err != nil {
 		return nil, err
 	}
@@ -1361,10 +1333,10 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 		rawCommand := types.ACPRawCommand(target, opts.ACPRegistryOverrides)
 		return &acpxAgent{bin: bin, target: target, rawCommand: rawCommand, model: opts.Profile.Model, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: newSubprocessContext(opts.Environment)}, nil
 	}
-	// Mapped flags follow the operator's raw agent_args_override flags, so they
-	// still precede alamino's managed flags in every adapter's argv. A knob
-	// the raw args already pin natively is not emitted at all (see agentcfg),
-	// which is what keeps pre-existing configurations byte-identical.
+	// Mapped flags follow the caller's raw extraArgs, so they still precede
+	// alamino's managed flags in every adapter's argv. A knob the raw args
+	// already pin natively is not emitted at all (see agentcfg), so the raw
+	// args keep winning.
 	if mapped := agentcfg.NativeArgs(name, opts.Profile, extraArgs); len(mapped) > 0 {
 		merged := make([]string, 0, len(extraArgs)+len(mapped))
 		merged = append(merged, extraArgs...)
@@ -1394,12 +1366,11 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 	case types.AgentAntigravity:
 		return &antigravityAgent{bin: bin, extraArgs: extraArgs, subprocessContext: newSubprocessContext(opts.Environment)}, nil
 	default:
-		return nil, fmt.Errorf("unknown agent %q; valid options: auto, claude, codex, grok, rovodev, opencode, pi, copilot, cursor, devin, antigravity, acp:<target> (set 'agent' in ~/.alamino/config.yaml)", name)
+		return nil, fmt.Errorf("unknown agent %q; valid options: claude, codex, grok, rovodev, opencode, pi, copilot, cursor, devin, antigravity, acp:<target>", name)
 	}
 }
 
-// NewNoop returns an agent that does nothing. Used for demo mode where
-// mock steps handle all logic without calling a real agent.
+// NewNoop returns an agent that does nothing: Run returns an empty Result.
 func NewNoop() Agent { return &noopAgent{} }
 
 type noopAgent struct{}

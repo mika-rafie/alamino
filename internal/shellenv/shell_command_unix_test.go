@@ -84,7 +84,7 @@ func TestShellCommandGroupActiveIgnoresZombiesButKeepsLiveChildren(t *testing.T)
 }
 
 // TestShellCommandGroupActiveAcceptsMemberFinishingInsideWindow is the issue
-// #1614 regression: a member still finishing when the leader exits is seen by
+// no-mistakes issue #1614 regression: a member still finishing when the leader exits is seen by
 // the first probe, but it leaves the group inside the settle window, so the
 // bounded re-probe accepts the leader's exit. The same member probed with no
 // window is still refused, which is what the check did before the fix.
@@ -239,12 +239,12 @@ func TestShellCommandSessionEscapeeHelper(t *testing.T) {
 }
 
 // TestTerminateShellCommandGroup_ReapsGrandchildAfterCleanExit pins the
-// success-path guarantee that keeps the daemon alive: when a leader configured
+// success-path guarantee that keeps the host from filling up: when a leader configured
 // with ConfigureShellCommand exits 0 but leaves a grandchild alive in its
 // process group (a test runner's worker pool), TerminateShellCommandGroup
 // SIGKILLs the whole group. cmd.Cancel only fires on cancellation, so without
 // this the grandchild leaks and orphan pools pile up across runs until the host
-// OOMs and the OS kills the daemon.
+// runs out of memory.
 func TestTerminateShellCommandGroup_ReapsGrandchildAfterCleanExit(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")

@@ -746,3 +746,36 @@ func TestRunWithRetry_RetriesFastFailureUnderShortDeadline(t *testing.T) {
 		t.Fatalf("res=%+v err=%v calls=%d, want a successful second attempt", res, err, calls)
 	}
 }
+
+func TestIsQuotaExhaustionError_RecognizesEveryQuotaShape(t *testing.T) {
+	for name, quotaErr := range map[string]error{
+		"quota exceeded":           errors.New("codex failed: quota exceeded"),
+		"free usage limit":         errors.New("claude failed: You have hit your free usage limit"),
+		"insufficient quota":       errors.New("codex failed: insufficient quota"),
+		"exceeded current quota":   errors.New("codex failed: You exceeded your current quota, please check your plan and billing details"),
+		"quota exhausted":          errors.New("grok failed: quota exhausted"),
+		"claude usage limit event": &claudeAPIError{Status: 429, usageLimitReached: true, Message: "rate limited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !IsQuotaExhaustionError(quotaErr) {
+				t.Fatalf("IsQuotaExhaustionError(%v) = false, want true", quotaErr)
+			}
+		})
+	}
+}
+
+func TestIsQuotaExhaustionError_RejectsNonQuotaErrors(t *testing.T) {
+	for name, err := range map[string]error{
+		"nil":              nil,
+		"context":          context.Canceled,
+		"transient":        errors.New("claude failed: overloaded_error"),
+		"unavailable":      errors.New(`claude start: executable file not found`),
+		"structured parse": errors.New(`codex output parse: invalid JSON`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if IsQuotaExhaustionError(err) {
+				t.Fatalf("IsQuotaExhaustionError(%v) = true, want false", err)
+			}
+		})
+	}
+}

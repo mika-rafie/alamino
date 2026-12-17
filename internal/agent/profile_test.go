@@ -38,7 +38,7 @@ func nativeExtraArgs(t *testing.T, a Agent) []string {
 	}
 }
 
-// TestNewWithOptions_ProfileReachesEachHarnessArgv is the pipeline half of the
+// TestNewWithOptions_ProfileReachesEachHarnessArgv is the adapter half of the
 // unified abstraction: one Profile, the right native spelling per harness.
 func TestNewWithOptions_ProfileReachesEachHarnessArgv(t *testing.T) {
 	profile := agentcfg.Profile{Model: "some-model", Effort: agentcfg.EffortHigh}
@@ -68,7 +68,7 @@ func TestNewWithOptions_ProfileReachesEachHarnessArgv(t *testing.T) {
 
 // TestNewWithOptions_RawOverrideKeepsWinning is the backwards-compatibility
 // contract at the construction funnel: a knob already pinned through
-// agent_args_override is never emitted a second time, and the raw argv keeps
+// the raw extra args is never emitted a second time, and the raw argv keeps
 // its exact previous shape.
 func TestNewWithOptions_RawOverrideKeepsWinning(t *testing.T) {
 	raw := []string{"--model", "opus", "--permission-mode", "acceptEdits"}

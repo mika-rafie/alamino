@@ -105,17 +105,15 @@ func TestNativeAgentEscapedPipeHelper(t *testing.T) {
 }
 
 // TestCodexAgent_Run_ReapsLeakedGrandchildOnCleanExit is the regression test for
-// the daemon-crash bug behind the agent-spawning test step.
+// a process leak on clean agent exit.
 //
-// When a repo has no configured test command, the test step asks the agent to
-// run the tests itself. That agent (codex here) spawns a test runner whose
-// worker pool can outlive it. ConfigureShellCommand isolates the agent in its
+// An agent asked to run a project's tests (codex here) spawns a test runner
+// whose worker pool can outlive it. ConfigureShellCommand isolates the agent in its
 // own process group and installs a cmd.Cancel that SIGKILLs the group - but
 // cmd.Cancel only fires on context cancellation. On a clean exit (exit 0)
 // nothing reaped the group, so the worker grandchildren leaked. Across runs
 // those orphans accumulate (each a multi-hundred-MB worker pool) until the host
-// is out of memory and the OS OOM-killer SIGKILLs the daemon, which the next
-// daemon start reports as "daemon crashed during execution".
+// is out of memory.
 //
 // The fake codex backgrounds a grandchild whose stdio is detached (so it does
 // not hold the agent's stdout pipe open, which would wedge the parser instead
@@ -139,7 +137,7 @@ exit 0
 	ca := &codexAgent{bin: bin}
 	result, err := ca.Run(context.Background(), RunOpts{Prompt: "run the tests", CWD: t.TempDir()})
 	if err != nil {
-		t.Fatalf("Run returned error (the daemon would fail the step, not crash): %v", err)
+		t.Fatalf("Run returned error: %v", err)
 	}
 	if result.Text != `{"ok":true}` {
 		t.Fatalf("unexpected agent text: %q", result.Text)
@@ -151,7 +149,7 @@ exit 0
 	if !pidGoneWithin(grandchild, 5*time.Second) {
 		_ = syscall.Kill(grandchild, syscall.SIGKILL) // do not orphan a real process
 		t.Fatalf("grandchild pid %d still alive after clean agent exit; the process group leaked "+
-			"(this is the leak that OOM-kills the daemon)", grandchild)
+			"(this is the leak that exhausts host memory)", grandchild)
 	}
 }
 
@@ -405,7 +403,7 @@ func TestNativeAgents_RequireCompletedChildrenRefusesActiveOwnedChild(t *testing
 				t.Fatalf("Run error = %v, want refusal for active owned children", err)
 			}
 			// The refusal must name the surviving member so a wild report
-			// identifies which process refused to exit (issue #1614).
+			// identifies which process refused to exit (no-mistakes issue #1614).
 			member := waitForPidFile(t, filepath.Join(dir, "owned.pid"), 5*time.Second)
 			if !strings.Contains(err.Error(), "pid "+strconv.Itoa(member)) || !strings.Contains(err.Error(), "(sleep 120)") {
 				t.Fatalf("Run error = %v, want member pid %d and its command named", err, member)
@@ -415,7 +413,7 @@ func TestNativeAgents_RequireCompletedChildrenRefusesActiveOwnedChild(t *testing
 }
 
 // TestNativeAgents_RequireCompletedChildrenAcceptsFinishingOwnedChild is the
-// issue #1614 regression: a member of the agent's own process group that was
+// no-mistakes issue #1614 regression: a member of the agent's own process group that was
 // still finishing when the leader exited must not fail the run - the bounded
 // re-probe sees it leave inside the settle window. A single-shot probe (the
 // old behavior) refused this shape outright.
@@ -452,7 +450,7 @@ func TestNativeAgents_RequireCompletedChildrenAcceptsFinishingOwnedChild(t *test
 // finishingOwnedChild leaves a member in the agent's own process group that
 // outlives the leader by well under the settle window, with its stdio detached
 // so it does not hold the agent's pipes - the shape a test runner's last
-// worker or a toolchain helper mid-shutdown takes (issue #1614).
+// worker or a toolchain helper mid-shutdown takes (no-mistakes issue #1614).
 func finishingOwnedChild(t *testing.T, dir string) string {
 	t.Helper()
 	return "( sleep 0.4 ) >/dev/null 2>&1 &\n"

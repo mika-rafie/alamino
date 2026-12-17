@@ -10,16 +10,14 @@ import (
 
 // recordClaude invokes the real claude CLI with the same flags
 // alamino's agent uses, and saves the JSONL stdout to a fixture file.
-// We capture two flavours per session: with a JSON schema (review-style)
-// and without (commit-summary-style). Both are kept tiny by asking for
-// the smallest possible response.
+// We capture two flavours: with a JSON schema and without. Both are kept
+// tiny by asking for the smallest possible response.
 func recordClaude(ctx context.Context, out string, args []string) int {
 	bin, forward := splitBinArgs(args, "claude")
 
-	// 1) Structured-output flavour. Schema mirrors review's
-	// reviewFindingsSchema closely enough that we exercise
-	// structured_output / tool_use plumbing without any code in the
-	// repo for claude to inspect.
+	// 1) Structured-output flavour. A small findings-list schema is enough
+	// to exercise the structured_output / tool_use plumbing without any
+	// code in the repo for claude to inspect.
 	schema := `{
   "type": "object",
   "properties": {
@@ -35,8 +33,7 @@ func recordClaude(ctx context.Context, out string, args []string) int {
 		return 1
 	}
 
-	// 2) Plain-text flavour. No schema; tests this codepath even though
-	// alamino's claude steps always pass a schema today.
+	// 2) Plain-text flavour. No schema.
 	if err := captureClaude(ctx, bin, forward, "Reply with the literal word OK and nothing else.", "", filepath.Join(out, "plain.jsonl")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

@@ -29,8 +29,8 @@ func TestStartShellCommandRaisesChildOOMScore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(got)) != stepOOMScoreAdj {
-		t.Fatalf("oom_score_adj = %q, want %s", strings.TrimSpace(string(got)), stepOOMScoreAdj)
+	if strings.TrimSpace(string(got)) != childOOMScoreAdj {
+		t.Fatalf("oom_score_adj = %q, want %s", strings.TrimSpace(string(got)), childOOMScoreAdj)
 	}
 }
 
@@ -40,8 +40,8 @@ func TestOwnOOMScoreScriptRaisesBeforeThePayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(out)) != stepOOMScoreAdj {
-		t.Fatalf("score = %q, want %s", strings.TrimSpace(string(out)), stepOOMScoreAdj)
+	if strings.TrimSpace(string(out)) != childOOMScoreAdj {
+		t.Fatalf("score = %q, want %s", strings.TrimSpace(string(out)), childOOMScoreAdj)
 	}
 }
 

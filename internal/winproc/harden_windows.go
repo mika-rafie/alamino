@@ -1,10 +1,11 @@
 //go:build windows
 
 // Package winproc hardens child processes so Windows does not allocate a
-// visible console window for them. See issue #287: alamino runs from a
-// console-less daemon, so every console child (agents, git, shell, provider
-// CLIs, helper commands) would otherwise get a fresh visible console window
-// for its lifetime. Harden keeps stdout/stderr pipes intact while suppressing
+// visible console window for them. See no-mistakes issue #287: a program with no console
+// of its own (the desktop app, or the command-line program started without
+// one) gives every console child (agents, git, shell, provider CLIs, helper
+// commands) a fresh visible console window for its lifetime unless the child
+// is hardened. Harden keeps stdout/stderr pipes intact while suppressing
 // the window.
 package winproc
 

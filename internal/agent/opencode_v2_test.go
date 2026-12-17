@@ -17,8 +17,8 @@ import (
 )
 
 // These fixtures implement the published V2 OpenAPI and session-event contract,
-// not the V1 adapter's wire types. The full pipeline fixture and opt-in real
-// OpenCode smoke test cover process startup independently of this HTTP boundary.
+// not the V1 adapter's wire types. Process startup is outside this HTTP
+// boundary and is not covered here.
 type opencodeV2Fixture struct {
 	mu           sync.Mutex
 	calls        []string

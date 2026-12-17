@@ -1,17 +1,73 @@
 ---
 name: process-lifecycle
-description: Use when changing subprocess execution, cancellation, process-tree cleanup, orphan reaping, or Windows child hardening.
+description: Use when changing subprocess execution, cancellation, process-tree cleanup, orphan reaping, Windows child hardening, or log rotation.
 user-invocable: false
 metadata:
   internal: true
 ---
 
-**Context, Concurrency, and Processes**
+# Process lifecycle
 
-- Thread `context.Context` through long-running, subprocess, and networked work; prefer `exec.CommandContext`; use derived contexts and timeouts for cleanup and HTTP calls.
-- Route every long-lived subprocess spawned for a cancellable step or agent invocation through the appropriate `shellenv` lifecycle configurator. Agents and other subprocesses use `ConfigureShellCommand`: it creates a process-tree boundary and installs `cmd.Cancel` to kill the whole tree, so grandchildren (test workers, build watchers) cannot outlive cancellation and hold the next run's worktree locked. Repository `commands.*` and custom gates use `ConfigureCooperativeShellCommand`: on Windows it sends targeted `CTRL_BREAK`, preserves up to a three-second cleanup window, then retains the same forced Job Object fallback. Regressions: `TestConfigureCooperativeShellCommandCancelAllowsCleanup`, `TestConfigureCooperativeShellCommandCancelForcesNonCooperatingTree`.
-- `cmd.Cancel` covers only cancellation; on clean exit or error the group is not reaped, and leaked grandchildren accumulate until the OS OOM-kills the daemon (surfacing as `daemon crashed during execution` with no stack trace). Use `shellenv.RunShellCommand` / `OutputShellCommand` / `CombinedOutputShellCommand` for one-shot commands, or `StartShellCommand` plus `TerminateShellCommandGroup` when handling pipes manually; the helper doc comments in `internal/shellenv` own the details. `ConfigureShellCommand` also installs a 5s `cmd.WaitDelay` backstop so a grandchild holding an inherited pipe cannot wedge `cmd.Wait` forever. For Claude, Codex, and Pi, a cleanly exited agent's completed result remains usable when that backstop closes an inherited pipe; without a completed result, the parse failure is retained and reports whether a result event arrived. Claude also stops a process still open `claudeResultGrace` after its completed result (background work holds print mode open); a `RequireCompletedChildren` turn fails there and never counts that result. Regressions: `TestClaudeAgent_BackgroundWorkAfterResult`, `TestNativeAgents_FinishedResultSurvivesEscapedStdoutHolder`, `TestNativeAgents_UnfinishedRunKeepsParseErrorOverWaitDelay`, `TestCodexEmptyResultEventIsReportedAsReceived`, `TestCodexAgent_Run_ReapsLeakedGrandchildOnCleanExit`, `TestRunShellCommandWithEnv_ReapsGrandchildOnCleanExit`, `TestTerminateShellCommandGroup_*`.
-- A process group is a lineage container, not a sandbox: a descendant that calls `setsid(2)`/`setpgid(2)` (agent CLIs sandboxing their tool runners, any daemonizing worker script) leaves the group, and after its parent exits nothing lineage-based can name it again - it burns CPU and holds a deleted worktree's cwd forever. `internal/procreap` is the identity-based backstop: it matches a process by the run worktree its **cwd** resolves under (deliberately never argv, which a legitimate `git worktree remove` also carries), never touches pid<=1/itself/its ancestors, spares worktrees whose run is still pending or running, and escalates SIGTERM to SIGKILL only after a grace period. Reach is `<ALAMINO_HOME>/worktrees` by path shape plus exactly the run worktrees a caller names from run records (`Options.Worktrees`), never a configured worktree root by shape - an operator's own directory is unmatchable unless a run row names it. Every site that removes a run worktree sweeps it first through `procreap.SweepRunWorktree(s)` (run cleanup and setup failure via `RunManager.removeRunWorktree`, startup cleanup, eject), scoped and therefore without age floor or run-active check; the unscoped startup sweep in `recoverOnStartup` keeps the `orphanProcessMinAge` floor. All best effort. Windows needs none of this - job objects contain the whole tree - so the platform layer reports an empty table. Regressions: `internal/procreap`, `TestSweepOrphanRunProcessesReapsFinishedRunAndSparesActiveOne`, `TestSweepRunWorktreeProcessesReapsLeakedChildAtRunCleanup`, `TestTerminateShellCommandGroup_AsksBeforeKilling`, `TestTerminateShellCommandGroup_EscalatesWhenSIGTERMIsIgnored`.
-- On Windows the daemon runs console-less (#1653). The managed task launches `alamino.exe daemon run --root <root>` directly. Its XML definition sets `DisallowStartIfOnBatteries` and `StopIfGoingOnBatteries` to `false` and `ExecutionTimeLimit` to `PT0S`, because Task Scheduler's short-job defaults otherwise stop a long-running daemon on battery and after a fixed runtime; keep those settings. The binary embeds an application manifest with `consoleAllocationPolicy=detached`, so Windows 11 24H2 / Server 2025 (build 26100) and later allocate no console when there is none to inherit, while a terminal, hook, or agent still shares its console. The manifest is owned by `internal/winres`, which renders `cmd/alamino/rsrc_windows_{amd64,arm64}.syso` (`make winres`; `make lint` and a go test fail on drift); never commit an object from another tool. Older builds ignore the manifest, so `daemon.PrepareRunStdio`, the first thing `daemon run` does (and only `daemon run`, never another entry point such as the log-sink or a CLI sharing a hook's or agent's console), frees a console only this process is attached to (a terminal's shared console stays) and points stdout/stderr without a usable handle (NULL under the manifest start, or the released console) at the bootstrap log, as the detached start path does. The policy also overrides `CREATE_NEW_CONSOLE`, so the cooperative-command helper (the same binary) allocates its private console itself, without a window, before starting its target (`ensureWindowsCooperativeConsole`), or `CTRL_BREAK` never reaches the target. Keep the task's process the daemon itself: a launcher or `conhost --headless` wrapper breaks `schtasks /End`, `inspectWindowsManagedDaemon`, and the argv scans in `collision.go`. Regressions: `internal/winres` (`TestObjectCarriesOnlyTheManifest`, `TestCommittedObjectsMatchGenerator`, `TestAlaminoExecutableCarriesExactlyTheManifest`, `TestAlaminoGetsNoConsoleFromAConsolelessParent`), `TestConfigureCooperativeShellCommandCancelAllowsCleanupWithShippedHelper`, `TestReleaseSoleConsoleFreesOnlyAConsoleOfItsOwn`, `TestPrepareRunStdio*`, `TestRunPreparesDaemonStdioBeforeTheDaemonRuns`, `TestOnlyDaemonRunPreparesDaemonStdio`, `TestRenderWindowsTaskXMLScopesLogonTriggerToInstallingUser`, `TestRenderWindowsTaskXMLAllowsLongRunningOnBattery`, `TestInstallWindowsTaskRegistersUserScopedLogonTask`.
-- A console-less process - the daemon, or a CLI started without a console (`Start-Process` without `-NoNewWindow`, a double-click) - gives every console child a window of its own, so route every console child through `winproc.Harden(cmd)` (no-op elsewhere, idempotent, preserves existing creation flags) or a console window flashes per child (#287). `shellenv.ConfigureShellCommand` already calls it; one-shot commands built directly must call it themselves. Regressions: `TestHarden*` in `internal/winproc`.
-- Protect shared mutable state with the standard sync/atomic tools, and be explicit about ownership and cleanup of goroutines, worktrees, temp dirs, and channels.
+Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/logstore`.
+
+## Starting and stopping a subprocess
+
+- Thread `context.Context` through long-running, subprocess, and networked work, and prefer `exec.CommandContext`.
+- Configure every cancellable subprocess with `shellenv.ConfigureShellCommand`, because `exec.CommandContext` alone kills only the direct child and grandchildren such as test workers keep the working directory locked.
+  On Unix it sets `Setpgid` and installs a `cmd.Cancel` that sends SIGTERM to the whole group, then SIGKILL from a separate goroutine when the group is still alive after `terminateGrace` (3s).
+  On Windows it calls `winproc.Harden`, and `StartShellCommand` starts the child suspended, assigns it to a kill-on-close Job Object, and resumes it.
+- `cmd.Cancel` fires only on cancellation, so a clean exit or an ordinary error reaps nothing, and leaked grandchildren pile up until the host runs out of memory.
+  Use `shellenv.RunShellCommand`, `OutputShellCommand`, or `CombinedOutputShellCommand` for one-shot commands, because they call `TerminateShellCommandGroup` on every return path.
+  When the caller reads the pipes itself, call `StartShellCommand` and defer `TerminateShellCommandGroup` right after a successful start.
+- `TerminateShellCommandGroup` sends SIGTERM first and SIGKILL only after `terminateGrace`, so a worker pool can flush its output and remove its temporary state.
+- `ConfigureShellCommand` sets `cmd.WaitDelay` to `defaultWaitDelay` (5s) unless the caller already set one, so a grandchild holding an inherited pipe cannot block `cmd.Wait` forever.
+- `ConfigureCooperativeShellCommand` equals `ConfigureShellCommand` on Unix.
+  On Windows its cancel path has a helper process send `CTRL_BREAK_EVENT` to the target, waits up to `windowsTerminateGrace` (3s), then falls back to the forced Job Object kill.
+  The helper is the running binary itself (`os.Executable`), so it works only in a program whose `main` calls `shellenv.RunWindowsCooperativeCommandHelper` before any other argument handling, as `cmd/alamino/main.go` does.
+- Regressions: `internal/shellenv/shell_command_unix_test.go` and `shell_command_windows_test.go`.
+
+## Agent subprocesses
+
+- Native agent adapters start their CLI through `startNativeAgentCommand` in `internal/agent/native_command.go`, which terminates the process group once the leader exits.
+- For claude, codex, and pi, a result that was complete when the CLI exited cleanly stays usable when the `WaitDelay` backstop closes an inherited pipe (`closedByWaitDelay`, `waitKeepingResult`).
+  Without a complete result the parse error is kept, and its text says whether a result event arrived.
+- `internal/agent/claude.go` stops a claude process still open `claudeResultGrace` (10s) after its finished result, because background work holds print mode open.
+- With `RunOpts.RequireCompletedChildren`, that claude turn fails, and any native agent whose group still has a live member `ownedChildrenSettleWindow` (2s) after a successful exit is refused.
+- Regressions: `TestClaudeAgent_BackgroundWorkAfterResult` and `TestNativeAgents_*` in `internal/agent/reap_unix_test.go`.
+
+## Sweep by working directory (`internal/procreap`)
+
+- A descendant that calls `setsid(2)` or `setpgid(2)` leaves its process group, and after its parent exits no signal aimed at the group can reach it.
+- `procreap.Sweep` matches a process by the directory its cwd resolves under, never by argv, because a path also appears in the argv of legitimate commands such as `git worktree remove`.
+- It never signals pid 0 or 1, its own process, or its ancestors (`protectedPIDs`), and it sends SIGKILL only after SIGTERM and `Options.Grace` (`DefaultGrace`, 3s).
+- It spares a directory that `Options.RunActive` reports as active, and an unscoped sweep also requires `Options.MinAge` (`DefaultMinAge`, 10 minutes).
+- Its reach is `Options.WorktreesRoot`, matched by the path shape `<root>/<repoID>/<runID>`, plus exactly the directories named in `Options.Worktrees`.
+  That shape is the old layout: a folder of card worktrees one level deep does not match it, so a card's worktree must be named in `Options.Worktrees` until the sweep follows the new layout.
+- `SweepRunWorktree` and `SweepRunWorktrees` are scoped to named directories, so they apply no age floor and no active check.
+- `pathPrefixes` compares both the cleaned path and `paths.Canonical`, because macOS reports `/private/var` for `/var` and the directory is often already deleted.
+- Off Unix the process table is empty (`proc_other.go`), because Job Objects already contain the whole tree.
+
+## Windows console windows (`internal/winproc`)
+
+- A process without a console gives every console child a window of its own, so call `winproc.Harden(cmd)` on every child or a window flashes per spawn.
+- `Harden` keeps existing creation flags, is idempotent, and does nothing off Windows.
+- `shellenv.ConfigureShellCommand` already calls it, and a command built directly must call it itself, as `internal/git/git.go` does.
+- The one exception is the cooperative helper's target, which uses `HideWindow` with `CREATE_NEW_PROCESS_GROUP` so it stays on the helper's console and can receive `CTRL_BREAK_EVENT`.
+
+## Login-shell environment probe (`internal/shellenv/shellenv.go`)
+
+- `defaultShellCommandOutput` runs the probe in its own session through `detachFromTerminal` (`Setsid`), because an interactive shell that inherits a terminal stops itself with SIGTTIN when it is not the foreground process group.
+  Do not fold `Setsid` into `ConfigureShellCommand`, because `Setpgid` fails for a session leader.
+- `probeLoginShell` adds `-i` only for bash and zsh (`SupportsInteractive`).
+- `resolveUncached` retries only a missing shell binary (`shellBinaryMissing`), and only inside the caller's window.
+- `ResolveWithShellRetry` caches only a successful probe, never the degraded fallback.
+
+## Log rotation (`internal/logstore`)
+
+- `RotatingWriter.rotateLocked` copies the current file into the backup chain and truncates it in place with `os.Truncate(path, 0)`, so a subprocess that still holds a descriptor for the path keeps writing to the live file (`TestRotationKeepsCurrentInodeForHeldDescriptors`).
+- A log and the folder it is in are readable by their owner only (`fileMode`, `dirMode`), and opening a log that was readable by others narrows it (`TestOpenNarrowsALogThatWasReadableByOthers`).
+- `ProgramLogPolicy` is the one policy: the app's log and the command-line program's log rotate the same way.
+
+## Not wired today
+
+- No production code calls `ConfigureCooperativeShellCommand`, any `procreap` function, or `shellenv.Resolve` and `shellenv.ApplyToProcess`, so do not assume a sweep or a probed environment is in effect.

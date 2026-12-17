@@ -144,8 +144,7 @@ func piVersionSupportsStrictOutput(version string) bool {
 }
 
 // piStrictToolKeywords are the only JSON Schema keywords the strict tool
-// declaration carries: the ones the Review schema uses, which are the ones
-// measured against a real provider. A provider refuses a strict tool over a
+// declaration carries: the ones that were measured against a real provider. A provider refuses a strict tool over a
 // keyword it does not support as a plain request error, which the prompt-path
 // fallback cannot recognise, so every other keyword (maxLength in the
 // commit-summary schemas) stays out of the declaration and is enforced on the
@@ -277,7 +276,7 @@ func (p *piParser) finalOutputToolText() string {
 		if !ok || block["type"] != "toolCall" {
 			continue
 		}
-		// A mixed batch has not finished the review when it submits the result.
+		// A mixed batch has not finished its work when it submits the result.
 		// Accept only the terminating call from the final assistant message,
 		// never a result emitted before another assistant turn or tool call.
 		if block["name"] != piOutputTool || id != "" {

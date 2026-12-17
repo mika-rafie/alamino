@@ -204,12 +204,12 @@ func TestACPEffortIsRefusedNotDropped(t *testing.T) {
 		if !strings.Contains(err.Error(), "cannot express effort") {
 			t.Errorf("Validate(%s) error = %v, want it to name the unexpressible knob", name, err)
 		}
-		// agent_args_override refuses ACP keys, so the escape hatch it offers
-		// must be the one an ACP operator can actually use.
-		if strings.Contains(err.Error(), "agent_args_override") {
-			t.Errorf("Validate(%s) points at a setting that refuses ACP names: %v", name, err)
+		// Raw extra arguments never reach an ACP target, so the escape hatch
+		// the error offers must be the ACP command override.
+		if strings.Contains(err.Error(), "raw extra arguments") {
+			t.Errorf("Validate(%s) points at a surface that cannot reach an ACP target: %v", name, err)
 		}
-		if !strings.Contains(err.Error(), "acp_registry_overrides") {
+		if !strings.Contains(err.Error(), "ACP command override for ") {
 			t.Errorf("Validate(%s) error = %v, want the ACP escape hatch", name, err)
 		}
 	}
@@ -238,9 +238,9 @@ func TestValidateRefusesUnmappableKnobs(t *testing.T) {
 		}
 	}
 	// A native harness with no mechanism can still be reached through raw args,
-	// so its refusal names that surface with the agent's own key.
+	// so its refusal names that surface with the agent's own name.
 	err := Validate(types.AgentRovoDev, Profile{Model: "x"})
-	if !strings.Contains(err.Error(), "agent_args_override.rovodev") {
+	if !strings.Contains(err.Error(), "raw extra arguments for rovodev") {
 		t.Errorf("Validate(rovodev) error = %v, want the raw-args escape hatch", err)
 	}
 }

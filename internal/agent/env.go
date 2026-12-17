@@ -5,27 +5,13 @@ import (
 	"github.com/mika-rafie/alamino/internal/runenv"
 )
 
-// GateRoleEnvVar is exported into every spawned gate agent's environment as an
-// coarse diagnostic marker that the process is an alamino gate agent (a
-// review/fix/document/test/lint/rebase/pr/ci invocation), NOT a fleet operator.
-// It is defense in depth only: it can be removed, forged, or inherited, so
-// runtime authorization uses canonical managed Git identity plus authenticated
-// daemon peer process ancestry. Its purpose is containment: when the target repository is itself an
-// agent-orchestration harness (for example firstmate), the target's project
-// agent-instruction file can otherwise convince the gate agent it is the fleet
-// captain and drive it to spawn a crew and reset the shared branch it is
-// validating (see the ambient-authority incident). A cooperating harness reads
-// this marker and its fleet-lifecycle entrypoints fail closed. It is deliberately
-// coarse (`=1`): presence is the whole signal.
-const GateRoleEnvVar = "ALAMINO_GATE"
-
-// CompactAdviserDisableEnvVar is stamped onto every spawned gate-agent
-// subprocess, including managed agent servers that can load host plugins, so
-// compact-adviser stays inert during unattended pipeline work. The daemon
-// process itself is unchanged; only agent children receive the flag. Truthy
-// values recognized by compact-adviser are 1/true/yes/on; the product stamp
-// is always "1". Appended last so forge/profile overlays and ambient values
-// cannot drop or weaken it.
+// CompactAdviserDisableEnvVar is set to "1" in the environment of every
+// spawned agent subprocess, including managed agent servers that can load host
+// plugins, so the compact-adviser plugin stays inert during an unattended run.
+// The process that spawns the agents is unchanged; only agent children receive
+// the flag. The values compact-adviser recognizes as true are 1, true, yes and
+// on. It is appended last so an overlay or an ambient value cannot drop or
+// weaken it.
 const CompactAdviserDisableEnvVar = "COMPACT_ADVISER_DISABLE"
 
 // subprocessContext centralizes environment policy shared by every agent
@@ -52,10 +38,9 @@ func (c subprocessContext) overlay() runenv.Overlay {
 // otherwise open $EDITOR and hang in the headless subprocess until the agent
 // times out.
 //
-// It also stamps GateRoleEnvVar so a cooperating orchestration harness in the
-// target repo can recognize the gate agent and refuse to let it act as a fleet
-// operator, and CompactAdviserDisableEnvVar so compact-adviser stays inert.
-// Both are appended last so they win over any ambient or overlay value.
+// It also drops inherited Git identity and config-injection variables (see
+// git.SubprocessEnvironment) and sets CompactAdviserDisableEnvVar, which is
+// appended last so it wins over any ambient or overlay value.
 //
 // dir must be the value assigned to cmd.Dir so PWD stays coupled to the working
 // directory; see git.NonInteractiveEnv for why this matters.
@@ -69,5 +54,5 @@ func gitSafeEnvWithOverlay(dir string, overlay runenv.Overlay, extra ...[]string
 	if len(extra) > 0 {
 		env = append(env, extra[0]...)
 	}
-	return append(git.SubprocessEnvironment(env), GateRoleEnvVar+"=1", CompactAdviserDisableEnvVar+"=1")
+	return append(git.SubprocessEnvironment(env), CompactAdviserDisableEnvVar+"=1")
 }

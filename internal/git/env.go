@@ -33,8 +33,8 @@ func nonInteractiveEnvForContext(ctx context.Context, dir string) []string {
 
 // NonInteractiveEnv returns the environment for a subprocess that may invoke
 // git, with git forced into a fully non-interactive mode. It is intended for
-// cmd.Env on any subprocess that may run git (our own git calls and the coding
-// agents we spawn).
+// cmd.Env on any subprocess that may run git (this package's own git calls and
+// spawned coding agents).
 //
 // Without these overrides, git operations such as `git rebase --continue` or
 // `git commit` open $EDITOR to confirm a commit message, and remote operations
@@ -72,10 +72,9 @@ func NonInteractiveEnvFrom(base []string, dir string) []string {
 	// these platforms, and absolutizes Cmd.Dir first (go.dev/issue/50599):
 	// POSIX defines PWD as "an absolute pathname of the current working
 	// directory". Injecting a relative dir verbatim (for example ".") poisons
-	// every descendant that trusts PWD — macOS /bin/sh is bash 3.2, whose pwd
-	// builtin reports "." when PWD="." leaks through git receive-pack into a
-	// hook, which is how the post-receive hook of issue #269 ended up passing
-	// `--gate .`.
+	// every descendant that trusts PWD - macOS /bin/sh is bash 3.2, whose pwd
+	// builtin reports "." when PWD="." leaks through git into a hook script
+	// (no-mistakes issue #269).
 	if dir != "" && runtime.GOOS != "windows" && runtime.GOOS != "plan9" {
 		if abs, err := filepath.Abs(dir); err == nil {
 			env = append(env, "PWD="+abs)
@@ -84,6 +83,13 @@ func NonInteractiveEnvFrom(base []string, dir string) []string {
 	return env
 }
 
+// SubprocessEnvironment returns base without the variables that would force
+// a commit identity or inject Git config into a child process: the
+// GIT_AUTHOR_* and GIT_COMMITTER_* name, email and date variables,
+// GIT_CONFIG_COUNT with its GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n entries,
+// and GIT_CONFIG_PARAMETERS. The child's Git then reads identity and config
+// from the repository it runs in. A nil base means the current process
+// environment.
 func SubprocessEnvironment(base []string) []string {
 	if base == nil {
 		base = os.Environ()

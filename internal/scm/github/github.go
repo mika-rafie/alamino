@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"net/url"
 	"os/exec"
 	"strconv"
@@ -23,20 +22,10 @@ type CmdFactory func(ctx context.Context, name string, args ...string) *exec.Cmd
 
 // Host talks to GitHub through the gh CLI.
 type Host struct {
-	cmd                 CmdFactory
-	cliAvailable        func() bool
-	host                string // repo's GitHub hostname; scopes the auth check
-	repo                string // "owner/name" slug for --repo; empty when unknown
-	forkOwner           string // fork owner for cross-repository PR heads
-	forkRepo            string // exact source repository for live-head proof
-	requiredReviews     []string
-	requiredReviewAppID int64
-	draft               bool // open created PRs as drafts (gh pr create --draft)
-	// assetHTTP and assetUploadPrefix override the unofficial user-attachments
-	// upload transport in tests. Production leaves both nil/empty and uses
-	// http.DefaultClient against uploads.github.com (or uploads.<ghec-host>).
-	assetHTTP         *http.Client
-	assetUploadPrefix string
+	cmd          CmdFactory
+	cliAvailable func() bool
+	host         string // repo's GitHub hostname; scopes the auth check
+	repo         string // "owner/name" slug for --repo; empty when unknown
 }
 
 // New builds a Host. cliAvailable reports whether the gh binary is
@@ -45,10 +34,10 @@ type Host struct {
 // --hostname so a stale credential for an unrelated configured gh host cannot
 // make this repo look unauthenticated. repo is the "owner/name" slug; when set
 // it is passed via --repo to every PR/run command so they resolve the right
-// repository regardless of the process working directory. The daemon runs from
-// a fixed, non-repo working dir, so without this gh cannot infer the repo (or
-// branch) and fails on every poll. host is optional; empty reproduces the
-// legacy unscoped auth-check behavior.
+// repository regardless of the process working directory. A caller whose
+// working directory is not a checkout of the repository gives gh nothing to
+// infer the repo (or branch) from, so without this every such command fails.
+// host is optional; empty reproduces the legacy unscoped auth-check behavior.
 func New(cmd CmdFactory, cliAvailable func() bool, host, repo string) *Host {
 	return &Host{
 		cmd:          cmd,
@@ -56,27 +45,6 @@ func New(cmd CmdFactory, cliAvailable func() bool, host, repo string) *Host {
 		host:         strings.TrimSpace(host),
 		repo:         strings.TrimSpace(repo),
 	}
-}
-
-// WithRequiredReviews opts the existing check adapter into strict completion
-// semantics for the named review bots. The default does no extra discovery.
-func (h *Host) WithRequiredReviews(reviewers []string, appID int64) *Host {
-	h.requiredReviews = append([]string(nil), reviewers...)
-	h.requiredReviewAppID = appID
-	return h
-}
-
-// NewWithFork builds a Host that opens PRs on repo using forkRepo as the head
-// repository owner. forkRepo is an "owner/name" slug: creation uses its owner
-// for --head <owner>:<branch>, and live-head proof checks the complete slug.
-// host is optional; see
-// New for its role in scoping the auth check. draft opens created PRs as drafts.
-func NewWithFork(cmd CmdFactory, cliAvailable func() bool, host, repo, forkRepo string, draft bool) *Host {
-	h := New(cmd, cliAvailable, host, repo)
-	h.forkOwner = repoOwner(forkRepo)
-	h.forkRepo = forkRepo
-	h.draft = draft
-	return h
 }
 
 // RepoSlug extracts the "owner/name" identifier from a GitHub remote or PR
@@ -123,10 +91,10 @@ func (h *Host) repoArgs() []string {
 // PR number and falling back to the canonical PR URL; both name the exact pull
 // request to gh regardless of the process working directory. It fails closed
 // when neither is known: an empty positional makes `gh pr <verb>` fall back to
-// resolving the current branch of the cwd, and the daemon runs from a detached
-// bare gate repo whose HEAD is the default branch (main), so an inferred
-// selector silently targets the wrong PR (or none — "no pull requests found for
-// branch main") instead of the feature PR the pipeline already knows.
+// resolving the current branch of the cwd, and that directory need not be a
+// checkout of the PR's branch, so an inferred selector silently targets the
+// wrong PR (or none - "no pull requests found for branch main") instead of the
+// feature PR the caller already knows.
 func prSelector(pr *scm.PR) (string, error) {
 	if pr != nil {
 		if n := strings.TrimSpace(pr.Number); n != "" {
@@ -137,13 +105,6 @@ func prSelector(pr *scm.PR) (string, error) {
 		}
 	}
 	return "", errors.New("no PR number or URL known; refusing to run gh with a cwd-inferred branch")
-}
-
-func (h *Host) headRef(branch string) string {
-	if h.forkOwner == "" {
-		return branch
-	}
-	return h.forkOwner + ":" + branch
 }
 
 func repoOwner(slug string) string {
@@ -157,7 +118,7 @@ func repoOwner(slug string) string {
 func (h *Host) Provider() scm.Provider { return scm.ProviderGitHub }
 
 func (h *Host) Capabilities() scm.Capabilities {
-	return scm.Capabilities{MergeableState: true, FailedCheckLogs: true, ReviewComments: true, ClosingReferences: true}
+	return scm.Capabilities{MergeableState: true}
 }
 
 func (h *Host) Available(ctx context.Context) error {
@@ -179,7 +140,7 @@ func (h *Host) Available(ctx context.Context) error {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		// Keep timeout / missing-binary failures distinct from auth failure so a
-		// cancelled reconcile context is not reported as "log in again".
+		// cancelled context is not reported as "log in again".
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("gh auth status timed out: %w", ctx.Err())
 		}
@@ -273,24 +234,16 @@ func (h *Host) FindPR(ctx context.Context, branch, base string) (*scm.PR, error)
 		args = append(args, "--base", base)
 	}
 	args = append(args, h.repoArgs()...)
-	jsonFields := "number,url,baseRefName"
-	if h.forkOwner != "" {
-		jsonFields = "number,url,baseRefName,headRefName,headRepositoryOwner"
-	}
-	args = append(args, "--state", "open", "--json", jsonFields)
+	args = append(args, "--state", "open", "--json", "number,url,baseRefName")
 	cmd := h.cmd(ctx, "gh", args...)
 	out, detail, err := stdoutOnly(cmd)
 	if err != nil {
 		return nil, fmt.Errorf("gh pr list: %s: %w", detail, err)
 	}
 	var prs []struct {
-		Number              int    `json:"number"`
-		URL                 string `json:"url"`
-		BaseRefName         string `json:"baseRefName"`
-		HeadRefName         string `json:"headRefName"`
-		HeadRepositoryOwner *struct {
-			Login string `json:"login"`
-		} `json:"headRepositoryOwner"`
+		Number      int    `json:"number"`
+		URL         string `json:"url"`
+		BaseRefName string `json:"baseRefName"`
 	}
 	if err := json.Unmarshal(out, &prs); err != nil {
 		return nil, fmt.Errorf("parse gh pr list JSON: %w", err)
@@ -318,52 +271,20 @@ func (h *Host) FindPR(ctx context.Context, branch, base string) (*scm.PR, error)
 			return nil, fmt.Errorf("parse gh pr list JSON: entry %d PR number %d does not match URL number %d", i, candidate.Number, number)
 		}
 		prNumbers[i] = strconv.Itoa(candidate.Number)
-		if h.forkOwner != "" {
-			if strings.TrimSpace(candidate.HeadRefName) == "" {
-				return nil, fmt.Errorf("parse gh pr list JSON: entry %d missing headRefName", i)
-			}
-			if candidate.HeadRepositoryOwner == nil || strings.TrimSpace(candidate.HeadRepositoryOwner.Login) == "" {
-				return nil, fmt.Errorf("parse gh pr list JSON: entry %d missing headRepositoryOwner login", i)
-			}
-		}
 	}
-	for i, candidate := range prs {
-		if !h.matchesHead(candidate.HeadRefName, candidate.HeadRepositoryOwner, branch) {
-			continue
-		}
-		pr := &scm.PR{
-			Number:     prNumbers[i],
-			URL:        strings.TrimSpace(candidate.URL),
-			BaseBranch: strings.TrimSpace(candidate.BaseRefName),
-		}
-		return pr, nil
-	}
-	return nil, nil
-}
-
-func (h *Host) matchesHead(headRefName string, owner *struct {
-	Login string `json:"login"`
-}, branch string) bool {
-	if h.forkOwner == "" {
-		return true
-	}
-	if strings.TrimSpace(headRefName) != "" && headRefName != branch {
-		return false
-	}
-	if owner == nil {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(owner.Login), h.forkOwner)
+	// Every entry was validated above; the first one is the PR for the branch.
+	return &scm.PR{
+		Number:     prNumbers[0],
+		URL:        strings.TrimSpace(prs[0].URL),
+		BaseBranch: strings.TrimSpace(prs[0].BaseRefName),
+	}, nil
 }
 
 func (h *Host) CreatePR(ctx context.Context, branch, base string, content scm.PRContent) (*scm.PR, error) {
 	args := append([]string{"pr", "create",
-		"--head", h.headRef(branch),
+		"--head", branch,
 		"--base", base,
 	}, h.repoArgs()...)
-	if h.draft {
-		args = append(args, "--draft")
-	}
 	args = append(args, "--title", content.Title, "--body-file", "-")
 	cmd := h.cmd(ctx, "gh", args...)
 	cmd.Stdin = strings.NewReader(content.Body)
@@ -396,7 +317,7 @@ func (h *Host) UpdatePR(ctx context.Context, pr *scm.PR, content scm.PRContent) 
 		}
 	}
 	// Fail closed like prSelector: without a known repository `gh api` would
-	// expand {owner}/{repo} from the cwd, which is the detached gate repo.
+	// expand {owner}/{repo} from the cwd, which need not be this repository.
 	slug := h.repoSlug()
 	if slug == "" {
 		slug = RepoSlug(pr.URL)
@@ -425,7 +346,12 @@ func (h *Host) UpdatePR(ctx context.Context, pr *scm.PR, content scm.PRContent) 
 	return pr, nil
 }
 
-var _ scm.PRContentReader = (*Host)(nil)
+var (
+	_ scm.Host               = (*Host)(nil)
+	_ scm.PRContentReader    = (*Host)(nil)
+	_ scm.PRBaseBranchReader = (*Host)(nil)
+	_ scm.PRHeadVerifier     = (*Host)(nil)
+)
 
 func (h *Host) GetPRContent(ctx context.Context, pr *scm.PR) (scm.PRContent, error) {
 	selector, err := prSelector(pr)
@@ -449,20 +375,6 @@ func (h *Host) GetPRContent(ctx context.Context, pr *scm.PR) (scm.PRContent, err
 		return scm.PRContent{}, fmt.Errorf("parse gh pr view: missing or null title/body")
 	}
 	return scm.PRContent{Title: *parsed.Title, Body: *parsed.Body}, nil
-}
-
-func (h *Host) SetPRBaseBranch(ctx context.Context, pr *scm.PR, baseBranch string) error {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return err
-	}
-	args := append([]string{"pr", "edit", selector}, h.repoArgs()...)
-	args = append(args, "--base", baseBranch)
-	cmd := h.cmd(ctx, "gh", args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gh pr edit --base: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	return nil
 }
 
 func (h *Host) GetPRState(ctx context.Context, pr *scm.PR) (scm.PRState, error) {
@@ -501,7 +413,7 @@ func (h *Host) GetChecks(ctx context.Context, pr *scm.PR) ([]scm.Check, error) {
 	}
 	pr.ObservedHeadSHA = ""
 	headSHA := ""
-	if strings.TrimSpace(pr.HeadSHA) != "" || len(h.requiredReviews) > 0 {
+	if strings.TrimSpace(pr.HeadSHA) != "" {
 		headSHA, err = h.getPRHeadSHA(ctx, selector)
 		if err != nil {
 			return nil, err
@@ -533,20 +445,6 @@ func (h *Host) GetChecks(ctx context.Context, pr *scm.PR) ([]scm.Check, error) {
 			return nil, fmt.Errorf("%w: PR head changed during check discovery from %s to %s", scm.ErrHeadChanged, headSHA, currentHeadSHA)
 		}
 	}
-	// External reviews are read for the live head this observation was bound
-	// to (reported in ObservedHeadSHA), without overwriting the caller's
-	// requested head.
-	reviewPR := *pr
-	if headSHA != "" {
-		reviewPR.HeadSHA = headSHA
-	}
-	for _, reviewer := range h.requiredReviews {
-		checks, err = h.requiredReviewChecks(ctx, &reviewPR, reviewer, checks)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	return checks, nil
 }
 
@@ -592,37 +490,10 @@ func (h *Host) getPRChecks(ctx context.Context, selector string) ([]scm.Check, e
 }
 
 // commitChecksQuery reads the head commit's check rollup. A CheckRun also
-// carries its check suite's app slug: that is the structural identity the CI
-// step uses to tell a third-party review bot's check (scm.ReviewBots) from the
-// repository's own Actions jobs, without matching check names.
+// carries its check suite's app slug and ID: that is the structural identity
+// that tells a third-party app's check from the repository's own Actions jobs,
+// without matching check names.
 const commitChecksQuery = `query($owner:String!,$name:String!,$oid:String!,$cursor:String){repository(owner:$owner,name:$name){object(expression:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$cursor){nodes{__typename ... on CheckRun{databaseId name status conclusion completedAt startedAt detailsUrl checkSuite{app{slug databaseId}}} ... on StatusContext{id context state targetUrl}} pageInfo{hasNextPage endCursor}}}}}}}`
-
-const reviewThreadsQuery = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved comments(first:100){` + reviewCommentsSelection + `}} pageInfo{hasNextPage endCursor}}}}}`
-
-// reviewThreadCommentsQuery reads the rest of one thread's comments when the
-// first page of reviewThreadsQuery could not hold them all.
-const reviewThreadCommentsQuery = `query($id:ID!,$cursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$cursor){` + reviewCommentsSelection + `}}}}`
-
-const reviewCommentsSelection = `nodes{databaseId body path line url createdAt author{login ... on Bot{databaseId}}} pageInfo{hasNextPage endCursor}`
-
-type reviewCommentConnection struct {
-	Nodes []struct {
-		ID        int64     `json:"databaseId"`
-		Body      string    `json:"body"`
-		Path      string    `json:"path"`
-		Line      *int      `json:"line"`
-		URL       string    `json:"url"`
-		CreatedAt time.Time `json:"createdAt"`
-		Author    *struct {
-			Login string `json:"login"`
-			ID    int64  `json:"databaseId"`
-		} `json:"author"`
-	} `json:"nodes"`
-	PageInfo struct {
-		HasNextPage bool   `json:"hasNextPage"`
-		EndCursor   string `json:"endCursor"`
-	} `json:"pageInfo"`
-}
 
 func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check, error) {
 	repo := h.repoSlug()
@@ -713,8 +584,6 @@ func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check
 				if node.CheckSuite != nil && node.CheckSuite.App != nil {
 					check.App = strings.TrimSpace(node.CheckSuite.App.Slug)
 					check.AppID = node.CheckSuite.App.DatabaseID
-					check.AppHost = strings.ToLower(h.host)
-					check.HeadSHA = headSHA
 				}
 				if parsed, parseErr := time.Parse(time.RFC3339, node.CompletedAt); parseErr == nil {
 					check.CompletedAt = parsed
@@ -814,12 +683,11 @@ func (h *Host) appendUnrepresentedWorkflowRuns(checks, runs []scm.Check) []scm.C
 // provider metadata cannot establish an order remain visible. GitHub's raw
 // commit statusCheckRollup returns every check run ever attached to the commit,
 // including runs a later same-named run has
-// already superseded - e.g. a CI monitor's auto-fix push re-triggers the
-// same gate check, and the rollup keeps both the old FAILURE and the new
-// SUCCESS forever. Without this collapse the superseded failure stays
-// visible even after the later run at the same head turns green, which
-// manufactures an unrecoverable auto-fix loop (see "CI Monitor Lifecycle" in
-// .agents/skills/ci-monitor/SKILL.md). This restores the semantics `gh pr checks` already applies
+// already superseded - e.g. a workflow that is re-triggered at the same head
+// keeps both its old FAILURE and its new SUCCESS in the rollup forever.
+// Without this collapse the superseded failure stays visible even after the
+// later run at the same head turns green, so the commit could never read as
+// passing. This restores the semantics `gh pr checks` already applies
 // (collapse by startedAt) to the commit-rollup path, which never had it.
 //
 // Must run AFTER appendUnrepresentedWorkflowRuns, never before: that call
@@ -998,8 +866,8 @@ func (h *Host) getWorkflowRunChecks(ctx context.Context, headSHA string) ([]scm.
 			bucket = normalizeCheckBucket("", run.Status)
 		}
 		if bucket == "" {
-			// An unrecognized or incomplete run state must not certify the
-			// commit as green. Keep monitoring until GitHub reports a terminal
+			// An unrecognized or incomplete run state must not report the
+			// commit as green. It stays pending until GitHub reports a terminal
 			// state that can be classified.
 			bucket = scm.CheckBucketPending
 		}
@@ -1010,9 +878,9 @@ func (h *Host) getWorkflowRunChecks(ctx context.Context, headSHA string) ([]scm.
 		// GitHub holds a first-time contributor's workflows for maintainer
 		// approval by concluding the run ACTION_REQUIRED without running a
 		// single job. That hold is a wait on a human, not a verdict on the
-		// commit: reported as a failing check it sends the CI step's auto-fix
-		// rounds after work that never executed, and no amount of repairing
-		// the branch can clear something only a maintainer can approve.
+		// commit: reported as a failing check it blames the branch for work
+		// that never executed, and no amount of repairing the branch can
+		// clear something only a maintainer can approve.
 		//
 		// The job list is what separates the hold from a run that concluded
 		// ACTION_REQUIRED after executing jobs, which keeps its failing
@@ -1040,45 +908,6 @@ func (h *Host) getWorkflowRunChecks(ctx context.Context, headSHA string) ([]scm.
 		checks = append(checks, scm.Check{Name: name, ProviderID: fmt.Sprintf("github-workflow-run:%d", run.ID), Bucket: bucket, Kind: scm.CheckKindRun, State: state, CompletedAt: completedAt, StartedAt: startedAt, WorkflowID: run.WorkflowID, Link: link, AwaitingApproval: awaitingApproval})
 	}
 	return checks, nil
-}
-
-// RerunCheck re-runs the Actions work behind check for the same commit, so a
-// check the provider cancelled rather than failed can be retried without a new
-// push. The job is identified from the check's details link, which is the only
-// run/job identity `gh pr checks` reports: a link naming a job re-runs just that
-// job (and its dependencies), and a cancelled check naming only a run re-runs
-// the whole run. Anything else - a third-party status pointing at an external
-// dashboard, or a run path this backend cannot read - names no re-runnable work,
-// and the error says so rather than falling back to a wider rerun.
-func (h *Host) RerunCheck(ctx context.Context, _ *scm.PR, check scm.Check) error {
-	rerunArgs, ok := h.rerunTargetArgs(check)
-	if !ok {
-		return fmt.Errorf("check %q has no GitHub Actions job to re-run", check.Name)
-	}
-	args := append([]string{"run", "rerun"}, rerunArgs...)
-	args = append(args, h.repoArgs()...)
-	cmd := h.cmd(ctx, "gh", args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gh run rerun: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	return nil
-}
-
-// rerunTargetArgs turns a check into the `gh run rerun` arguments that re-run
-// exactly that work, or reports that the link names nothing this backend can
-// re-run.
-func (h *Host) rerunTargetArgs(check scm.Check) ([]string, bool) {
-	runID, jobID, ok := h.actionsRerunTarget(check.Link)
-	switch {
-	case !ok:
-		return nil, false
-	case jobID != "":
-		return []string{"--job", jobID}, true
-	case strings.EqualFold(strings.TrimSpace(check.State), "CANCELLED"):
-		return []string{runID}, true
-	default:
-		return []string{runID, "--failed"}, true
-	}
 }
 
 func (h *Host) actionsRunID(link string) string {
@@ -1116,71 +945,11 @@ func (h *Host) actionsRunSegments(link string) ([]string, bool) {
 	return segments, true
 }
 
-// actionsRerunTarget resolves the Actions run, and where possible the exact job,
-// that a check's details URL names. It parses the URL and reads only its path:
-// a real details URL routinely carries a query (?check_suite_focus=true) or a
-// step fragment (#step:4:12), and neither belongs to the job identity.
-//
-// Only ".../actions/runs/<run-id>/job/<id>" yields a job id, because that `id`
-// is the job's databaseId, which is what `gh run rerun --job` requires. Two
-// shapes are deliberately rejected rather than downgraded to the whole run:
-// the browser's ".../runs/<run-id>/jobs/<n>" form, whose number is a per-run
-// display index the API answers with 404, and any other unrecognized path under
-// a run. Re-running a run can restart more than one job, so widening one
-// check's rerun on an unparsable link is a blast radius this policy must not
-// take.
-func (h *Host) actionsRerunTarget(link string) (runID, jobID string, ok bool) {
-	segments, ok := h.actionsRunSegments(link)
-	if !ok {
-		return "", "", false
-	}
-	runID = segments[0]
-	switch {
-	case len(segments) == 1:
-		return runID, "", true
-	case len(segments) == 3 && segments[1] == "job" && isNumericID(segments[2]):
-		return runID, segments[2], true
-	default:
-		return "", "", false
-	}
-}
-
-// PreRunFailures reports which of the given failed checks GitHub Actions failed
-// during the job's setup phase - before any repository step ran. Actions
-// resolves and downloads every action a job uses inside "Set up job", so an
-// action-download outage ("Failed to resolve action download info", HTTP 503)
-// fails that step and the job never executes a repository step. It reads the
-// job's own step-level conclusions, never log text, and fails closed: a check
-// whose job it cannot resolve or read is simply not flagged, so it stays a
-// genuine failure. The result is positional (parallel to checks), so a
-// same-named genuine failure never inherits another check's infrastructure flag.
-func (h *Host) PreRunFailures(ctx context.Context, checks []scm.Check) ([]bool, error) {
-	result := make([]bool, len(checks))
-	// Cache each run's jobs so several checks from one run cost one API call.
-	runJobs := map[string][]githubRunJob{}
-	for i, check := range checks {
-		runID, jobID, ok := h.actionsRerunTarget(check.Link)
-		if !ok {
-			continue
-		}
-		jobs, seen := runJobs[runID]
-		if !seen {
-			jobs = h.fetchRunJobs(ctx, runID)
-			runJobs[runID] = jobs
-		}
-		job, found := matchRunJob(jobs, jobID, check.Name)
-		if found && jobFailedAtSetup(job) {
-			result[i] = true
-		}
-	}
-	return result, nil
-}
-
-// runJobs reads a run's jobs (with their steps) from Actions, reporting both
-// why a read failed and whether the response carried a job list at all. A
-// caller that must tell "this run executed no jobs" from "this run's job data
-// is not there" reads this one: an error, an absent list, and a present empty
-// list are three different answers that all look like an empty slice.
+// runJobs reads a run's jobs from Actions, reporting both why a read failed
+// and whether the response carried a job list at all. A caller that must tell
+// "this run executed no jobs" from "this run's job data is not there" reads
+// this one: an error, an absent list, and a present empty list are three
+// different answers that all look like an empty slice.
 //
 // present is true only for a job array the response actually carried. A
 // missing "jobs" key and an explicit null both decode to a nil pointer and
@@ -1201,52 +970,6 @@ func (h *Host) runJobs(ctx context.Context, runID string) (jobs []githubRunJob, 
 		return nil, false, nil
 	}
 	return *payload.Jobs, true, nil
-}
-
-// fetchRunJobs reads a run's jobs (with their steps) from Actions. A run it
-// cannot read yields no jobs, so every check on it fails closed to a genuine
-// failure rather than being guessed as infrastructure.
-func (h *Host) fetchRunJobs(ctx context.Context, runID string) []githubRunJob {
-	jobs, _, err := h.runJobs(ctx, runID)
-	if err != nil {
-		return nil
-	}
-	return jobs
-}
-
-// matchRunJob finds the job a check names: by databaseId when the check's link
-// carried one, otherwise by job name. A re-run can renumber jobs, so the name
-// fallback keeps a check matchable when its link named only the run.
-func matchRunJob(jobs []githubRunJob, jobID, checkName string) (githubRunJob, bool) {
-	if jobID != "" {
-		for _, job := range jobs {
-			if strconv.Itoa(job.DatabaseID) == jobID {
-				return job, true
-			}
-		}
-	}
-	for _, job := range jobs {
-		if normalizeRunName(job.Name) == normalizeRunName(checkName) {
-			return job, true
-		}
-	}
-	return githubRunJob{}, false
-}
-
-// jobFailedAtSetup reports whether a failed job failed in its setup step, before
-// any repository step ran. It requires the job itself to be failed and its setup
-// step ("Set up job", always step 1) to carry a failure conclusion; a job whose
-// setup succeeded and failed a later step is a real failure and is never matched.
-func jobFailedAtSetup(job githubRunJob) bool {
-	if !isFailedJob(job) {
-		return false
-	}
-	for _, step := range job.Steps {
-		if step.Number == 1 || strings.EqualFold(strings.TrimSpace(step.Name), "Set up job") {
-			return strings.EqualFold(strings.TrimSpace(step.Conclusion), "failure")
-		}
-	}
-	return false
 }
 
 func isNumericID(value string) bool {
@@ -1293,125 +1016,7 @@ func parseMergeableState(out string) scm.MergeableState {
 	return state
 }
 
-func (h *Host) FetchFailedCheckLogs(ctx context.Context, pr *scm.PR, branch, headSHA string, failingNames []string) (string, error) {
-	targets := make([]scm.CheckTarget, 0, len(failingNames))
-	for _, name := range failingNames {
-		targets = append(targets, scm.CheckTarget{Name: name})
-	}
-	logs, err := h.FetchFailedCheckTargetLogs(ctx, pr, branch, headSHA, targets)
-	if err != nil {
-		return "", err
-	}
-	return scm.CombineFailedCheckLogs(logs)
-}
-
-func (h *Host) FetchFailedCheckTargetLogs(ctx context.Context, _ *scm.PR, branch, headSHA string, checkTargets []scm.CheckTarget) ([]scm.FailedCheckLog, error) {
-	if len(checkTargets) == 0 {
-		return nil, nil
-	}
-	names := make(map[string]struct{}, len(checkTargets))
-	ids := make(map[string]struct{}, len(checkTargets))
-	for _, target := range checkTargets {
-		if id := strings.TrimSpace(target.ProviderID); id != "" {
-			ids[id] = struct{}{}
-			continue
-		}
-		if name := normalizeRunName(target.Name); name != "" {
-			names[name] = struct{}{}
-		}
-	}
-	if len(names) == 0 && len(ids) == 0 {
-		return nil, nil
-	}
-	args := []string{"run", "list", "--branch", branch}
-	if strings.TrimSpace(headSHA) != "" {
-		args = append(args, "--commit", strings.TrimSpace(headSHA))
-	}
-	args = append(args, h.repoArgs()...)
-	args = append(args,
-		"--status", "failure",
-		"--limit", "20",
-		"--json", "databaseId,headSha,name,displayTitle,workflowName",
-	)
-	listCmd := h.cmd(ctx, "gh", args...)
-	listOut, err := listCmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("list GitHub runs for selected logs: %w", err)
-	}
-	var runs []githubRun
-	if err := json.Unmarshal(listOut, &runs); err != nil {
-		return nil, fmt.Errorf("parse GitHub runs for selected logs: %w", err)
-	}
-	results := make([]scm.FailedCheckLog, len(checkTargets))
-	for i, target := range checkTargets {
-		results[i].Target = target
-	}
-	matched := make(map[string]bool, len(ids))
-	for _, run := range runs {
-		workflowID := fmt.Sprintf("github-workflow-run:%d", run.DatabaseID)
-		_, exactWorkflow := ids[workflowID]
-		nameMatch := runMatchesTargets(ctx, h, run, names)
-		if exactWorkflow || nameMatch {
-			viewArgs := append([]string{"run", "view", fmt.Sprintf("%d", run.DatabaseID)}, h.repoArgs()...)
-			viewArgs = append(viewArgs, "--log-failed")
-			out, fetchErr := h.cmd(ctx, "gh", viewArgs...).Output()
-			for i, target := range checkTargets {
-				matches := target.ProviderID == workflowID
-				if target.ProviderID == "" && nameMatch {
-					matches = true
-				}
-				if !matches {
-					continue
-				}
-				matched[target.Identity()] = true
-				results[i].Output = strings.TrimSpace(string(out))
-				if fetchErr != nil {
-					results[i].Err = fmt.Errorf("fetch GitHub run %d failed logs: %w", run.DatabaseID, fetchErr)
-				}
-			}
-		}
-		jobIDs, err := selectedRunJobIDs(ctx, h, run, ids)
-		if err != nil {
-			continue
-		}
-		for _, jobID := range jobIDs {
-			jobProviderID := fmt.Sprintf("github-check-run:%d", jobID)
-			viewArgs := append([]string{"run", "view", fmt.Sprintf("%d", run.DatabaseID)}, h.repoArgs()...)
-			viewArgs = append(viewArgs, "--job", strconv.Itoa(jobID), "--log")
-			out, fetchErr := h.cmd(ctx, "gh", viewArgs...).Output()
-			for i, target := range checkTargets {
-				if target.ProviderID != jobProviderID {
-					continue
-				}
-				matched[target.Identity()] = true
-				results[i].Output = strings.TrimSpace(string(out))
-				if fetchErr != nil {
-					results[i].Err = fmt.Errorf("fetch GitHub job %d log: %w", jobID, fetchErr)
-				}
-			}
-		}
-	}
-	for i, target := range checkTargets {
-		if !matched[target.Identity()] {
-			results[i].Err = fmt.Errorf("selected GitHub check %q was not found", target.Identity())
-		}
-	}
-	return results, nil
-}
-
-type githubRun struct {
-	DatabaseID   int    `json:"databaseId"`
-	HeadSHA      string `json:"headSha"`
-	Name         string `json:"name"`
-	DisplayTitle string `json:"displayTitle"`
-	WorkflowName string `json:"workflowName"`
-}
-
-type githubRunView struct {
-	Jobs []githubRunJob `json:"jobs"`
-}
-
-// githubRunJobsView decodes the same response as githubRunView, but keeps
+// githubRunJobsView decodes the jobs of `gh run view --json jobs` and keeps
 // whether the "jobs" key was there. The pointer is nil for both a missing key
 // and an explicit null, and non-nil for a present array including an empty
 // one, which is the distinction runJobs reports as present.
@@ -1420,99 +1025,10 @@ type githubRunJobsView struct {
 }
 
 type githubRunJob struct {
-	DatabaseID int             `json:"databaseId"`
-	Name       string          `json:"name"`
-	Conclusion string          `json:"conclusion"`
-	Status     string          `json:"status"`
-	Steps      []githubJobStep `json:"steps"`
-}
-
-type githubJobStep struct {
+	DatabaseID int    `json:"databaseId"`
 	Name       string `json:"name"`
-	Number     int    `json:"number"`
-	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
-}
-
-func selectedRunJobIDs(ctx context.Context, h *Host, run githubRun, targets map[string]struct{}) ([]int, error) {
-	hasCheckRunTarget := false
-	for target := range targets {
-		if strings.HasPrefix(target, "github-check-run:") {
-			hasCheckRunTarget = true
-			break
-		}
-	}
-	if !hasCheckRunTarget || run.DatabaseID == 0 {
-		return nil, nil
-	}
-	viewArgs := append([]string{"run", "view", fmt.Sprintf("%d", run.DatabaseID)}, h.repoArgs()...)
-	viewArgs = append(viewArgs, "--json", "jobs")
-	out, err := h.cmd(ctx, "gh", viewArgs...).Output()
-	if err != nil {
-		return nil, fmt.Errorf("list GitHub run %d jobs for selected logs: %w", run.DatabaseID, err)
-	}
-	var view githubRunView
-	if err := json.Unmarshal(out, &view); err != nil {
-		return nil, fmt.Errorf("parse GitHub run %d jobs for selected logs: %w", run.DatabaseID, err)
-	}
-	var ids []int
-	for _, job := range view.Jobs {
-		if _, ok := targets[fmt.Sprintf("github-check-run:%d", job.DatabaseID)]; ok {
-			ids = append(ids, job.DatabaseID)
-		}
-	}
-	return ids, nil
-}
-
-func runMatchesTargets(ctx context.Context, h *Host, run githubRun, targets map[string]struct{}) bool {
-	if len(targets) == 0 {
-		return false
-	}
-	for _, candidate := range []string{run.Name, run.DisplayTitle, run.WorkflowName} {
-		if _, ok := targets[normalizeRunName(candidate)]; ok {
-			return true
-		}
-	}
-	if run.DatabaseID == 0 {
-		return false
-	}
-	viewArgs := append([]string{"run", "view", fmt.Sprintf("%d", run.DatabaseID)}, h.repoArgs()...)
-	viewArgs = append(viewArgs, "--json", "jobs")
-	viewCmd := h.cmd(ctx, "gh", viewArgs...)
-	out, err := viewCmd.Output()
-	if err != nil {
-		return false
-	}
-	var payload githubRunView
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return false
-	}
-	for _, job := range payload.Jobs {
-		if !isFailedJob(job) {
-			continue
-		}
-		if _, ok := targets[normalizeRunName(job.Name)]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func isFailedJob(job githubRunJob) bool {
-	state := strings.ToUpper(strings.TrimSpace(job.Conclusion))
-	if state == "" {
-		state = strings.ToUpper(strings.TrimSpace(job.Status))
-	}
-	switch state {
-	case "FAILURE", "FAILED", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-		return true
-	default:
-		return false
-	}
-}
-
-func normalizeRunName(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
+	Status     string `json:"status"`
 }
 
 func normalizePRState(raw string) scm.PRState {
@@ -1560,190 +1076,4 @@ func normalizeCheckBucket(bucket, state string) scm.CheckBucket {
 	default:
 		return ""
 	}
-}
-
-// GetReviewComments implements scm.ReviewCommentsHost.
-func (h *Host) GetReviewComments(ctx context.Context, pr *scm.PR) ([]scm.ReviewComment, error) {
-	return h.getReviewComments(ctx, pr, 0)
-}
-
-func (h *Host) getReviewComments(ctx context.Context, pr *scm.PR, verifiedBotUserID int64) ([]scm.ReviewComment, error) {
-	if pr == nil {
-		return nil, errors.New("pr is nil")
-	}
-	repo := h.repoSlug()
-	if repo == "" && pr.URL != "" {
-		repo = RepoSlug(pr.URL)
-	}
-	if repo == "" {
-		return nil, errors.New("cannot determine repository for PR review comments")
-	}
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, fmt.Errorf("resolve GitHub repository for PR review comments: invalid repository %q", repo)
-	}
-	prNum := strings.TrimSpace(pr.Number)
-	if prNum == "" {
-		number, parseErr := parsePullRequestURL(pr.URL, h.host, repo)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		prNum = strconv.Itoa(number)
-	}
-	number, err := strconv.Atoi(prNum)
-	if err != nil || number <= 0 {
-		return nil, errors.New("expected positive GitHub pull request number")
-	}
-
-	var comments []scm.ReviewComment
-	cursor := ""
-	for {
-		args := []string{"api"}
-		if h.host != "" {
-			args = append(args, "--hostname", h.host)
-		}
-		args = append(args, "graphql", "-f", "query="+reviewThreadsQuery,
-			"-F", "owner="+parts[0], "-F", "name="+parts[1], "-F", "number="+strconv.Itoa(number))
-		if cursor != "" {
-			args = append(args, "-F", "cursor="+cursor)
-		}
-		out, commandErr := h.cmd(ctx, "gh", args...).CombinedOutput()
-		if commandErr != nil {
-			return nil, fmt.Errorf("gh api PR review comments: %s: %w", strings.TrimSpace(string(out)), commandErr)
-		}
-		var response struct {
-			Data struct {
-				Repository *struct {
-					PullRequest *struct {
-						ReviewThreads *struct {
-							Nodes []struct {
-								ID         string                  `json:"id"`
-								IsResolved bool                    `json:"isResolved"`
-								Comments   reviewCommentConnection `json:"comments"`
-							} `json:"nodes"`
-							PageInfo struct {
-								HasNextPage bool   `json:"hasNextPage"`
-								EndCursor   string `json:"endCursor"`
-							} `json:"pageInfo"`
-						} `json:"reviewThreads"`
-					} `json:"pullRequest"`
-				} `json:"repository"`
-			} `json:"data"`
-			Errors []struct {
-				Message string `json:"message"`
-			} `json:"errors"`
-		}
-		if err := json.Unmarshal(out, &response); err != nil {
-			return nil, fmt.Errorf("decode PR review comments JSON: %w", err)
-		}
-		if len(response.Errors) > 0 {
-			return nil, fmt.Errorf("gh api PR review comments: %s", response.Errors[0].Message)
-		}
-		if response.Data.Repository == nil || response.Data.Repository.PullRequest == nil {
-			return nil, errors.New("PR review comments response did not contain the pull request")
-		}
-		threads := response.Data.Repository.PullRequest.ReviewThreads
-		if threads == nil || threads.Nodes == nil {
-			return nil, errors.New("PR review comments response did not contain review threads")
-		}
-		for _, thread := range threads.Nodes {
-			if thread.IsResolved {
-				continue
-			}
-			// A partial thread must never read as a clean one, so every page
-			// of an unresolved thread's comments is read before it counts.
-			page := thread.Comments
-			for commentCursor := ""; ; {
-				if page.Nodes == nil {
-					return nil, errors.New("PR review comments response did not contain thread comments")
-				}
-				comments = appendReviewBotComments(comments, page, h.host, verifiedBotUserID)
-				if !page.PageInfo.HasNextPage {
-					break
-				}
-				if thread.ID == "" || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == commentCursor {
-					return nil, errors.New("PR review comments response returned an invalid thread comment cursor")
-				}
-				commentCursor = page.PageInfo.EndCursor
-				page, err = h.getReviewThreadComments(ctx, thread.ID, commentCursor)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-		if !threads.PageInfo.HasNextPage {
-			break
-		}
-		if threads.PageInfo.EndCursor == "" || threads.PageInfo.EndCursor == cursor {
-			return nil, errors.New("PR review comments response returned an invalid page cursor")
-		}
-		cursor = threads.PageInfo.EndCursor
-	}
-	return comments, nil
-}
-
-func (h *Host) getReviewThreadComments(ctx context.Context, threadID, cursor string) (reviewCommentConnection, error) {
-	args := []string{"api"}
-	if h.host != "" {
-		args = append(args, "--hostname", h.host)
-	}
-	args = append(args, "graphql", "-f", "query="+reviewThreadCommentsQuery, "-F", "id="+threadID, "-F", "cursor="+cursor)
-	out, err := h.cmd(ctx, "gh", args...).CombinedOutput()
-	if err != nil {
-		return reviewCommentConnection{}, fmt.Errorf("gh api PR review comments for a thread: %s: %w", strings.TrimSpace(string(out)), err)
-	}
-	var response struct {
-		Data struct {
-			Node *struct {
-				Comments *reviewCommentConnection `json:"comments"`
-			} `json:"node"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(out, &response); err != nil {
-		return reviewCommentConnection{}, fmt.Errorf("decode PR review comments JSON for a thread: %w", err)
-	}
-	if len(response.Errors) > 0 {
-		return reviewCommentConnection{}, fmt.Errorf("gh api PR review comments for a thread: %s", response.Errors[0].Message)
-	}
-	if response.Data.Node == nil || response.Data.Node.Comments == nil {
-		return reviewCommentConnection{}, errors.New("PR review comments response did not contain the thread")
-	}
-	return *response.Data.Node.Comments, nil
-}
-
-func appendReviewBotComments(comments []scm.ReviewComment, page reviewCommentConnection, host string, verifiedBotUserID int64) []scm.ReviewComment {
-	for _, raw := range page.Nodes {
-		if raw.Author == nil || !scm.IsReviewBotLogin(scm.ProviderGitHub, raw.Author.Login) {
-			continue
-		}
-		bot, _ := scm.ReviewBotForLogin(scm.ProviderGitHub, raw.Author.Login)
-		if bot.AuthorID != 0 {
-			wantID := bot.AuthorID
-			if !strings.EqualFold(host, "github.com") {
-				wantID = verifiedBotUserID
-			}
-			if wantID <= 0 || raw.Author.ID != wantID {
-				continue
-			}
-		}
-		line := 0
-		if raw.Line != nil {
-			line = *raw.Line
-		}
-		comments = append(comments, scm.ReviewComment{
-			VerifiedAuthor: bot.RequiredReview != "" && !strings.EqualFold(host, "github.com"),
-			ID:             strconv.FormatInt(raw.ID, 10),
-			Author:         raw.Author.Login,
-			AuthorID:       raw.Author.ID,
-			Path:           raw.Path,
-			Line:           line,
-			Body:           raw.Body,
-			CreatedAt:      raw.CreatedAt,
-			URL:            raw.URL,
-		})
-	}
-	return comments
 }

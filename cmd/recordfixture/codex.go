@@ -14,8 +14,8 @@ import (
 func recordCodex(ctx context.Context, out string, args []string) int {
 	bin, forward := splitBinArgs(args, "codex")
 
-	// Structured: ask for a JSON object that satisfies what review
-	// expects, returned as the agent_message body.
+	// Structured: ask for a JSON object, returned as the agent_message
+	// body.
 	if err := captureCodex(ctx, bin, forward,
 		`Reply with ONLY this JSON literal and nothing else: {"findings": [], "risk_level": "low", "risk_rationale": "no risks", "summary": "ok"}`,
 		filepath.Join(out, "structured.jsonl"),

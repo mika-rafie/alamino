@@ -261,7 +261,7 @@ func TestSuggestBranchAndCommitEmptyBranchErrors(t *testing.T) {
 
 func TestSuggestBranchAndCommitEmptySubjectReturnsBranch(t *testing.T) {
 	// An empty commit subject is tolerated: callers can fall back to a
-	// dedicated SuggestCommitMessage call rather than failing the wizard.
+	// dedicated SuggestCommitMessage call rather than failing outright.
 	ag := &stubAgent{result: &Result{
 		Output: json.RawMessage(`{"branch":"fix/bug","subject":""}`),
 	}}

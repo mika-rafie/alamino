@@ -6,12 +6,11 @@ import (
 	"strings"
 )
 
-// Run worktree placeholders. A run worktree lives at
-// <ALAMINO_HOME>/worktrees/<repo-id>/<run-id>, where <repo-id> is a short hash of
-// the absolute local checkout path: published, it lets anyone confirm a guessed
-// account name and layout offline, and an ALAMINO_HOME outside the home directory
-// publishes whole. Like Placeholder, neither token is angle-bracketed, because
-// GitHub renders published .md evidence and drops unknown tags.
+// Run worktree placeholders. RedactWorktrees reads a run worktree as
+// <worktreesRoot>/<repo-id>/<run-id>. Published, such a path shows the local
+// layout, and a root outside the home directory is not shortened by home
+// redaction at all. Like Placeholder, neither token is angle-bracketed, because
+// GitHub's markdown renderer drops unknown tags.
 const (
 	WorktreePlaceholder  = "{run-worktree}"
 	WorktreesPlaceholder = "{worktrees}"

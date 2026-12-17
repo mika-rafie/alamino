@@ -7,7 +7,7 @@ import (
 )
 
 func TestScrubClaudeHookEvents_RemovesInitEvent(t *testing.T) {
-	input := []byte("{\"type\":\"assistant\",\"message\":\"keep\"}\n{\"subtype\":\"init\",\"session_id\":\"abc\",\"tools\":[\"terminal-axi\"]}\n{\"type\":\"result\",\"status\":\"ok\"}\n")
+	input := []byte("{\"type\":\"assistant\",\"message\":\"keep\"}\n{\"subtype\":\"init\",\"session_id\":\"abc\",\"tools\":[\"some-tool\"]}\n{\"type\":\"result\",\"status\":\"ok\"}\n")
 
 	scrubbed := scrubClaudeHookEvents(input)
 

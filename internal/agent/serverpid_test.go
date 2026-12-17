@@ -86,23 +86,23 @@ func TestRemoveServerPIDFile_DeletesAndIgnoresMissing(t *testing.T) {
 func TestSetServerPIDsDir_RoundTrip(t *testing.T) {
 	prev := currentServerPIDsDir()
 	prevOwner := currentServerPIDOwner()
-	t.Cleanup(func() { SetServerPIDsDirForOwner(prev, prevOwner) })
+	t.Cleanup(func() { SetServerPIDsDir(prev, prevOwner) })
 
-	SetServerPIDsDir("/tmp/pids")
+	SetServerPIDsDir("/tmp/pids", "app")
 	if got := currentServerPIDsDir(); got != "/tmp/pids" {
 		t.Errorf("got %q want /tmp/pids", got)
 	}
-	if got := currentServerPIDOwner(); got != ServerPIDOwnerDaemon {
-		t.Errorf("got owner %q want %q", got, ServerPIDOwnerDaemon)
+	if got := currentServerPIDOwner(); got != "app" {
+		t.Errorf("got owner %q want %q", got, "app")
 	}
-	SetServerPIDsDirForOwner("/tmp/wizard", ServerPIDOwnerWizard)
-	if got := currentServerPIDsDir(); got != "/tmp/wizard" {
-		t.Errorf("got %q want /tmp/wizard", got)
+	SetServerPIDsDir("/tmp/other", "cli")
+	if got := currentServerPIDsDir(); got != "/tmp/other" {
+		t.Errorf("got %q want /tmp/other", got)
 	}
-	if got := currentServerPIDOwner(); got != ServerPIDOwnerWizard {
-		t.Errorf("got owner %q want %q", got, ServerPIDOwnerWizard)
+	if got := currentServerPIDOwner(); got != "cli" {
+		t.Errorf("got owner %q want %q", got, "cli")
 	}
-	SetServerPIDsDir("")
+	SetServerPIDsDir("", "")
 	if got := currentServerPIDsDir(); got != "" {
 		t.Errorf("empty reset, got %q", got)
 	}
@@ -115,7 +115,7 @@ func TestWriteServerPIDFile_ConcurrentReadersNeverSeePartialJSON(t *testing.T) {
 	dir := t.TempDir()
 	info := ServerPIDInfo{
 		PID:            12345,
-		Owner:          ServerPIDOwnerDaemon,
+		Owner:          "app",
 		OwnerPID:       4321,
 		OwnerStartedAt: time.Date(2026, 4, 20, 9, 59, 0, 0, time.UTC),
 		Agent:          "opencode",
@@ -219,7 +219,7 @@ func TestReadPIDFileUntilStopped_RequiresUpdatedRead(t *testing.T) {
 	path := filepath.Join(dir, "server.json")
 	info := ServerPIDInfo{
 		PID:            12345,
-		Owner:          ServerPIDOwnerDaemon,
+		Owner:          "app",
 		OwnerPID:       4321,
 		OwnerStartedAt: time.Date(2026, 4, 20, 9, 59, 0, 0, time.UTC),
 		Agent:          "opencode",

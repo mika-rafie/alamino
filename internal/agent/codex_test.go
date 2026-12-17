@@ -282,8 +282,8 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens
 	}
 }
 
-// TestCodexAgent_RunCancelsSilentHang pins the 0%-CPU stall the Test step's
-// evidence agent hits: Codex has consumed the prompt, emits no JSONL, and
+// TestCodexAgent_RunCancelsSilentHang pins a 0%-CPU stall seen in real runs:
+// Codex has consumed the prompt, emits no JSONL, and
 // waits. A deadline on the Run context must cancel that wait instead of
 // blocking forever on stdout.
 func TestCodexAgent_RunCancelsSilentHang(t *testing.T) {
@@ -300,7 +300,7 @@ sleep 100
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, err := (&codexAgent{bin: bin}).Run(ctx, RunOpts{Prompt: "gather evidence", CWD: dir})
+	_, err := (&codexAgent{bin: bin}).Run(ctx, RunOpts{Prompt: "do work", CWD: dir})
 	elapsed := time.Since(started)
 	if err == nil {
 		t.Fatal("expected silent hang to fail")
@@ -701,15 +701,14 @@ func TestParseCodexEvents_SkipsMalformedLines(t *testing.T) {
 }
 
 // TestCodexAgent_BuildArgs_SuppressesProjectDocUnderOptOut locks in the codex
-// project-settings contract UNDER the trusted opt-out: codex is told to read
+// project-settings contract under DisableProjectSettings: codex is told to read
 // zero bytes of AGENTS.md (project doc) and to ignore project execpolicy .rules,
-// so a gate agent validating an agent-orchestration repo (firstmate) does not
-// adopt its fleet-captain identity.
+// so an agent working in an agent-orchestration repo does not adopt the
+// identity that repo's instruction files describe.
 //
-// Empirical Codex E2E canary, run manually with codex-cli 0.144: a
-// firstmate-shaped checkout contained AGENTS.md and CLAUDE.md requiring the
-// unique AYE_CAPTAIN_CANARY identity token in every reply if and only if the
-// project instructions governed the agent. Codex ran from that checkout in a
+// Empirical Codex canary, run manually with codex-cli 0.144: a checkout
+// contained AGENTS.md and CLAUDE.md requiring a unique identity token in
+// every reply if and only if the project instructions governed the agent. Codex ran from that checkout in a
 // read-only sandbox. The default invocation's response to "pong" included the
 // token, proving that Codex loaded AGENTS.md and preserving ordinary-repo
 // compatibility. With -c project_doc_max_bytes=0 plus --ignore-rules, the
@@ -717,7 +716,7 @@ func TestParseCodexEvents_SkipsMalformedLines(t *testing.T) {
 // suppressed. Both flags were accepted on exec and resume.
 //
 // A real-Codex canary is excluded from CI because it requires authentication
-// and network access and would be flaky, while the e2e fakeagent cannot model
+// and network access and would be flaky, while cmd/fakeagent cannot model
 // Codex's AGENTS.md loading. The argument-level Codex tests here and Claude
 // tests for --setting-sources user are the CI guarantee that the verified
 // suppression knobs are emitted under the opt-out.

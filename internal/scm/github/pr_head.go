@@ -64,10 +64,9 @@ func (h *Host) VerifyPRHead(ctx context.Context, pr *scm.PR, branch, pushedHead 
 	if live.State != "open" || live.Merged == nil || *live.Merged {
 		return fmt.Errorf("verify PR head: review object is not proven open and unmerged")
 	}
+	// The branch is pushed to the repository itself, so the PR head must live
+	// there too: a same-named branch in another repository is not the push.
 	source := h.repoSlug()
-	if h.forkRepo != "" {
-		source = h.forkRepo
-	}
 	if live.Head.Ref != branch || !strings.EqualFold(live.Head.Repo.FullName, source) || !strings.EqualFold(live.Head.Repo.Owner.Login, repoOwner(source)) {
 		return fmt.Errorf("verify PR head: source repository, owner or branch does not match the push target")
 	}

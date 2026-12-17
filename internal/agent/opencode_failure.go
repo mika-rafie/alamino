@@ -104,9 +104,9 @@ func classifyOpencodeTransient(err error) (string, bool) {
 		// the tools the failed attempt already executed - a second commit, a
 		// second file write, a second posted comment. Nothing in the wire
 		// protocol says which of those were idempotent, so a turn that got
-		// as far as running a tool fails closed and the operator decides.
+		// as far as running a tool fails closed and the user decides.
 		// The failure this retry exists for - a provider blip that kills the
-		// turn before the model acts - is untouched by the gate.
+		// turn before the model acts - is untouched by this check.
 		// Resuming the failed session instead is not a fix: opencode's
 		// message endpoint only appends another user message, so whether the
 		// model re-runs the tool stays its judgement rather than a guarantee.
@@ -140,8 +140,8 @@ func isOpencodeToolPart(partType string) bool {
 // one, and silence is not that proof: the stream is what carries the tool
 // events, so a stream that dies mid-turn can leave a tool already executed,
 // its event undelivered, and the message response that lists it still in
-// flight. Reading that silence as "no tools ran" is the same replay the gate
-// exists to prevent, reached through a timing window.
+// flight. Reading that silence as "no tools ran" is the same replay this
+// check exists to prevent, reached through a timing window.
 type opencodeToolEvidence int
 
 const (
@@ -199,7 +199,7 @@ func opencodeReplayUnsafe(err error) bool {
 		errors.Is(err, errOpencodeToolsAlreadyRan) || errors.Is(err, errOpencodeToolActivityUnknown)
 }
 
-// resolveOpencodeToolEvidence answers the gate's question from what the
+// resolveOpencodeToolEvidence answers "did a tool run" from what the
 // client actually observed of the turn:
 //
 //   - a tool part, on the stream or in the message response, is the fact
@@ -210,9 +210,8 @@ func opencodeReplayUnsafe(err error) bool {
 //     right, because every tool part of the session crossed it;
 //   - a message request that never reached opencode proves the same thing
 //     from the other end - opencode never held this attempt's prompt;
-//   - anything else is UNKNOWN, which is precisely the window this gate had
-//     left open: a stream that died mid-turn and no readable response is the
-//     state in which a tool can have run unrecorded.
+//   - anything else is UNKNOWN: a stream that died mid-turn and no readable
+//     response is the state in which a tool can have run unrecorded.
 func resolveOpencodeToolEvidence(state *opencodeStreamState, mr opencodeMessageResult, streamComplete bool) opencodeToolEvidence {
 	if state != nil && state.toolInvoked {
 		return opencodeToolsRan
@@ -267,7 +266,7 @@ type opencodeMessageResult struct {
 var opencodeEvidenceWait = 10 * time.Second
 
 // pollOpencodeMessage takes the message result only if it has already
-// arrived. On its own this is what left the gate blind: "nothing yet" and "no
+// arrived. On its own this cannot decide a replay: "nothing yet" and "no
 // tool ran" are different answers.
 func pollOpencodeMessage(ch <-chan opencodeMessageResult) opencodeMessageResult {
 	select {
@@ -308,7 +307,7 @@ type opencodeToolActivityFailure struct {
 
 // Unwrap reports the evidence marker alongside the cause, so errors.Is finds
 // both the original failure and the reason it is not being replayed - the
-// same markers the prompt-only structured-output fallback gates on.
+// same markers the prompt-only structured-output fallback checks.
 func (e *opencodeToolActivityFailure) Unwrap() []error {
 	return []error{e.err, e.evidence.marker()}
 }

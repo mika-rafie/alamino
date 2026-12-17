@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,15 +32,14 @@ func (r *recordingAgent) SupportsSessionResume() bool { return r.resumable }
 
 func TestWithSteering_PrependsPreamble(t *testing.T) {
 	inner := &recordingAgent{name: "claude"}
-	evidenceRoot := filepath.Join(t.TempDir(), "evidence")
-	steered := WithSteering(inner, evidenceRoot)
+	steered := WithSteering(inner)
 
 	const userPrompt = "Fix the failing test in foo_test.go"
 	if _, err := steered.Run(context.Background(), RunOpts{Prompt: userPrompt, CWD: "/tmp/wt"}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
-	if !strings.HasPrefix(inner.gotOpts.Prompt, WorktreeSteering(evidenceRoot)) {
+	if !strings.HasPrefix(inner.gotOpts.Prompt, WorktreeSteering()) {
 		t.Errorf("prompt did not start with steering preamble:\n%q", inner.gotOpts.Prompt)
 	}
 	if !strings.HasSuffix(inner.gotOpts.Prompt, userPrompt) {
@@ -56,7 +53,7 @@ func TestWithSteering_PrependsPreamble(t *testing.T) {
 
 func TestWithSteering_PassesThroughNameAndClose(t *testing.T) {
 	inner := &recordingAgent{name: "codex"}
-	steered := WithSteering(inner, t.TempDir())
+	steered := WithSteering(inner)
 
 	if steered.Name() != "codex" {
 		t.Errorf("Name() = %q, want codex", steered.Name())
@@ -71,78 +68,45 @@ func TestWithSteering_PassesThroughNameAndClose(t *testing.T) {
 
 func TestWithSteering_DoesNotDoubleWrap(t *testing.T) {
 	inner := &recordingAgent{name: "pi"}
-	evidenceRoot := t.TempDir()
-	once := WithSteering(inner, evidenceRoot)
-	twice := WithSteering(once, evidenceRoot)
+	once := WithSteering(inner)
+	twice := WithSteering(once)
 
 	const userPrompt = "do the thing"
 	if _, err := twice.Run(context.Background(), RunOpts{Prompt: userPrompt}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
-	if got := strings.Count(inner.gotOpts.Prompt, WorktreeSteering(evidenceRoot)); got != 1 {
+	if got := strings.Count(inner.gotOpts.Prompt, WorktreeSteering()); got != 1 {
 		t.Errorf("steering preamble appeared %d times, want 1:\n%q", got, inner.gotOpts.Prompt)
 	}
 }
 
 func TestWithSteering_ForwardsSessionCapability(t *testing.T) {
-	steered := WithSteering(&recordingAgent{name: "codex", resumable: true}, t.TempDir())
+	steered := WithSteering(&recordingAgent{name: "codex", resumable: true})
 	if !SupportsSessionResume(steered) {
 		t.Fatal("steered resumable agent must remain resumable")
 	}
 }
 
-// TestSteeringNamesTheConfiguredEvidenceRoot pins the preamble to the evidence
-// root its caller supplied. The preamble used to rebuild that path itself from
-// os.TempDir(), independently of the test step that actually creates the
-// directory - two copies of one fact, either of which could move without the
-// other. Asserting that two different roots produce two different preambles is
-// what makes that drift impossible to reintroduce silently.
-func TestSteeringNamesTheConfiguredEvidenceRoot(t *testing.T) {
-	first := filepath.Join(t.TempDir(), "evidence")
-	second := filepath.Join(t.TempDir(), "elsewhere")
-
-	firstPreamble := WorktreeSteering(first)
-	if !strings.Contains(firstPreamble, first) {
-		t.Fatalf("steering preamble does not allow the configured evidence directory %q:\n%s", first, firstPreamble)
+// TestWorktreeSteering_NamesNoOutOfWorktreeWriteLocation pins that the
+// preamble grants no out-of-worktree write location of its own: the only
+// writes it allows outside the worktree are the toolchain's incidental temp
+// and cache files.
+func TestWorktreeSteering_NamesNoOutOfWorktreeWriteLocation(t *testing.T) {
+	preamble := WorktreeSteering()
+	if strings.Contains(preamble, "%!") || strings.Contains(preamble, "%s") {
+		t.Fatalf("steering preamble carries an unfilled placeholder:\n%s", preamble)
 	}
-	if strings.Contains(firstPreamble, os.TempDir()+string(filepath.Separator)+"alamino-evidence") {
-		t.Fatalf("steering preamble still names the legacy shared temp directory:\n%s", firstPreamble)
+	if strings.Contains(preamble, "only allowed out-of-worktree writes") {
+		t.Fatalf("steering preamble still grants a write location outside the worktree:\n%s", preamble)
 	}
-
-	secondPreamble := WorktreeSteering(second)
-	if !strings.Contains(secondPreamble, second) {
-		t.Fatalf("steering preamble ignored the second evidence directory %q:\n%s", second, secondPreamble)
-	}
-	if firstPreamble == secondPreamble {
-		t.Fatal("steering preamble is identical for two different evidence roots; it is not reading the supplied root")
-	}
-}
-
-// TestSteeringPromptsAgentsWithTheSameRootTheRunWritesTo is the drift check
-// between the two consumers of the evidence path: an agent steered for a run
-// must be told about the very directory that run's steps hand it.
-func TestSteeringPromptsAgentsWithTheSameRootTheRunWritesTo(t *testing.T) {
-	evidenceRoot := filepath.Join(t.TempDir(), "evidence")
-	runDir := filepath.Join(evidenceRoot, "run-123")
-
-	inner := &recordingAgent{name: "claude"}
-	steered := WithSteering(inner, evidenceRoot)
-	if _, err := steered.Run(context.Background(), RunOpts{Prompt: "write evidence to " + runDir}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	if !strings.Contains(inner.gotOpts.Prompt, evidenceRoot) {
-		t.Fatalf("agent was never told its evidence root %q:\n%s", evidenceRoot, inner.gotOpts.Prompt)
-	}
-	before, _, ok := strings.Cut(inner.gotOpts.Prompt, "write evidence to")
-	if !ok || !strings.Contains(before, evidenceRoot) {
-		t.Fatalf("steering preamble did not name the evidence root ahead of the task prompt:\n%s", inner.gotOpts.Prompt)
+	if !strings.Contains(preamble, "every other intentional write must stay inside the worktree") {
+		t.Fatalf("steering preamble dropped the write boundary:\n%s", preamble)
 	}
 }
 
 func TestWorktreeSteering_AllowsEphemeralToolchainWrites(t *testing.T) {
-	preamble := WorktreeSteering(t.TempDir())
+	preamble := WorktreeSteering()
 	prompt := strings.ToLower(preamble)
 	for _, want := range []string{"ephemeral", "toolchain", "temp", "cache"} {
 		if !strings.Contains(prompt, want) {
@@ -152,7 +116,7 @@ func TestWorktreeSteering_AllowsEphemeralToolchainWrites(t *testing.T) {
 }
 
 func TestWorktreeSteering_DescribesSoftBoundary(t *testing.T) {
-	preamble := WorktreeSteering(t.TempDir())
+	preamble := WorktreeSteering()
 	prompt := strings.ToLower(preamble)
 	for _, want := range []string{"soft boundary", "prompt steering", "not true enforcement"} {
 		if !strings.Contains(prompt, want) {
@@ -162,16 +126,15 @@ func TestWorktreeSteering_DescribesSoftBoundary(t *testing.T) {
 }
 
 // TestWorktreeSteering_BoundsHostFilesystemSearch pins the host-search boundary
-// added after a Test run spent its whole 30-minute budget on an agent-authored
-// `find / -maxdepth 4` that blocked in a macOS automount at 0% CPU, so no
-// scenario ever ran. The preamble that allows out-of-worktree reads must name
-// whole-root searches as disallowed (including the exact `find /` shape and the
-// `mdfind /` spotlight variant), keep bounded worktree/evidence/repo-local reads
-// allowed, and spell out a missing-tool fallback that stays role-neutral: only
-// the Test step has scenarios and an "untested" state, so the shared preamble
-// asks the role to report the missing tool in its own normal result.
+// added after an agent-authored `find / -maxdepth 4` blocked in a macOS
+// automount at 0% CPU until the run's time limit expired. The preamble that
+// allows out-of-worktree reads must name whole-root searches as disallowed
+// (including the exact `find /` shape and the `mdfind /` spotlight variant),
+// keep bounded worktree and repo-local reads allowed, and spell out a
+// missing-tool fallback that suits any role: report the missing tool in the
+// role's own normal result.
 func TestWorktreeSteering_BoundsHostFilesystemSearch(t *testing.T) {
-	preamble := WorktreeSteering(filepath.Join(t.TempDir(), "evidence"))
+	preamble := WorktreeSteering()
 	normalized := strings.Join(strings.Fields(preamble), " ")
 	for _, want := range []string{
 		"Do not search the host filesystem",
@@ -179,7 +142,7 @@ func TestWorktreeSteering_BoundsHostFilesystemSearch(t *testing.T) {
 		"never hunt the machine for an installed tool",
 		"does not make a whole-root search bounded",
 		"Bounded searches inside the worktree",
-		"external evidence path a prompt explicitly names",
+		"external path a prompt explicitly names",
 		"repository-local path you were given remain fine",
 		"not on PATH and no repository-local path is supplied",
 		"report the missing tool and the work it blocked in your normal result",
@@ -191,36 +154,30 @@ func TestWorktreeSteering_BoundsHostFilesystemSearch(t *testing.T) {
 			t.Errorf("steering preamble missing host-search boundary %q:\n%s", want, preamble)
 		}
 	}
-	// The shared fallback must not claim a scenario/untested shape that only the
-	// Test step's schema supports; the Test prompt owns that wording.
-	if strings.Contains(normalized, "untested") || strings.Contains(normalized, "scenario") {
-		t.Errorf("shared steering fallback is not role-neutral (mentions scenario/untested):\n%s", preamble)
-	}
-	// The pre-existing read allowance must survive: this narrows an unbounded
-	// host search, it does not ban reading outside the worktree.
+	// The read allowance must survive: this narrows an unbounded host search,
+	// it does not ban reading outside the worktree.
 	if !strings.Contains(preamble, "You may read files outside the worktree and run read-only commands") {
 		t.Errorf("steering preamble dropped the out-of-worktree read allowance:\n%s", preamble)
 	}
 }
 
-// TestWithSteering_EveryAgentOnlyAddsNewCommits pins the append-only commit rule
-// (issue #642): a fix agent that amended or squashed a commit left HEAD off the
-// pipeline's recorded head, so the next step's continuity check refused the run
-// with no way back. Every pipeline agent is wrapped by WithSteering, so the rule
-// must reach the prompt the agent actually receives, including the case that
-// stranded a real run (a finding asking to change a commit message) and the one
-// exception a step's own prompt grants (running or continuing a rebase or merge).
+// TestWithSteering_EveryAgentOnlyAddsNewCommits pins the append-only commit
+// rule (no-mistakes issue #642): an agent that amends or squashes a commit moves the
+// branch off the commit its caller last saw. The rule must reach the prompt
+// the agent actually receives, including the case of an instruction asking to
+// change a commit message and the one exception a prompt can grant (running
+// or continuing a rebase or merge).
 func TestWithSteering_EveryAgentOnlyAddsNewCommits(t *testing.T) {
 	inner := &recordingAgent{name: "claude"}
-	steered := WithSteering(inner, filepath.Join(t.TempDir(), "evidence"))
-	if _, err := steered.Run(context.Background(), RunOpts{Prompt: "Fix the review findings."}); err != nil {
+	steered := WithSteering(inner)
+	if _, err := steered.Run(context.Background(), RunOpts{Prompt: "Fix the failing test."}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	normalized := strings.Join(strings.Fields(inner.gotOpts.Prompt), " ")
 	for _, want := range []string{
 		"Only add new commits on top of the current HEAD",
 		"Never amend, squash, reword, reorder, drop, or reset an existing commit",
-		"even when a finding or instruction asks you to change a commit message",
+		"even when an instruction asks you to change a commit message",
 		"report that you left history unchanged",
 		"unless your prompt explicitly asks you to run or continue a rebase or merge",
 	} {

@@ -8,9 +8,8 @@ import (
 )
 
 // fixtureDir returns the agent's fixture directory if FAKEAGENT_FIXTURE
-// is set, e.g.
-// FAKEAGENT_FIXTURE=internal/e2e/fixtures + agent=claude →
-// internal/e2e/fixtures/claude. Returns "" if no fixture is configured.
+// is set, e.g. FAKEAGENT_FIXTURE=cmd/fakeagent/fixtures + agent=claude gives
+// cmd/fakeagent/fixtures/claude. Returns "" if no fixture is configured.
 func fixtureDir(agent string) string {
 	root := os.Getenv("FAKEAGENT_FIXTURE")
 	if root == "" {

@@ -52,8 +52,8 @@ func TestCommitIdentityAgentEnvironmentPreservesRepositoryIdentity(t *testing.T)
 	identityAgentGit(t, nested, "config", "user.email", "fixture@example.test")
 	identityAgentGit(t, nested, "config", "commit.gpgsign", "false")
 	for _, role := range []string{"AUTHOR", "COMMITTER"} {
-		t.Setenv("GIT_"+role+"_NAME", "Daemon")
-		t.Setenv("GIT_"+role+"_EMAIL", "daemon@example.test")
+		t.Setenv("GIT_"+role+"_NAME", "Ambient")
+		t.Setenv("GIT_"+role+"_EMAIL", "ambient@example.test")
 		t.Setenv("GIT_"+role+"_DATE", "2000-01-01T00:00:00Z")
 	}
 	overlay := runenv.Overlay{Set: map[string]string{
@@ -61,12 +61,12 @@ func TestCommitIdentityAgentEnvironmentPreservesRepositoryIdentity(t *testing.T)
 	}}
 	t.Setenv("GIT_CONFIG_COUNT", "3")
 	t.Setenv("GIT_CONFIG_KEY_0", "author.name")
-	t.Setenv("GIT_CONFIG_VALUE_0", "Daemon Config Author")
+	t.Setenv("GIT_CONFIG_VALUE_0", "Ambient Config Author")
 	t.Setenv("GIT_CONFIG_KEY_1", "author.email")
-	t.Setenv("GIT_CONFIG_VALUE_1", "daemon-config@example.test")
+	t.Setenv("GIT_CONFIG_VALUE_1", "ambient-config@example.test")
 	t.Setenv("GIT_CONFIG_KEY_2", "test.retained")
 	t.Setenv("GIT_CONFIG_VALUE_2", "count value")
-	t.Setenv("GIT_CONFIG_PARAMETERS", "'committer.name'='Daemon Config Committer' 'committer.email=daemon-config@example.test' 'test.parameter'='O'\\''Brien = value'")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'committer.name'='Ambient Config Committer' 'committer.email=ambient-config@example.test' 'test.parameter'='O'\\''Brien = value'")
 	for target, want := range map[string]string{
 		dir:    "Submitting Author <author@example.test> | Submitting Committer <committer@example.test>",
 		nested: "Fixture <fixture@example.test> | Fixture <fixture@example.test>",
@@ -87,7 +87,7 @@ func TestCommitIdentityAgentEnvironmentPreservesRepositoryIdentity(t *testing.T)
 			t.Errorf("%s identity = %q, want %q", target, got, want)
 		}
 		if got := identityAgentGit(t, target, "show", "-s", "--format=%at %ct"); got == "946684800 946684800" {
-			t.Error("agent inherited daemon commit dates")
+			t.Error("agent inherited ambient commit dates")
 		}
 		for _, key := range []string{"test.retained", "test.parameter"} {
 			read := exec.Command("git", "config", "--get", key)
@@ -106,8 +106,8 @@ func TestCommitIdentityInheritedIncludeCannotOverrideRun(t *testing.T) {
 	if err := git.CopyLocalUserIdentity(context.Background(), dir, identity); err != nil {
 		t.Fatal(err)
 	}
-	included := filepath.Join(t.TempDir(), "daemon-config")
-	if err := os.WriteFile(included, []byte("[author]\nname = Included Daemon\nemail = included@example.test\n[committer]\nname = Included Daemon\nemail = included@example.test\n"), 0o600); err != nil {
+	included := filepath.Join(t.TempDir(), "ambient-config")
+	if err := os.WriteFile(included, []byte("[author]\nname = Included Ambient\nemail = included@example.test\n[committer]\nname = Included Ambient\nemail = included@example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_CONFIG_COUNT", "1")

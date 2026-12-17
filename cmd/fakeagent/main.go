@@ -1,15 +1,20 @@
 // fakeagent is a deterministic stand-in for the real Claude, Codex, Grok,
-// OpenCode, Pi, and Antigravity CLIs used by alamino's e2e tests. One binary is
-// compiled and then symlinked under each agent's dispatch name; Antigravity
-// is linked as both `antigravity` and its probed binary name `agy`.
-// argv[0]'s basename selects which wire protocol to speak.
+// OpenCode, Pi, and Antigravity CLIs, and for `gh`, for tests that must not
+// reach a real agent or github.com. One binary is compiled and then symlinked
+// (or copied) under each dispatch name; Antigravity is linked as both
+// `antigravity` and its probed binary name `agy`. argv[0]'s basename selects
+// which wire protocol to speak.
 //
-// All invocations are appended to $FAKEAGENT_LOG (one JSON object per line)
-// so tests can assert on exactly which prompts the pipeline issued.
+// All agent invocations are appended to $FAKEAGENT_LOG (one JSON object per
+// line) so tests can assert on exactly which prompts were issued.
 //
 // Behaviour is driven by $FAKEAGENT_SCENARIO (a YAML file). When unset the
-// agent returns an "all clean" canned response that satisfies every schema
-// alamino asks of it.
+// agent changes nothing and answers "done" (see defaultScenario).
+//
+// With $FAKEAGENT_FIXTURE set to a fixture root (the recordings checked in
+// under cmd/fakeagent/fixtures), claude, codex, antigravity and opencode
+// replay a recorded real wire envelope with the scenario's content spliced
+// in, instead of a synthetic one.
 package main
 
 import (
@@ -18,11 +23,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mika-rafie/alamino/internal/scm/plugin/fakeplugin"
 )
 
 func main() {
@@ -54,22 +56,17 @@ func run(argv []string) int {
 		return runOpencode(args, scenario)
 	case "gh":
 		return runGhStub(args)
-	case "tea":
-		return runTeaStub(args)
-	case fakeplugin.ExecutableName:
-		// The reference provider plugin, configured through the global
-		// provider_plugins block by internal/e2e/provider_plugin_test.go.
-		return fakeplugin.Main(args, os.Stdin, os.Stdout, os.Getenv(fakeplugin.EnvState), os.Getenv(fakeplugin.EnvLog))
 	default:
 		fmt.Fprintf(os.Stderr, "fakeagent: invoked under unknown name %q (argv[0]=%q)\n", name, argv[0])
 		return 2
 	}
 }
 
-// runGhStub shadows any system-installed gh during e2e so a stray PR/CI
-// step can never reach github.com. It fails closed: `gh auth status`
-// returns non-zero (so SCM detection treats GitHub as unauthenticated)
-// and any other subcommand prints a clear error.
+// runGhStub shadows any system-installed gh in tests so a stray call can
+// never reach github.com. With no $FAKEAGENT_GH_MODE it fails closed:
+// `gh auth status` returns non-zero (so the caller sees GitHub as
+// unauthenticated) and any other subcommand prints a clear error. The
+// fork-pr and stateful-pr modes answer the pull request commands instead.
 func runGhStub(args []string) int {
 	switch os.Getenv("FAKEAGENT_GH_MODE") {
 	case "fork-pr":
@@ -78,10 +75,10 @@ func runGhStub(args []string) int {
 		return runGhStatefulPRStub(args)
 	}
 	if len(args) >= 2 && args[0] == "auth" && args[1] == "status" {
-		fmt.Fprintln(os.Stderr, "fakeagent gh: not authenticated (e2e stub)")
+		fmt.Fprintln(os.Stderr, "fakeagent gh: not authenticated (test stub)")
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, "fakeagent gh: subcommand not implemented in e2e stub: %v\n", args)
+	fmt.Fprintf(os.Stderr, "fakeagent gh: subcommand not implemented in test stub: %v\n", args)
 	return 1
 }
 
@@ -187,88 +184,6 @@ func recordGhStubInvocation(args []string) {
 	if hasArgValue(args, "--body-file", "-") {
 		body, _ := io.ReadAll(os.Stdin)
 		inv.Body = string(body)
-	}
-	_ = json.NewEncoder(f).Encode(inv)
-}
-
-// runTeaStub shadows any system-installed tea during the Gitea provider e2e
-// journey. It is a stateless canned-response stub, mirroring
-// runGhForkPRStub: `pulls list` always reports no existing PR (so the PR
-// step exercises CreatePR), `pulls create` fabricates a plausible PR URL
-// from its own human-readable output (real tea has no --output json on
-// create; the pipeline's CreatePR falls back to scanning that output because
-// this stub's stateless `pulls list` can never re-find the PR it just
-// created), and `pulls <idx>` (view) reports the PR as already merged so the
-// CI step's GetPRState short-circuits on the first poll without needing to
-// model Gitea Actions runs at all.
-func runTeaStub(args []string) int {
-	recordTeaStubInvocation(args)
-
-	if len(args) >= 1 && args[0] == "api" && args[len(args)-1] == "/user" {
-		fmt.Println(`{"login":"e2e-tea-user"}`)
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "pulls" && args[1] == "list" {
-		fmt.Println("[]")
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "pulls" && args[1] == "create" {
-		repo := argAfter(args, "--repo")
-		if repo == "" {
-			repo = "owner/repo"
-		}
-		host := os.Getenv("FAKEAGENT_TEA_HOST")
-		if host == "" {
-			host = "gitea.example.com"
-		}
-		fmt.Printf("  # #99 stub PR (open)\n\n  http://%s/%s/pulls/99\n", host, strings.TrimSuffix(repo, ".git"))
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "pulls" && args[1] == "edit" {
-		fmt.Println("updated")
-		return 0
-	}
-	if len(args) >= 2 && args[0] == "pulls" {
-		// `tea pulls <idx> --output json` (view a single PR by index). Merged
-		// on the first poll so the CI step's GetPRState exits without needing
-		// to model Gitea Actions runs.
-		if _, err := strconv.Atoi(args[1]); err == nil {
-			fmt.Println(`{"index":99,"state":"closed","hasMerged":true,"head":"","base":"main"}`)
-			return 0
-		}
-	}
-
-	fmt.Fprintf(os.Stderr, "fakeagent tea: subcommand not implemented in e2e stub: %v\n", args)
-	return 1
-}
-
-type teaStubInvocation struct {
-	Time  string   `json:"time"`
-	Args  []string `json:"args"`
-	Repo  string   `json:"repo,omitempty"`
-	Login string   `json:"login,omitempty"`
-	Head  string   `json:"head,omitempty"`
-	Base  string   `json:"base,omitempty"`
-}
-
-func recordTeaStubInvocation(args []string) {
-	logPath := os.Getenv("FAKEAGENT_TEA_LOG")
-	if logPath == "" {
-		return
-	}
-	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	inv := teaStubInvocation{
-		Time:  time.Now().Format(time.RFC3339Nano),
-		Args:  append([]string(nil), args...),
-		Repo:  argAfter(args, "--repo"),
-		Login: argAfter(args, "--login"),
-		Head:  argAfter(args, "--head"),
-		Base:  argAfter(args, "--base"),
 	}
 	_ = json.NewEncoder(f).Encode(inv)
 }

@@ -23,6 +23,7 @@ func Redact(raw string) string {
 	return parsed.String()
 }
 
+// RedactText applies Redact to every http(s) URL found in text.
 func RedactText(text string) string {
 	return httpURLPattern.ReplaceAllStringFunc(text, Redact)
 }

@@ -30,11 +30,11 @@ func IsZeroSHA(sha string) bool {
 // Run executes a git command in the given directory and returns trimmed stdout.
 // Returns an error that includes the command and stderr on failure.
 //
-// When dir is itself a bare repository (a gate repo), the repo is named
-// explicitly via --git-dir instead of relying on cwd-based discovery, which
+// When dir is itself a bare repository, the repo is named explicitly via
+// --git-dir instead of relying on cwd-based discovery, which
 // safe.bareRepository=explicit forbids. Agent harnesses (e.g. Claude Code)
-// and hardened CI inject that setting, so gate operations must never depend
-// on discovering a bare repo from the working directory (issue #362).
+// and hardened CI inject that setting, so operations on a bare repository
+// must never depend on discovering it from the working directory (no-mistakes issue #362).
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := RunRaw(ctx, dir, args...)
 	return strings.TrimSpace(string(out)), err
@@ -55,9 +55,9 @@ func RunWithInput(ctx context.Context, dir, input string, args ...string) (strin
 }
 
 // RunBare executes Git against exactly bareDir. Unlike Run, it never falls
-// back to cwd-based repository discovery when bareDir is malformed. Gate
-// recovery uses this after structural validation so an invalid directory under
-// ALAMINO_HOME cannot discover or mutate an ancestor worktree.
+// back to cwd-based repository discovery when bareDir is malformed, so a
+// directory that is not a repository cannot make Git discover or mutate an
+// ancestor worktree.
 func RunBare(ctx context.Context, bareDir string, args ...string) (string, error) {
 	if bareDir == "" {
 		return "", fmt.Errorf("bare git directory is empty")
@@ -173,8 +173,8 @@ func ValidateBareRepository(ctx context.Context, bareDir string) error {
 }
 
 // LooksLikeBareRepository performs the non-mutating structural half of bare
-// repository validation. Call ValidateBareRepository before mutating an
-// unstamped directory discovered from the filesystem.
+// repository validation. Call ValidateBareRepository before mutating a
+// directory discovered from the filesystem.
 func LooksLikeBareRepository(dir string) bool {
 	return isBareGitDir(dir)
 }
@@ -352,8 +352,7 @@ func FindGitRoot(path string) (string, error) {
 //     the git common dir lives under the superproject's .git/modules/...
 //     and is detached from its working tree. Git writes core.worktree
 //     when it absorbs a submodule, pointing at the working tree whose
-//     remote.origin.url is the submodule's own origin (which is what
-//     callers like init and eject need).
+//     remote.origin.url is the submodule's own origin.
 //  3. Exotic GIT_DIR layouts without a core.worktree: fall back to
 //     `git rev-parse --show-toplevel` from the original path, the same
 //     answer FindGitRoot returns.
@@ -362,7 +361,7 @@ func FindGitRoot(path string) (string, error) {
 // when possible so callers can compare it against other symlink-resolved
 // paths (notably on macOS, where /tmp and /private/tmp refer to the same
 // directory). Symlink resolution failures fall back to the unresolved
-// path, matching the historical behavior.
+// path.
 func FindMainRepoRoot(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -523,7 +522,7 @@ func IsDetachedHEAD(ctx context.Context, dir string) (bool, error) {
 	winproc.Harden(cmd)
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
-			// Exit 1 means HEAD is not a symbolic ref — detached.
+			// Exit 1 means HEAD is not a symbolic ref - detached.
 			if ee.ExitCode() == 1 {
 				return true, nil
 			}
@@ -563,6 +562,8 @@ func FetchRemoteBranch(ctx context.Context, dir, remote, branch string) error {
 	return err
 }
 
+// FetchRemoteBranchToRef fetches a single branch into localRef with a
+// force-update refspec.
 func FetchRemoteBranchToRef(ctx context.Context, dir, remote, branch, localRef string) error {
 	refspec := fmt.Sprintf("+refs/heads/%s:%s", branch, localRef)
 	_, err := Run(ctx, dir, "fetch", "--no-tags", remote, refspec)
@@ -609,36 +610,21 @@ func Push(ctx context.Context, dir, remote, ref, expectedSHA string, forceWithLe
 // PushCommit pushes one immutable commit object to a remote ref. Unlike Push,
 // a concurrent worktree HEAD move cannot change the source selected by git.
 func PushCommit(ctx context.Context, dir, remote, commitSHA, ref, expectedSHA string, forceWithLease bool) error {
-	return pushSourceWithOptions(ctx, dir, remote, commitSHA, ref, expectedSHA, forceWithLease, nil, false)
+	return pushSourceWithOptions(ctx, dir, remote, commitSHA, ref, expectedSHA, forceWithLease, nil)
 }
 
-// PushCommitWithOptions pushes an immutable commit with hook-visible options.
-// It keeps proof launch identity attached to the commit sampled before pushing.
+// PushCommitWithOptions is PushCommit with push options (`git push -o`), which
+// the receiving side's hooks can read.
 func PushCommitWithOptions(ctx context.Context, dir, remote, commitSHA, ref, expectedSHA string, forceWithLease bool, pushOptions []string) error {
-	return pushSourceWithOptions(ctx, dir, remote, commitSHA, ref, expectedSHA, forceWithLease, pushOptions, false)
-}
-
-// PushCommitWithOptionsSkippingHooks is PushCommitWithOptions for an internal
-// control-plane push that must not invoke the repository's pre-push hook. Use
-// it only for a local alamino gate trigger; delivery pushes keep the
-// repository hook.
-func PushCommitWithOptionsSkippingHooks(ctx context.Context, dir, remote, commitSHA, ref, expectedSHA string, forceWithLease bool, pushOptions []string) error {
-	return pushSourceWithOptions(ctx, dir, remote, commitSHA, ref, expectedSHA, forceWithLease, pushOptions, true)
+	return pushSourceWithOptions(ctx, dir, remote, commitSHA, ref, expectedSHA, forceWithLease, pushOptions)
 }
 
 // PushWithOptions pushes HEAD to a remote with per-push options.
 func PushWithOptions(ctx context.Context, dir, remote, ref, expectedSHA string, forceWithLease bool, pushOptions []string) error {
-	return pushSourceWithOptions(ctx, dir, remote, "HEAD", ref, expectedSHA, forceWithLease, pushOptions, false)
+	return pushSourceWithOptions(ctx, dir, remote, "HEAD", ref, expectedSHA, forceWithLease, pushOptions)
 }
 
-// PushWithOptionsSkippingHooks is PushWithOptions for an internal control-plane
-// push that must not invoke the repository's pre-push hook. Use it only for a
-// local alamino gate trigger; delivery pushes keep the repository hook.
-func PushWithOptionsSkippingHooks(ctx context.Context, dir, remote, ref, expectedSHA string, forceWithLease bool, pushOptions []string) error {
-	return pushSourceWithOptions(ctx, dir, remote, "HEAD", ref, expectedSHA, forceWithLease, pushOptions, true)
-}
-
-func pushSourceWithOptions(ctx context.Context, dir, remote, source, ref, expectedSHA string, forceWithLease bool, pushOptions []string, skipHooks bool) error {
+func pushSourceWithOptions(ctx context.Context, dir, remote, source, ref, expectedSHA string, forceWithLease bool, pushOptions []string) error {
 	// On an up-to-date push, send-pack sends no ref update but still writes the
 	// push options and a closing flush; receive-pack exits on the empty update
 	// list without reading them, so that write can kill git with SIGPIPE. Git
@@ -648,9 +634,6 @@ func pushSourceWithOptions(ctx context.Context, dir, remote, source, ref, expect
 		return nil
 	}
 	args := []string{"push"}
-	if skipHooks {
-		args = append(args, "--no-verify")
-	}
 	for _, option := range pushOptions {
 		args = append(args, "-o", option)
 	}
@@ -758,16 +741,19 @@ func CommitAll(ctx context.Context, dir, message string) error {
 	return err
 }
 
-// The write into dstDir uses per-worktree scope when
-// the repository has worktree config enabled. dstDir is typically a linked
-// worktree of the shared gate bare repo, where an unscoped `git config --local`
-// write lands in the bare's shared config and takes <bare>/config.lock. Two
-// runs starting concurrently on different branches of the same repo then race
-// on that single lock and one fails with "could not lock config file ...
-// config: File exists". Writing per-worktree puts each run's identity in its own
-// <bare>/worktrees/<id>/config.worktree, so concurrent startups never contend.
-// Resolve the config file directly: `git config --worktree` enumerates sibling
-// worktrees and can fail while another run removes its Git metadata.
+// CopyLocalUserIdentity writes identity into the Git config of dstDir as
+// user.*, author.* and committer.*.
+//
+// The write uses per-worktree scope when the repository has worktree config
+// enabled (see IsolateHooksPath). dstDir is typically a linked worktree of a
+// shared bare repository, where an unscoped `git config --local` write lands
+// in the bare repository's shared config and takes <bare>/config.lock. Two
+// writers starting at the same time in different worktrees of that repository
+// then race on that single lock and one fails with "could not lock config
+// file ... config: File exists". Writing per-worktree puts each identity in
+// its own <bare>/worktrees/<id>/config.worktree, so they never contend.
+// The config file is resolved directly: `git config --worktree` enumerates
+// sibling worktrees and can fail while one of them is being removed.
 func CopyLocalUserIdentity(ctx context.Context, dstDir string, identity CommitIdentity) error {
 	if err := identity.Validate(); err != nil {
 		return err
@@ -813,8 +799,8 @@ func WorktreeRemove(ctx context.Context, repoDir, wtPath string) error {
 // ResolveRef returns the commit SHA that ref resolves to via
 // `git rev-parse --verify <ref>^{commit}`. Use it to pin an exact commit
 // (e.g. the default-branch tip just fetched) before reading a file from it,
-// so a shared-ref worktree cannot serve a stale remote-tracking ref. Returns
-// an error if the ref does not resolve to a commit.
+// so a later move of the ref cannot change what is read. Returns an error if
+// the ref does not resolve to a commit.
 func ResolveRef(ctx context.Context, dir, ref string) (string, error) {
 	out, err := Run(ctx, dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
@@ -823,6 +809,8 @@ func ResolveRef(ctx context.Context, dir, ref string) (string, error) {
 	return out, nil
 }
 
+// DirectRefTarget returns the object ref points at and whether ref exists. A
+// symbolic ref is an error, so the caller never follows one by accident.
 func DirectRefTarget(ctx context.Context, dir, ref string) (string, bool, error) {
 	target, err := Run(ctx, dir, "symbolic-ref", "--quiet", "--no-recurse", ref)
 	if err == nil {
@@ -852,6 +840,8 @@ func DirectRefTarget(ctx context.Context, dir, ref string) (string, bool, error)
 	return "", false, nil
 }
 
+// ExactRefTarget returns the object the ref with exactly this name points at
+// and whether such a ref exists. It never matches a ref by prefix.
 func ExactRefTarget(ctx context.Context, dir, ref string) (string, bool, error) {
 	out, err := Run(ctx, dir, "for-each-ref", "--format=%(refname) %(objectname)", ref)
 	if err != nil {

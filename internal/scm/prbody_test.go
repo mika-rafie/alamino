@@ -5,16 +5,19 @@ import (
 	"testing"
 )
 
-func TestMaxPRBodyChars(t *testing.T) {
+func TestClampPRBodyKeepsABodyGitHubAccepts(t *testing.T) {
 	t.Parallel()
 
-	if got := MaxPRBodyChars(ProviderAzureDevOps); got != 4000 {
-		t.Fatalf("MaxPRBodyChars(azuredevops) = %d, want 4000", got)
+	fits := strings.Repeat("a", MaxPRBodyChars)
+	if got := ClampPRBody(fits, MaxPRBodyChars); got != fits {
+		t.Fatalf("a body of exactly %d characters was changed", MaxPRBodyChars)
 	}
-	for _, p := range []Provider{ProviderGitHub, ProviderGitLab, ProviderBitbucket, ProviderOrigin, ProviderUnknown} {
-		if got := MaxPRBodyChars(p); got != 0 {
-			t.Fatalf("MaxPRBodyChars(%s) = %d, want 0 (unlimited)", p, got)
-		}
+	clamped := ClampPRBody(fits+"b", MaxPRBodyChars)
+	if got := PRBodyLen(clamped); got > MaxPRBodyChars {
+		t.Fatalf("clamped body has %d characters, want at most %d", got, MaxPRBodyChars)
+	}
+	if !strings.HasSuffix(clamped, prBodyTruncationMarker) {
+		t.Fatalf("a cut body must end with the truncation marker")
 	}
 }
 
@@ -24,7 +27,7 @@ func TestPRBodyLenCountsUTF16Units(t *testing.T) {
 	if got := PRBodyLen("abc"); got != 3 {
 		t.Fatalf("PRBodyLen(ascii) = %d, want 3", got)
 	}
-	// A non-BMP rune is two UTF-16 code units, matching Azure's .NET measure.
+	// A non-BMP rune is two UTF-16 code units.
 	if got := PRBodyLen("😀"); got != 2 {
 		t.Fatalf("PRBodyLen(emoji) = %d, want 2", got)
 	}

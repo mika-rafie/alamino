@@ -13,7 +13,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/types"
 )
 
-func TestGitSafeEnvAppliesRunOverlayBeforeGateEnvironment(t *testing.T) {
+func TestGitSafeEnvAppliesRunOverlayBeforeManagedEnvironment(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ambient-token")
 	env := gitSafeEnvWithOverlay("/work/dir", runenv.Overlay{
 		Set:   map[string]string{"GH_CONFIG_DIR": "/profiles/personal"},
@@ -26,9 +26,6 @@ func TestGitSafeEnvAppliesRunOverlayBeforeGateEnvironment(t *testing.T) {
 	}
 	if got := resolved["GH_CONFIG_DIR"]; got != "/profiles/personal" {
 		t.Fatalf("GH_CONFIG_DIR = %q, want /profiles/personal", got)
-	}
-	if got := resolved[GateRoleEnvVar]; got != "1" {
-		t.Fatalf("%s = %q, want 1", GateRoleEnvVar, got)
 	}
 	if got := resolved[CompactAdviserDisableEnvVar]; got != "1" {
 		t.Fatalf("%s = %q, want 1", CompactAdviserDisableEnvVar, got)
@@ -83,17 +80,10 @@ func TestGitSafeEnv_CouplesPWDToWorkdir(t *testing.T) {
 	}
 }
 
-// TestGitSafeEnv_StampsGateRoleMarker locks in the ambient-authority containment
-// marker: every spawned gate agent must carry ALAMINO_GATE=1 so a
-// cooperating orchestration harness in the target repo can recognize the gate
-// agent and refuse to let it drive the fleet. If this regresses, a gate agent
-// validating a firstmate-shaped repo becomes indistinguishable from a real
-// fleet operator.
-func TestGitSafeEnv_StampsGateRoleMarker(t *testing.T) {
+// TestGitSafeEnv_DisablesCompactAdviser pins the flag every spawned agent
+// carries so the compact-adviser plugin stays inert in a headless run.
+func TestGitSafeEnv_DisablesCompactAdviser(t *testing.T) {
 	resolved := resolveAgentEnv(gitSafeEnv("/work/dir"))
-	if resolved[GateRoleEnvVar] != "1" {
-		t.Errorf("%s = %q, want \"1\"", GateRoleEnvVar, resolved[GateRoleEnvVar])
-	}
 	if resolved[CompactAdviserDisableEnvVar] != "1" {
 		t.Errorf("%s = %q, want \"1\"", CompactAdviserDisableEnvVar, resolved[CompactAdviserDisableEnvVar])
 	}
@@ -102,8 +92,7 @@ func TestGitSafeEnv_StampsGateRoleMarker(t *testing.T) {
 func TestGitSafeEnvIsObservedBySpawnedProcess(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestAgentEnvProbe$")
 	cmd.Env = gitSafeEnv(t.TempDir(), []string{
-		"ALAMINO_HOME=/isolated/eval",
-		GateRoleEnvVar + "=0",
+		"ALAMINO_HOME=/isolated/home",
 		CompactAdviserDisableEnvVar + "=0",
 		"ALAMINO_TEST_ENV_PROBE=1",
 	})
@@ -111,21 +100,19 @@ func TestGitSafeEnvIsObservedBySpawnedProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run environment probe: %v", err)
 	}
-	if got := string(output); !strings.HasPrefix(got, "/isolated/eval|1|1") {
-		t.Fatalf("spawned environment = %q, want isolated home, gate marker, and compact-adviser disable", got)
+	if got := string(output); !strings.HasPrefix(got, "/isolated/home|1") {
+		t.Fatalf("spawned environment = %q, want isolated home and compact-adviser disable", got)
 	}
 }
 
-// TestEverySupportedAdapterCarriesTheRunOverlayAndGateMarker executes the
-// environment every adapter NewWithOptions can build. Native one-shot adapters
-// spawn their command directly, OpenCode and Rovo Dev hand the same overlay to
-// the shared managed-server launcher, and Cursor plus arbitrary ACP targets go
-// through acpx - so the containment marker, compact-adviser disable flag, and
-// the run-scoped forge overlay are asserted per adapter rather than trusted
-// to stay in sync.
-func TestEverySupportedAdapterCarriesTheRunOverlayAndGateMarker(t *testing.T) {
+// TestEverySupportedAdapterCarriesTheRunOverlay executes the environment every
+// adapter NewWithOptions can build. Native one-shot adapters spawn their
+// command directly, OpenCode and Rovo Dev hand the same overlay to the shared
+// managed-server launcher, and Cursor plus arbitrary ACP targets go through
+// acpx - so the compact-adviser disable flag and the run-scoped overlay are
+// asserted per adapter rather than trusted to stay in sync.
+func TestEverySupportedAdapterCarriesTheRunOverlay(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ambient-must-not-leak")
-	t.Setenv(GateRoleEnvVar, "0")
 	t.Setenv(CompactAdviserDisableEnvVar, "0")
 
 	overlay := runenv.Overlay{
@@ -166,16 +153,12 @@ func TestEverySupportedAdapterCarriesTheRunOverlayAndGateMarker(t *testing.T) {
 			if _, leaked := resolved["GH_TOKEN"]; leaked {
 				t.Error("ambient GH_TOKEN survived into the agent environment")
 			}
-			if got := resolved[GateRoleEnvVar]; got != "1" {
-				t.Errorf("%s = %q, want \"1\"", GateRoleEnvVar, got)
-			}
 			if got := resolved[CompactAdviserDisableEnvVar]; got != "1" {
 				t.Errorf("%s = %q, want \"1\"", CompactAdviserDisableEnvVar, got)
 			}
 
 			// The managed-server route reaches its child through this overlay;
-			// TestStartServerWithPortAppliesForgeEnvironment spawns the process
-			// that observes it.
+			// the managed-server tests spawn the process that observes it.
 			handed := scoped.overlay()
 			if got := handed.Set["GH_CONFIG_DIR"]; got != "/profiles/personal" {
 				t.Errorf("overlay handed to the managed-server launcher set GH_CONFIG_DIR=%q", got)
@@ -189,9 +172,9 @@ func TestEverySupportedAdapterCarriesTheRunOverlayAndGateMarker(t *testing.T) {
 
 // TestGitSafeEnvIsTheEmptyOverlayCase pins the free helper as exactly the
 // zero-overlay spelling of the overlay-aware one, so a caller that has no
-// run-scoped forge context cannot drift onto a different environment policy.
+// run-scoped overlay cannot drift onto a different environment policy.
 func TestGitSafeEnvIsTheEmptyOverlayCase(t *testing.T) {
-	extra := []string{"ALAMINO_HOME=/isolated/eval"}
+	extra := []string{"ALAMINO_HOME=/isolated/home"}
 	plain := gitSafeEnv("/work/dir", extra)
 	overlaid := gitSafeEnvWithOverlay("/work/dir", runenv.Overlay{}, extra)
 
@@ -199,14 +182,11 @@ func TestGitSafeEnvIsTheEmptyOverlayCase(t *testing.T) {
 		t.Fatalf("gitSafeEnv = %v, want the empty-overlay result %v", plain, overlaid)
 	}
 	resolved := resolveAgentEnv(plain)
-	if resolved[GateRoleEnvVar] != "1" {
-		t.Errorf("%s = %q, want \"1\"", GateRoleEnvVar, resolved[GateRoleEnvVar])
-	}
 	if resolved[CompactAdviserDisableEnvVar] != "1" {
 		t.Errorf("%s = %q, want \"1\"", CompactAdviserDisableEnvVar, resolved[CompactAdviserDisableEnvVar])
 	}
-	if resolved["ALAMINO_HOME"] != "/isolated/eval" {
-		t.Errorf("ALAMINO_HOME = %q, want /isolated/eval", resolved["ALAMINO_HOME"])
+	if resolved["ALAMINO_HOME"] != "/isolated/home" {
+		t.Errorf("ALAMINO_HOME = %q, want /isolated/home", resolved["ALAMINO_HOME"])
 	}
 }
 
@@ -214,25 +194,13 @@ func TestAgentEnvProbe(t *testing.T) {
 	if os.Getenv("ALAMINO_TEST_ENV_PROBE") != "1" {
 		return
 	}
-	fmt.Printf("%s|%s|%s", os.Getenv("ALAMINO_HOME"), os.Getenv(GateRoleEnvVar), os.Getenv(CompactAdviserDisableEnvVar))
+	fmt.Printf("%s|%s", os.Getenv("ALAMINO_HOME"), os.Getenv(CompactAdviserDisableEnvVar))
 }
 
-// TestGitSafeEnv_GateMarkerWinsOverAmbient guards that a target repo (or a
-// confused parent) cannot pre-empt the marker with its own ambient value: the
-// stamp is appended last, and exec resolves duplicate keys to the last
-// occurrence.
-func TestGitSafeEnv_GateMarkerWinsOverAmbient(t *testing.T) {
-	t.Setenv(GateRoleEnvVar, "0")
-	resolved := resolveAgentEnv(gitSafeEnv("/work/dir"))
-	if resolved[GateRoleEnvVar] != "1" {
-		t.Errorf("%s = %q, want \"1\" (managed stamp must win over ambient)", GateRoleEnvVar, resolved[GateRoleEnvVar])
-	}
-}
-
-// TestGitSafeEnv_CompactAdviserDisableWinsOverOverlay guards that a forge
-// profile overlay cannot unset or weaken the compact-adviser kill switch:
-// the stamp is appended last, and exec resolves duplicate keys to the last
-// occurrence. Default product behavior is always-on disable for agents.
+// TestGitSafeEnv_CompactAdviserDisableWinsOverOverlay guards that an overlay,
+// an ambient value or an extra entry cannot unset or weaken the
+// compact-adviser disable flag: it is appended last, and exec resolves
+// duplicate keys to the last occurrence.
 func TestGitSafeEnv_CompactAdviserDisableWinsOverOverlay(t *testing.T) {
 	t.Setenv(CompactAdviserDisableEnvVar, "0")
 	resolved := resolveAgentEnv(gitSafeEnvWithOverlay("/work/dir", runenv.Overlay{
@@ -240,6 +208,6 @@ func TestGitSafeEnv_CompactAdviserDisableWinsOverOverlay(t *testing.T) {
 		Unset: []string{CompactAdviserDisableEnvVar},
 	}, []string{CompactAdviserDisableEnvVar + "=yes"}))
 	if resolved[CompactAdviserDisableEnvVar] != "1" {
-		t.Errorf("%s = %q, want \"1\" (managed stamp must win over overlay and extra)", CompactAdviserDisableEnvVar, resolved[CompactAdviserDisableEnvVar])
+		t.Errorf("%s = %q, want \"1\" (managed value must win over overlay and extra)", CompactAdviserDisableEnvVar, resolved[CompactAdviserDisableEnvVar])
 	}
 }

@@ -24,9 +24,9 @@ import (
 //
 // Output layout under <out>/<flavour>/:
 //
-//	session.json     — POST /session response
-//	sse.txt          — raw SSE bytes from /global/event up to session.idle
-//	message.json     — POST /session/{id}/message response
+//	session.json     - POST /session response
+//	sse.txt          - raw SSE bytes from /global/event up to session.idle
+//	message.json     - POST /session/{id}/message response
 //
 // Two flavours are recorded: "structured" (json_schema format) and
 // "plain" (no format).

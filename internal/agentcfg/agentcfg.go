@@ -5,20 +5,18 @@
 // `--effort`, pi calls the same idea `--thinking`, opencode has no launch flag
 // and carries both in the session-message body, ACP targets are driven through
 // acpx rather than the vendor CLI, and some harnesses expose neither knob.
-// Before this package the only pipeline configuration lever was
-// agent_args_override, so an operator had to know each harness's own flag, and
-// the eval path carried a second, divergent copy of the model rule.
+// Without this package a caller would have to know each harness's own flag.
 //
-// A Profile states what the operator wants once; this package owns the single
+// A Profile states what the user wants once; this package owns the single
 // mapping down to what each harness can actually express. It is deliberately a
 // normalization layer and nothing more: it never launches a process, never
 // reads configuration files, and holds no state.
 //
-// Precedence is fixed and one-directional: a raw agent_args_override flag that
-// already sets a knob natively always wins, and the Profile value for that knob
-// is not emitted. That keeps every pre-existing configuration byte-identical
-// and avoids handing a CLI the same knob twice, which different harnesses
-// resolve differently (first-wins, last-wins, or hard error).
+// Precedence is fixed and one-directional: a flag in the caller's raw extra
+// arguments that already sets a knob natively always wins, and the Profile
+// value for that knob is not emitted. That avoids handing a CLI the same knob
+// twice, which different harnesses resolve differently (first-wins, last-wins,
+// or hard error).
 package agentcfg
 
 import (
@@ -32,11 +30,10 @@ import (
 // Effort is the harness-neutral reasoning-depth knob. The vocabulary is the
 // union of what the supported harnesses accept; values pass through to the
 // harness verbatim (codex wraps its value in the `-c` config form). Restricting
-// it to this set catches typos at config-load time, while deliberately NOT
-// gating per-harness value ranges: those drift with every CLI release, and a
-// stale table that refuses a newly valid level is worse than the harness
-// reporting the level it does not know. Per-harness ranges are documented in
-// docs/src/content/docs/reference/global-config.md.
+// it to this set catches typos when a profile is validated, while deliberately
+// NOT checking per-harness value ranges: those drift with every CLI release,
+// and a stale table that refuses a newly valid level is worse than the harness
+// reporting the level it does not know.
 type Effort string
 
 const (
@@ -81,10 +78,9 @@ func ParseEffort(raw string) (Effort, error) {
 	return "", fmt.Errorf("invalid effort %q (valid: %s)", raw, strings.Join(EffortNames(), ", "))
 }
 
-// Profile is the harness-neutral tuning surface: what the operator asked for,
+// Profile is the harness-neutral tuning surface: what the user asked for,
 // not how a given CLI spells it. The zero Profile means "leave the harness on
-// its own defaults" and is what every configuration that predates this package
-// resolves to.
+// its own defaults".
 type Profile struct {
 	Model  string
 	Effort Effort
@@ -93,8 +89,8 @@ type Profile struct {
 // IsZero reports whether the profile asks for nothing.
 func (p Profile) IsZero() bool { return p.Model == "" && p.Effort == "" }
 
-// String renders the profile in the canonical comma-separated key=value form
-// shared by eval candidates. It is empty for the zero profile.
+// String renders the profile in the canonical comma-separated key=value form.
+// It is empty for the zero profile.
 func (p Profile) String() string {
 	parts := make([]string, 0, 2)
 	if p.Model != "" {
@@ -119,9 +115,9 @@ type Mechanism string
 
 const (
 	// MechanismUnsupported means alamino has no verified way to set the
-	// knob for that harness. The raw agent_args_override escape hatch is
-	// still available for operators whose build of the CLI accepts a flag we
-	// could not verify.
+	// knob for that harness. The caller's raw extra arguments are still
+	// available for a build of the CLI that accepts a flag we could not
+	// verify.
 	MechanismUnsupported Mechanism = "unsupported"
 	// MechanismArgs means alamino injects native CLI flags into the argv
 	// it already builds for that harness.
@@ -138,9 +134,9 @@ type knob struct {
 	mechanism Mechanism
 	// args renders the native argv fragment. Nil for non-args mechanisms.
 	args func(value string) []string
-	// pinned reports whether raw agent_args_override args already set this
-	// knob through the mechanism this harness actually uses. Nil means a raw
-	// override can never reach the knob, so there is nothing to defer to.
+	// pinned reports whether the caller's raw extra arguments already set
+	// this knob through the mechanism this harness actually uses. Nil means a
+	// raw argument can never reach the knob, so there is nothing to defer to.
 	pinned func(rawArgs []string) (string, bool)
 	// validate rejects a value this harness structurally cannot accept.
 	validate func(value string) error
@@ -232,9 +228,7 @@ func requireProviderModel(value string) error {
 }
 
 // SplitProviderModel splits a provider/model spelling into the providerID and
-// modelID. Opencode's session-message body requires that form, and eval replay
-// uses the same split to compare a qualified candidate against adapters that
-// report model and provider as separate fields.
+// modelID. Opencode's session-message body requires that form.
 func SplitProviderModel(model string) (provider, id string, ok bool) {
 	provider, id, found := strings.Cut(strings.TrimSpace(model), "/")
 	provider = strings.TrimSpace(provider)
@@ -246,7 +240,7 @@ func SplitProviderModel(model string) (provider, id string, ok bool) {
 }
 
 // ServedMatchesRequested reports whether an adapter's served model is the same
-// model identity the operator requested. Identity is the final path segment of
+// model identity that was requested. Identity is the final path segment of
 // the model id; provider metadata is never compared.
 func ServedMatchesRequested(requested, served, servedProvider string) bool {
 	modelName := func(model string) string {
@@ -355,9 +349,9 @@ func MechanismFor(name types.AgentName, k Knob) Mechanism {
 
 // Validate reports whether a harness can express every knob the profile sets,
 // and whether each value has a shape that harness can accept. It is the single
-// fail-closed check: an unmappable knob is refused at config-load and at agent
-// construction rather than silently dropped, so a run never reports a model or
-// effort it did not actually use.
+// fail-closed check: agent.NewWithOptions calls it, so an unmappable knob is
+// refused at agent construction rather than silently dropped, and a run never
+// reports a model or effort it did not actually use.
 func Validate(name types.AgentName, p Profile) error {
 	if p.IsZero() {
 		return nil
@@ -394,21 +388,20 @@ func Validate(name types.AgentName, p Profile) error {
 	return nil
 }
 
-// escapeHatch names the surface that can still reach an unmappable knob. ACP
-// names are not valid agent_args_override keys, so pointing an operator there
-// would send them to a setting that refuses their agent; the raw ACP command is
-// the only lever they have.
+// escapeHatch names the surface that can still reach an unmappable knob. An
+// ACP target is launched by acpx from its own command, so raw extra arguments
+// never reach it; the ACP command override is the only lever for those.
 func escapeHatch(name types.AgentName) string {
 	if target, ok := types.ACPTargetFor(name); ok {
-		return "bake the flag into acp_registry_overrides." + target + " if the target's own command accepts one"
+		return "put the flag in the ACP command override for " + target + " if the target's own command accepts one"
 	}
-	return "use agent_args_override." + string(name) + " if your build of the CLI accepts one"
+	return "pass the flag in the raw extra arguments for " + string(name) + " if your build of the CLI accepts one"
 }
 
 // NativeArgs renders the argv fragment that expresses the profile for a harness
-// whose knobs use MechanismArgs. rawArgs are the operator's agent_args_override
-// flags: a knob those already pin natively is skipped, so the raw spelling
-// keeps winning exactly as it did before this layer existed.
+// whose knobs use MechanismArgs. rawArgs are the caller's raw extra arguments:
+// a knob those already pin natively is skipped, so the raw spelling keeps
+// winning.
 //
 // Knobs on MechanismRequest and MechanismUnsupported contribute nothing here;
 // request-carried knobs are read straight off the Profile by their adapter.
@@ -441,6 +434,9 @@ func NativeArgs(name types.AgentName, p Profile, rawArgs []string) []string {
 	return out
 }
 
+// EffectiveModel returns the model a run will ask for: the one rawArgs pin
+// natively when the harness takes its model from argv, otherwise the
+// profile's.
 func EffectiveModel(name types.AgentName, p Profile, rawArgs []string) string {
 	h, ok := lookup(name)
 	if ok && h.model.mechanism == MechanismArgs && h.model.pinned != nil {

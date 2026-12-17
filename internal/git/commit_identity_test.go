@@ -10,7 +10,8 @@ import (
 )
 
 // A checkout can have no local identity and still select a different identity
-// through a conditional global include. The gate must keep that effective value.
+// through a conditional global include. The captured identity must be that
+// effective value.
 func TestCommitIdentityConditionalIncludeBindsDestination(t *testing.T) {
 	ctx := context.Background()
 	src, dst := initTestRepo(t), initTestRepo(t)
@@ -53,10 +54,10 @@ func TestCommitIdentityPinsBothRolesDespiteLaterAmbientOverrides(t *testing.T) {
 	}
 	ctx := WithCommitIdentity(context.Background(), identity)
 	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
-		t.Setenv(key, "Daemon")
+		t.Setenv(key, "Ambient")
 	}
 	for _, key := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(key, "daemon@example.test")
+		t.Setenv(key, "ambient@example.test")
 	}
 	if _, err := Run(ctx, dir, "commit", "--allow-empty", "-m", "correction"); err != nil {
 		t.Fatal(err)
@@ -112,15 +113,16 @@ func TestCommitIdentitySnapshotAlsoPinsWorktreeConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_AUTHOR_NAME", "Daemon")
-	t.Setenv("GIT_AUTHOR_EMAIL", "daemon@example.test")
-	t.Setenv("GIT_COMMITTER_NAME", "Daemon")
-	t.Setenv("GIT_COMMITTER_EMAIL", "daemon@example.test")
+	t.Setenv("GIT_AUTHOR_NAME", "Ambient")
+	t.Setenv("GIT_AUTHOR_EMAIL", "ambient@example.test")
+	t.Setenv("GIT_COMMITTER_NAME", "Ambient")
+	t.Setenv("GIT_COMMITTER_EMAIL", "ambient@example.test")
 	if err := CopyLocalUserIdentity(context.Background(), dst, identity); err != nil {
 		t.Fatal(err)
 	}
-	// A Git child with no identity environment must still get the submitting
-	// roles from the worktree, rather than re-resolving the daemon's defaults.
+	// A Git child with no identity environment must still get the captured
+	// roles from the worktree config, rather than re-resolving the ambient
+	// defaults.
 	ctx := WithEnvironment(context.Background(), runenv.Overlay{Unset: []string{
 		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
 	}})
