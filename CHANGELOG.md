@@ -1,5 +1,74 @@
 # Changelog
 
+## [2.0.0](https://github.com/mika-rafie/alamino/compare/v1.111.0...v2.0.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* every command except `alamino version` is removed, and with them the `alamino` git remote, the daemon and the pipeline.
+
+### Features
+
+* add tasks, open them and close them in the window ([6826f84](https://github.com/mika-rafie/alamino/commit/6826f84f4819ef4895a5e90a7271ee3982867ed4))
+* add the desktop app and its window ([7d2f7a0](https://github.com/mika-rafie/alamino/commit/7d2f7a0d8c88acde601ed2f74361ac45954476fe))
+* **bridge:** give the window the board, and why it has none ([b89e5d8](https://github.com/mika-rafie/alamino/commit/b89e5d8ce0602fecf6aa13209d29bb75405ab37e))
+* **bridge:** let the window read, add and close tasks ([cbb7441](https://github.com/mika-rafie/alamino/commit/cbb74415ea0626a94286e6cfefa749aa43e7d17c))
+* bring the rebuilt app, phase 0 and phase 1 so far to main ([50363c2](https://github.com/mika-rafie/alamino/commit/50363c2dfe78909cde4156438974805637cae0e9))
+* **cli:** add alamino plan, and make a task from an item of a plan ([d9aafdc](https://github.com/mika-rafie/alamino/commit/d9aafdc35f47ff4560b5ce022d4b4a4f96af22ff))
+* **cli:** add alamino task and alamino status ([a4a7ad4](https://github.com/mika-rafie/alamino/commit/a4a7ad477990bc03bfe83c89cf9ab384e59fe8d6))
+* **cli:** add the alamino project commands ([bbef25e](https://github.com/mika-rafie/alamino/commit/bbef25e02c8bc47a7681a87ff07d4b67668b8ef2))
+* **cli:** capture the sessions of the agents, list them, and show them in the status ([69d1d7c](https://github.com/mika-rafie/alamino/commit/69d1d7ceb0ad45ac99acf1110c3f851fa8707965))
+* **cli:** confirm a recipe as it was shown, check it, and show where it stands ([ae217fe](https://github.com/mika-rafie/alamino/commit/ae217fe85f2d9071119692e1aeedf9ade89ff9b3))
+* **cli:** show and change the recipe of a project ([d078482](https://github.com/mika-rafie/alamino/commit/d078482e0ab66ab56c02dda9b4ec8ea6f26b36b6))
+* **clone:** give a commit of the clone a working tree of its own, and take it away ([625f3fe](https://github.com/mika-rafie/alamino/commit/625f3fea6e8c8d9a96ca0d4f7a78652b519bf621))
+* **clone:** keep the app's own bare clone of a project ([638164b](https://github.com/mika-rafie/alamino/commit/638164ba29230a2897710d9984a3f8c436d477b5))
+* **core:** capture the sessions agents ran in a project ([4ed776f](https://github.com/mika-rafie/alamino/commit/4ed776f4fc0dccf7efa7c16f1a778d1038cc62a4))
+* **core:** check a confirmed recipe in a fresh working tree, and keep what came of it ([00a4c9f](https://github.com/mika-rafie/alamino/commit/00a4c9f08424ba9eea3e933ff4991931d9f7d38e))
+* **core:** confirm a recipe as it was shown ([1182ac3](https://github.com/mika-rafie/alamino/commit/1182ac32b1917598c4b0bb20e02b2dc2e1e5fc32))
+* **core:** give each project a setup recipe a person can change ([0b2adea](https://github.com/mika-rafie/alamino/commit/0b2adea04ee3163f65452715fd84785f60393cf2))
+* **core:** keep a backlog of tasks for each project ([55f335b](https://github.com/mika-rafie/alamino/commit/55f335b45fde718cca9fcc075e7cd7d67bb015eb))
+* **core:** read the plan files of a project and make tasks from their items ([6c1222f](https://github.com/mika-rafie/alamino/commit/6c1222fead3b383847a846aa8ab8c7f5a3cea6ff))
+* **core:** read the plans of every project in one call ([5236d5b](https://github.com/mika-rafie/alamino/commit/5236d5bc8bb455e9d5ddc3bb393940d47e4c54b0))
+* **core:** register a project from a checkout of its repository ([dc928ed](https://github.com/mika-rafie/alamino/commit/dc928ed966270aa566e56c37c958af2c8c718ade))
+* **db:** list the sections that left a file after the ones still in it ([6464a62](https://github.com/mika-rafie/alamino/commit/6464a6224e507b231f11666853692c0d0c700890))
+* **db:** make a task from a section only while it is free ([d0df8db](https://github.com/mika-rafie/alamino/commit/d0df8dbae4759db247467d7b17628dc9f2722413))
+* **db:** notice the writes of both programs on the one database ([d3d708b](https://github.com/mika-rafie/alamino/commit/d3d708b28723553b113751d1228ec335af817eb3))
+* **db:** record that a recipe was confirmed, and its last check ([f0962c3](https://github.com/mika-rafie/alamino/commit/f0962c323c584716d67a14a464c40ca3bb89c19c))
+* **db:** store projects ([def54d2](https://github.com/mika-rafie/alamino/commit/def54d20e7f76c183f59a4f6c5ef324aed39def8))
+* **db:** store tasks ([11fbc8c](https://github.com/mika-rafie/alamino/commit/11fbc8c6be41960f48feab6cb15d647f7f2b83ce))
+* **db:** store the plan files of a project and their sections ([c46afdf](https://github.com/mika-rafie/alamino/commit/c46afdfa2008ea190b2c179c86c3e1a158bd0c12))
+* **db:** store the recipe a person changed ([96f602d](https://github.com/mika-rafie/alamino/commit/96f602d2433660e6f9dd7fe888cb4c7bb07116eb))
+* **db:** store the sessions agents ran in a project ([9f14807](https://github.com/mika-rafie/alamino/commit/9f1480741a2d1d700ba09b9d485881e7b7e38bb9))
+* **desktop:** own the core, tell the page of changes, close it on shutdown ([4f6210e](https://github.com/mika-rafie/alamino/commit/4f6210eed3cb8ccb74edef825af14ab443d7f66a))
+* **filelock:** let one program at a time do something ([8891566](https://github.com/mika-rafie/alamino/commit/8891566f8fada627836ebeb1c10bd8662db64314))
+* **frontend:** add the backlog and the task panel, with done and drop ([8218fd1](https://github.com/mika-rafie/alamino/commit/8218fd1372b905ffadec5d0319565ed31c74c2c8))
+* **frontend:** show the board, and read it again when the data changes ([2224b40](https://github.com/mika-rafie/alamino/commit/2224b409def0d1bdedc413b6d36ad4cce1f8823d))
+* **lang:** add the one table of languages, manifests and frameworks ([6b84dd8](https://github.com/mika-rafie/alamino/commit/6b84dd8db496762b79cc1db0643afffbc748df90))
+* **lang:** name the tools that install and check a unit ([8e80592](https://github.com/mika-rafie/alamino/commit/8e80592308d33ef40e4c1a39733fffdb75588988))
+* **linux:** install under /opt with an AppArmor profile for the sandbox ([8d4acfe](https://github.com/mika-rafie/alamino/commit/8d4acfe69bbfbc4f05f02ad34aa4284225dfbb22))
+* **paths:** name where a recipe is checked, its lock and its log ([8a59724](https://github.com/mika-rafie/alamino/commit/8a5972461220d1e0012840719655dfc4d79ad6ff))
+* **plan:** find plan files and cut them into their sections ([1cd6a94](https://github.com/mika-rafie/alamino/commit/1cd6a94fd7bf427fe62bd36dd78d2027aa4ee9a9))
+* **recipe:** change a recipe part by part ([6680e57](https://github.com/mika-rafie/alamino/commit/6680e572e14410c5bfaebf3899bdb3b255f913b1))
+* **recipe:** name a recipe by a fingerprint of everything it holds ([1371454](https://github.com/mika-rafie/alamino/commit/137145405311cc8e6185667a7cb1a1386b1344a5))
+* **recipe:** propose a setup recipe from lockfiles and workflows ([1cde261](https://github.com/mika-rafie/alamino/commit/1cde261ccdf47a5690f94910e703788b3a5bc1bc))
+* remove the push gate and keep what the rebuild starts from ([615fd18](https://github.com/mika-rafie/alamino/commit/615fd182119b0e51f40f1bde807a316d91a753d6))
+* **setup:** copy a recipe's files into a working tree and run its commands there ([04c60f3](https://github.com/mika-rafie/alamino/commit/04c60f3dddfd182bfff3cd9cdd60a46dc332f0a9))
+* show the board in the window, and keep it up to date with the command ([b87c56c](https://github.com/mika-rafie/alamino/commit/b87c56cbdc8ae87931749b68ce721fe8d40a3452))
+* **status:** derive where a task stands and what can be done with it ([9d521b1](https://github.com/mika-rafie/alamino/commit/9d521b126fa09bc10005c5449ccb7dfc942ca91f))
+* **status:** say when an item of a plan can become a task ([2a26026](https://github.com/mika-rafie/alamino/commit/2a2602623a0c6deb76352c2ef6483cbabd5838a1))
+* **status:** say where the recipe of a project stands ([5c54082](https://github.com/mika-rafie/alamino/commit/5c54082764b2205f17d109b49d3fb63d996f7420))
+* **survey:** read the structure of a project from the files of one commit ([e41e3c4](https://github.com/mika-rafie/alamino/commit/e41e3c4c03f3c25250a574c4aceeded57b400cc6))
+* **title:** read a project's pull request title convention from its history ([11a5a88](https://github.com/mika-rafie/alamino/commit/11a5a885408e73926a57eba5efbb2a86a8c0a126))
+
+
+### Bug Fixes
+
+* **cli:** line the commands of a check up, and give their time in seconds ([098fcdb](https://github.com/mika-rafie/alamino/commit/098fcdb13eb4a23461d221abd7ae67363e3e07de))
+* **clone:** keep git's tidying of the clone inside the fetch that caused it ([3669513](https://github.com/mika-rafie/alamino/commit/3669513c8ebf8f422bc891bb3aeba589b54d5619))
+* **db:** create the database readable by its owner only ([e68f4f8](https://github.com/mika-rafie/alamino/commit/e68f4f8fe1dff474b10c07bc6ee8c1fb0a19f246))
+* **plan:** replace the NUL characters of a plan file ([bc3e4b2](https://github.com/mika-rafie/alamino/commit/bc3e4b21d0fac21650df5d622dd9d022e653ae5c))
+* **survey:** read a unit's dependencies from the manifest that declares them ([2850c70](https://github.com/mika-rafie/alamino/commit/2850c703f967aaf9e1a7b8c124a89ad2e176cc26))
+
 ## [1.111.0](https://github.com/kunchenguid/no-mistakes/compare/v1.110.0...v1.111.0) (2026-11-05)
 
 
