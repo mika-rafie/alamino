@@ -1,6 +1,6 @@
 .app {
   display: grid;
-  grid-template-rows: var(--header-height) 1fr auto;
+  grid-template-rows: var(--header-height) minmax(0, 1fr) auto;
   height: 100%;
   min-width: 0;
 }
@@ -30,12 +30,134 @@
   letter-spacing: 0.01em;
 }
 
+.app-nav {
+  display: flex;
+  align-self: stretch;
+  gap: var(--space-1);
+  margin-left: var(--space-6);
+}
+
+.app-nav-item {
+  padding: 0 var(--space-2);
+  border: 0;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.app-nav-item:hover {
+  color: var(--color-text);
+}
+
+.app-nav-item[aria-current="page"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+.app-nav-item:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The screen, and the panel of a task beside it when one is open. */
+.app-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.app-body-panel {
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+}
+
 .app-main {
   display: flex;
   flex-direction: column;
   min-height: 0;
   padding: var(--space-6);
   overflow: auto;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+/* The panel takes the focus when it opens, and that is not drawn. */
+.panel:focus {
+  outline: none;
+}
+
+/* Too narrow for both: the panel covers the screen until it is closed. */
+@media (width < 760px) {
+  .app-body-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel {
+    position: absolute;
+    inset: 0;
+    border-left: 0;
+  }
+}
+
+/* A screen: its title and filters, then what it shows. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+
+.screen-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-height: 28px;
+}
+
+.screen-title {
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.screen-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* Shown only when a read takes long enough to notice, so a quick one does not flash. */
+.screen-loading,
+.list-loading,
+.panel-loading {
+  color: var(--color-text-muted);
+  opacity: 0;
+  animation: appear 150ms ease-out 400ms forwards;
+}
+
+.screen-loading {
+  margin: auto;
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
 }
 
 /* A message that takes the place of a whole screen, in the middle of it. */

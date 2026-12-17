@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board in the app |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board and the backlog in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -22,7 +22,9 @@ What works today:
 
 - The app opens its window on the board: each project with its tasks, lane by lane, and the work of your agents in it, branch by branch.
   It shows what `alamino status` prints, and a change made with the command appears in the window without a restart.
-  The window only shows so far; tasks, projects, plans and recipes are changed with the command.
+- In the window you add a task in the Backlog, which lists the tasks as `alamino task list` does, and you open a task from its card or its row to read it and to close it as done or dropped.
+  A control the status of the task disables says why, as `alamino task show` does.
+  Projects, plans and recipes are still changed with the command.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -519,9 +521,11 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, opening an `https` address in your browser, and logging a policy violation.
-  None of these changes your data.
-  The program tells the page when its database changed, and the page then asks for the board again; the message carries nothing else.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects and the tasks as `alamino project list --json` and `alamino task list --json` print them, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in three ways, the ones `alamino task add`, `alamino task done` and `alamino task drop` offer: add a task, and close one as done or as dropped.
+  Each goes through the same function as the command, which refuses what the status of the task disables.
+  Apart from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
+  The program tells the page when its database changed, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.

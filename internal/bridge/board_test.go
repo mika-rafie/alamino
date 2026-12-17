@@ -135,12 +135,25 @@ func TestTheWindowGetsTheBoardTheCommandPrints(t *testing.T) {
 func TestWithoutItsDataTheWindowIsToldWhy(t *testing.T) {
 	why := errors.New("the database was written by a newer alamino")
 
-	_, err := New(Options{Unavailable: why}).Board(context.Background())
-	if !errors.Is(err, why) {
-		t.Fatalf("Board returned %v, want %v", err, why)
-	}
+	ctx := context.Background()
 
-	if _, err := New(Options{}).Board(context.Background()); err == nil {
-		t.Fatal("Board answered without a core")
+	for _, service := range []*Service{New(Options{Unavailable: why}), New(Options{})} {
+		calls := map[string]func() error{
+			"Board":        func() error { _, err := service.Board(ctx); return err },
+			"Projects":     func() error { _, err := service.Projects(ctx); return err },
+			"Tasks":        func() error { _, err := service.Tasks(ctx, "", true); return err },
+			"Task":         func() error { _, err := service.Task(ctx, 1); return err },
+			"AddTask":      func() error { _, err := service.AddTask(ctx, "shop", "A title", ""); return err },
+			"MarkTaskDone": func() error { _, err := service.MarkTaskDone(ctx, 1); return err },
+			"DropTask":     func() error { _, err := service.DropTask(ctx, 1); return err },
+		}
+		for name, call := range calls {
+			err := call()
+			if err == nil {
+				t.Errorf("%s answered without a core", name)
+			} else if service.unavailable == why && !errors.Is(err, why) {
+				t.Errorf("%s returned %v, want %v", name, err, why)
+			}
+		}
 	}
 }

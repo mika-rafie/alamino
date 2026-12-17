@@ -17,6 +17,9 @@
   --color-border-strong: #d6d3d1;
   --color-hover: #f5f5f4;
   --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
+  --color-on-accent: #ffffff;
+  --color-selected: #eff6ff;
   --color-danger: #b91c1c;
   --color-focus: #2563eb;
 
@@ -37,6 +40,7 @@
 
   --radius: 6px;
   --header-height: 44px;
+  --panel-width: 400px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +53,9 @@
     --color-border-strong: #3f3f46;
     --color-hover: #2a2a2e;
     --color-accent: #93c5fd;
+    --color-accent-hover: #bfdbfe;
+    --color-on-accent: #18181b;
+    --color-selected: #1f2a3d;
     --color-danger: #fca5a5;
     --color-focus: #60a5fa;
   }

@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/board.css";
+import "./styles/tasks.css";
 
 import { App } from "./App";
 import { core } from "./core";

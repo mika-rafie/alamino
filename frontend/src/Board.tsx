@@ -1,17 +1,31 @@
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 
-import type { Board as BoardData, CapturedWork, Lane, ProjectBoard, Task } from "./core";
-import { useCore } from "./CoreContext";
-import { ago, at } from "./time";
+import type { Board as BoardData, CapturedWork, Core, Lane, ProjectBoard, Task } from "./core";
+import { counted, Moment } from "./Moment";
+import { NoProject, ProjectChoice } from "./Projects";
+import { useRead } from "./read";
+import { TaskControls } from "./TaskControls";
+
+const readBoard = (core: Core): Promise<BoardData> => core.board();
+
+interface BoardProps {
+  /** The project chosen, or "" for every project. */
+  project: string;
+  onProject: (project: string) => void;
+  /** The task open in the panel, or null. */
+  opened: number | null;
+  onOpen: (task: number) => void;
+  /** Goes to where a task is added to a project. */
+  onAddTask: (project: string) => void;
+}
 
 /**
  * The board: for each project its lanes of tasks, then the work agents did in
  * it outside alamino. It shows what the Go side returns, which is what
  * alamino status prints, and reads it again whenever the data changes.
  */
-export function Board() {
-  const { board, error, retry } = useBoard();
-  const [only, setOnly] = useState("");
+export function Board({ project, onProject, opened, onOpen, onAddTask }: BoardProps) {
+  const { value: board, error, again } = useRead(readBoard);
 
   if (board === null) {
     if (error !== null) {
@@ -21,128 +35,55 @@ export function Board() {
             The board could not be read
           </h2>
           <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={retry}>
+          <button type="button" className="button empty-state-action" onClick={again}>
             Try again
           </button>
         </section>
       );
     }
     return (
-      <p className="board-loading" aria-busy="true">
+      <p className="screen-loading" aria-busy="true">
         Reading the board…
       </p>
     );
   }
 
   if (board.projects.length === 0) {
-    return (
-      <section className="empty-state" aria-labelledby="board-empty-title">
-        <h2 id="board-empty-title" className="empty-state-title">
-          No project yet
-        </h2>
-        <p className="empty-state-text">
-          Register one by running <code className="command">alamino project add</code> inside its checkout. It
-          appears here as soon as it is added.
-        </p>
-      </section>
-    );
+    return <NoProject />;
   }
 
   const names = board.projects.map((band) => band.name);
   // A project chosen and then removed by the command leaves every project shown.
-  const chosen = names.includes(only) ? only : "";
+  const chosen = names.includes(project) ? project : "";
   const bands = chosen === "" ? board.projects : board.projects.filter((band) => band.name === chosen);
 
   return (
-    <div className="board">
-      <div className="board-toolbar">
-        <h2 className="board-title">Board</h2>
-        {names.length > 1 && (
-          <label className="field">
-            <span className="field-label">Project</span>
-            <select
-              className="select"
-              value={chosen}
-              onChange={(event) => {
-                setOnly(event.target.value);
-              }}
-            >
-              <option value="">All projects</option>
-              {names.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+    <div className="screen board">
+      <div className="screen-toolbar">
+        <h2 className="screen-title">Board</h2>
+        <ProjectChoice names={names} chosen={chosen} onChoose={onProject} />
       </div>
       {error !== null && (
         <div className="notice notice-error" role="alert">
           <p>The board could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={retry}>
+          <button type="button" className="button" onClick={again}>
             Try again
           </button>
         </div>
       )}
       {bands.map((band) => (
-        <Band key={band.name} band={band} />
+        <Band key={band.name} band={band} opened={opened} onOpen={onOpen} onAddTask={onAddTask} />
       ))}
     </div>
   );
 }
 
-interface BoardState {
-  board: BoardData | null;
-  error: string | null;
+interface TaskOpening {
+  opened: number | null;
+  onOpen: (task: number) => void;
 }
 
-/** Reads the board, again on every change, and again when asked. */
-function useBoard(): BoardState & { retry: () => void } {
-  const core = useCore();
-  const [state, setState] = useState<BoardState>({ board: null, error: null });
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let current = true;
-    // Only the answer to the last read is shown, whatever order they come in.
-    let latest = 0;
-    const read = () => {
-      const asked = ++latest;
-      core.board().then(
-        (board) => {
-          if (current && asked === latest) {
-            setState({ board, error: null });
-          }
-        },
-        (error: unknown) => {
-          if (current && asked === latest) {
-            setState((before) => ({ board: before.board, error: messageOf(error) }));
-          }
-        },
-      );
-    };
-    read();
-    const stop = core.onChange(read);
-    return () => {
-      current = false;
-      stop();
-    };
-  }, [core, attempt]);
-
-  return {
-    ...state,
-    retry: () => {
-      setAttempt((count) => count + 1);
-    },
-  };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function Band({ band }: { band: ProjectBoard }) {
+function Band({ band, opened, onOpen, onAddTask }: { band: ProjectBoard; onAddTask: (project: string) => void } & TaskOpening) {
   const titleId = useId();
   const listed = band.lanes.reduce((count, lane) => count + lane.tasks.length + lane.more, 0);
 
@@ -156,12 +97,22 @@ function Band({ band }: { band: ProjectBoard }) {
       </header>
       {listed === 0 ? (
         <p className="band-empty">
-          No task yet. Add one with <code className="command">alamino task add --project {band.name}</code>.
+          No task yet.{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              onAddTask(band.name);
+            }}
+          >
+            Add one in the backlog
+          </button>{" "}
+          or with <code className="command">alamino task add --project {band.name}</code>.
         </p>
       ) : (
         <div className="lanes">
           {band.lanes.map((lane) => (
-            <LaneColumn key={lane.id} lane={lane} />
+            <LaneColumn key={lane.id} lane={lane} opened={opened} onOpen={onOpen} />
           ))}
         </div>
       )}
@@ -170,7 +121,7 @@ function Band({ band }: { band: ProjectBoard }) {
   );
 }
 
-function LaneColumn({ lane }: { lane: Lane }) {
+function LaneColumn({ lane, opened, onOpen }: { lane: Lane } & TaskOpening) {
   const titleId = useId();
 
   return (
@@ -188,7 +139,7 @@ function LaneColumn({ lane }: { lane: Lane }) {
       ) : (
         <ol className="cards">
           {lane.tasks.map((task) => (
-            <TaskCard key={task.id} task={task} lane={lane} />
+            <TaskCard key={task.id} task={task} lane={lane} open={task.id === opened} onOpen={onOpen} />
           ))}
         </ol>
       )}
@@ -197,12 +148,29 @@ function LaneColumn({ lane }: { lane: Lane }) {
   );
 }
 
-function TaskCard({ task, lane }: { task: Task; lane: Lane }) {
+interface TaskCardProps {
+  task: Task;
+  lane: Lane;
+  /** Says the task is the one open in the panel. */
+  open: boolean;
+  onOpen: (task: number) => void;
+}
+
+function TaskCard({ task, lane, open, onOpen }: TaskCardProps) {
   return (
-    <li className="card">
-      <p className="card-title">{task.title}</p>
+    <li className={open ? "card card-open" : "card"}>
+      <button
+        type="button"
+        className="card-title"
+        aria-current={open ? true : undefined}
+        onClick={() => {
+          onOpen(task.id);
+        }}
+      >
+        {task.title}
+      </button>
       <p className="card-meta">
-        <span className="card-id">#{task.id}</span>
+        <span className="number">#{task.id}</span>
         {/* The lane already says what the status of most tasks is. */}
         {task.status.label !== lane.label && <span>{task.status.label}</span>}
         {task.from !== null && <span className="card-from">from {task.from.plan}</span>}
@@ -212,6 +180,7 @@ function TaskCard({ task, lane }: { task: Task; lane: Lane }) {
           </span>
         )}
       </p>
+      <TaskControls task={task} compact />
     </li>
   );
 }
@@ -267,16 +236,4 @@ function CapturedRow({ work }: { work: CapturedWork }) {
       </td>
     </tr>
   );
-}
-
-function Moment({ moment }: { moment: string }) {
-  return (
-    <time dateTime={moment} title={at(moment)}>
-      {ago(moment)}
-    </time>
-  );
-}
-
-function counted(count: number, one: string, many = `${one}s`): string {
-  return `${String(count)} ${count === 1 ? one : many}`;
 }

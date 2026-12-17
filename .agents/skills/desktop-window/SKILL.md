@@ -30,9 +30,14 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - `core.WatchChanges` looks at SQLite's `data_version` on a connection of its own every half second, which sees the commits of the app's own connection and of the command alike.
   Each change is sent to the page as the event `desktop.ChangedEvent`, which carries nothing, and a screen reads again what it shows (`core.onChange` in `frontend/src/core.ts`).
   `TestThePageListensForTheEventTheAppSends` keeps the two names equal.
+- A write the page makes through `core.ts` (`written`) also tells the page's own listeners as soon as it succeeds, so a screen does not show the old answer until the next look at the database.
+  The stand-in of the tests does the same.
+- A screen reads through `useRead` in `frontend/src/read.ts`, which reads again on every change, keeps only the answer to the last read, and starts with nothing read when the question changes.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
-- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database.
+- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, and `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`.
+- `Projects` sends the whole project, but `core.ts` types only the fields a screen reads (`Project`), because the lists of a survey can still be null.
+  A screen that reads more of a project makes those lists never null first, with a test like `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver`.
 - The window check opens a core in a home of its own under the system's temporary folder, so its page draws the real, empty board and never reads a person's data.
 
 ## The policy
@@ -49,7 +54,8 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 ## What the page can ask
 
 - The methods of `bridge.Service` are everything the page can ask of the Go side, and `TestTheWindowCanCallOnlyTheListedMethods` pins the list.
-  Add a method only for a screen that needs it.
+  Add a method only for a screen that needs it, and update the README's "Security notes" in the same change.
+- The page can change data only through `AddTask`, `MarkTaskDone` and `DropTask`, which call the functions the command calls, so the core refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`).
 - `OpenExternal` opens `https` addresses only, with a host, without userinfo or control characters, and within a length limit.
   Every refusal is logged.
 - The page can also reach the calls Wails itself offers a page, and alamino does not narrow those.

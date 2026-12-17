@@ -41,6 +41,29 @@ export type Task = Listed<models.Task>;
 export type CapturedWork = Listed<models.CapturedWork>;
 export type Status = Listed<statusModels.Status>;
 export type Control = Listed<statusModels.Control>;
+export type Action = Listed<statusModels.Action>;
+export type TaskOrigin = Listed<models.TaskOrigin>;
+
+/**
+ * A registered project, as far as the screens read it so far. The Go side
+ * sends the whole project, as alamino project list --json prints it.
+ */
+export type Project = Pick<Listed<models.Project>, "name" | "repo">;
+
+/** Which tasks to list: of one project or of every one, and the closed ones too or not. */
+export interface TaskQuery {
+  /** The name of a project, or "" for every project. */
+  project: string;
+  /** Lists the tasks that are done or dropped after the open ones, as --all does. */
+  closed: boolean;
+}
+
+/** What a person types to add a task. */
+export interface NewTask {
+  project: string;
+  title: string;
+  body: string;
+}
 
 /**
  * The event the Go side sends when something the window shows may have
@@ -54,9 +77,22 @@ export interface Core {
   about(): Promise<About>;
   /** Every project with its lanes of tasks and the work of its agents, as alamino status --json prints it. */
   board(): Promise<Board>;
+  /** Every registered project, as alamino project list prints them. */
+  projects(): Promise<Project[]>;
+  /** The tasks, as alamino task list prints them: the open ones, the oldest first, then the closed ones if asked. */
+  tasks(query: TaskQuery): Promise<Task[]>;
+  /** One task with its status and every control, as alamino task show prints it. */
+  task(id: number): Promise<Task>;
+  /** Adds a task to the backlog of a project, as alamino task add does. */
+  addTask(task: NewTask): Promise<Task>;
+  /** Closes a task as done, as alamino task done does. Refused when its control is disabled. */
+  markTaskDone(id: number): Promise<Task>;
+  /** Closes a task that will not be done, as alamino task drop does. Refused when its control is disabled. */
+  dropTask(id: number): Promise<Task>;
   /**
    * Calls listener each time something the window shows may have changed,
-   * and returns the function that stops it.
+   * by the alamino command or by this window, and returns the function that
+   * stops it. A write made in this window calls it as soon as it succeeds.
    */
   onChange(listener: () => void): () => void;
   /** Opens an https address in the system browser. Any other address is refused. */
@@ -65,13 +101,43 @@ export interface Core {
   reportViolation(violation: Violation): Promise<void>;
 }
 
+/**
+ * The listeners of a change made in this window. The Go side tells of it too,
+ * but only when it next looks at the database, so a write made here tells the
+ * screens at once and they do not show the old answer meanwhile.
+ */
+const changedHere = new Set<() => void>();
+
+/** Tells every screen that a write made here succeeded, and passes its answer on. */
+function written<T>(answer: Promise<T>): Promise<T> {
+  return answer.then((value) => {
+    for (const listener of changedHere) {
+      listener();
+    }
+    return value;
+  });
+}
+
 export const core: Core = {
   about: () => Service.About(),
   board: () => Service.Board() as Promise<Board>,
-  onChange: (listener) =>
-    Events.On(changedEvent, () => {
+  projects: () => Service.Projects() as Promise<Project[]>,
+  tasks: ({ project, closed }) => Service.Tasks(project, closed) as Promise<Task[]>,
+  task: (id) => Service.Task(id) as Promise<Task>,
+  addTask: ({ project, title, body }) => written(Service.AddTask(project, title, body) as Promise<Task>),
+  markTaskDone: (id) => written(Service.MarkTaskDone(id) as Promise<Task>),
+  dropTask: (id) => written(Service.DropTask(id) as Promise<Task>),
+  onChange: (listener) => {
+    const own = () => {
       listener();
-    }),
+    };
+    changedHere.add(own);
+    const stop = Events.On(changedEvent, own);
+    return () => {
+      changedHere.delete(own);
+      stop();
+    };
+  },
   openExternal: (address) => Service.OpenExternal(address),
   reportViolation: (violation) => Service.ReportViolation(violation),
 };
