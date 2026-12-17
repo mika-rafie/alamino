@@ -9,7 +9,7 @@ The interface is `frontend/` (React, TypeScript, Vite, pnpm).
 Every build, lint, test, package and release step is a step of the Go program in `build/`: `go run ./build` lists them, and the `Makefile` gives them short names.
 
 alamino is being rebuilt in phases, and the Status table of `README.md` says which have landed.
-Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `agentsession`, `procreap`, `safepath` and others).
+Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `procreap`, `safepath` and others).
 Do not delete one for being unused, and do not describe a feature of a phase that has not landed as if it existed.
 
 Safest local verification sequence after non-trivial changes:
@@ -61,6 +61,9 @@ Safest local verification sequence after non-trivial changes:
   Both programs show that answer, and `internal/core` refuses an action whose control is disabled (`TestTheCoreDoesExactlyWhatTheStatusEnables`).
   The same package says whether an item of a plan can become a task.
   No other package decides a state, a lane or whether something can be done.
+- Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
+  Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
+  Owner: `sessions` skill.
 - `internal/lang` is the one table of languages, manifests and frameworks.
   No other package names a language.
 - What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.

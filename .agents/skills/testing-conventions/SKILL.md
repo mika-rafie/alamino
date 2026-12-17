@@ -14,14 +14,17 @@ metadata:
 - Isolate filesystem and environment state with `t.TempDir()` and `t.Setenv()`.
 - `paths.New()` refuses the default `~/.alamino` root under `go test`, so a test that touches app state must set `ALAMINO_HOME` to a temp dir.
   Only the test of the default path itself may set `ALAMINO_ALLOW_DEFAULT_ROOT_IN_TESTS=1`.
-- `TestMain` in `internal/git`, `internal/agentsession`, and `cmd/fakeagent` points `GIT_CONFIG_GLOBAL` at a nonexistent path in a temp directory and sets `GIT_CONFIG_NOSYSTEM=1`.
+- `TestMain` in `internal/git` and `cmd/fakeagent` points `GIT_CONFIG_GLOBAL` at a nonexistent path in a temp directory and sets `GIT_CONFIG_NOSYSTEM=1`.
   The global override keeps fixture commits from following the developer's `commit.gpgsign`, and a `HOME` override alone does not isolate it because git also reads `$XDG_CONFIG_HOME/git/config`.
   The system override is there because some distributions ship `safe.bareRepository=explicit` in the system git config, which refuses git inside bare fixture repositories.
-- The same three `TestMain` functions clear what git reads ahead of any config file: `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, the work tree, index and object variables, and the author and committer variables.
+- The same two `TestMain` functions clear what git reads ahead of any config file: `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, the work tree, index and object variables, and the author and committer variables.
   Agent harnesses inject git config through `GIT_CONFIG_COUNT`, and a test run started from a git hook inherits `GIT_DIR` and the identity.
   A test that needs one of them sets it again with `t.Setenv`, as `setSafeBareRepositoryExplicit` does.
   Do the same in any new package whose tests run git.
 - `internal/gittest` holds the same isolation as `gittest.Main`, for a new package: `internal/clone`, `internal/core` and `internal/cli` call it from their `TestMain`.
+- No test reads the sessions of whoever runs it.
+  `newCore` in `internal/core` gives the agents a home of its own (`Core.sessions`), and `useHome` in `internal/cli` does it through the environment: the home folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+  A new test that opens a core or runs the command goes through one of the two.
   It also makes repositories in temp folders (`gittest.NewRepo`) and stands one in for a repository on GitHub (`gittest.NewGitHub`): a global git config of the test's own carries a `url.<folder>.insteadOf` rule, so the code under test fetches a `github.com` address and reaches a folder on this machine.
   `GitHub.Missing` gives an address that leads to a folder that does not exist, for the case where origin cannot be reached.
   No test fetches from the network.

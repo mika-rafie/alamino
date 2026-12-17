@@ -429,7 +429,11 @@ func TestNothingOfWhatWasSaidInASessionIsStoredOrReturned(t *testing.T) {
 			t.Errorf("%s holds what was said in a session: %s, %v", what, text, err)
 		}
 	}
-	// Every file the app keeps, the database and its journal among them.
+	// Every file the app keeps. The database is closed first, so that what
+	// was written is all in its file and no part of it is still held open.
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 	files := 0
 	err = filepath.WalkDir(home.Root(), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {

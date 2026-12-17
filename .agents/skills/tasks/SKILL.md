@@ -20,6 +20,8 @@ It is open until a person closes it, as done or as dropped.
 - `internal/core/text.go`: `checkedLine` and `checkedBlock`, the checks of what a person types.
 - A task made from an item of a plan carries where it came from (`Task.From`).
   The `plans` skill owns that.
+- A band of the board also carries the work agents did in the project outside the app (`ProjectBoard.Captured`).
+  The `sessions` skill owns that.
 - `internal/db/task.go`: the `task` table, `CloseTask` and `DeleteProjectWithoutOpenTasks`.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
   `taskCommands` says which command does each action.

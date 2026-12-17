@@ -21,7 +21,7 @@ func newSession() *cobra.Command {
 			"alamino reads from those files where a session ran and when, keeps the sessions that\n" +
 			"worked in a registered project, and shows them by project and branch.\n\n" +
 			"It stores the folder, the branch, the moments and the path of the file, so you can\n" +
-			"find the session again. It reads and stores nothing of what was said in it.",
+			"find the session again. It stores nothing of what was said in it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

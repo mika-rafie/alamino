@@ -63,6 +63,16 @@ On Linux it then installs the archive with the README's own commands and opens t
 
 `AGENTS.md` holds what a coding agent needs to know before it works here, and `VISION.md` the principles a change is judged against.
 
+### Adding an agent whose sessions are captured
+
+1. Add a reader to `internal/agentsession`: a type with `Name` and `Recent`, listed in `Readers`.
+   It returns a `Session` for each session the agent kept since `Options.Since`: where it was, on which branch, and when.
+   It reads nothing else from the files of the agent, and an agent that is not installed has no session, which is not an error.
+2. Give it a test whose fixtures hold the `said` marker wherever the agent keeps what was said, and pass what the reader returns to `silent`.
+3. Name the files it opens in the "Security notes" of `README.md`.
+
+Which project a session belongs to is decided in `internal/core/session.go`, for every agent alike.
+
 ### Adding a language or a framework
 
 The table in `internal/lang` is the one place a language is named, and the structure survey reads it.

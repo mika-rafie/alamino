@@ -110,7 +110,7 @@ const (
 //
 // The session files are only read, and so is every folder a session worked
 // in. Where a session ran and when is stored, with the path of its file. What
-// was said in it is not read.
+// was said in it is neither decoded nor stored.
 func (c *Core) CaptureSessions(ctx context.Context, back time.Duration) (Capture, error) {
 	switch {
 	case back == 0:

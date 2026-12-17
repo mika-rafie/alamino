@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans | In progress: projects, the backlog, plans |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects, the backlog, plans, the work of your agents |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -25,6 +25,7 @@ What works today:
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
 - `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
+- `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -225,7 +226,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
 It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
-The database holds what you tell alamino, your projects and the tasks you type, and the text of the plan files it read in your checkouts.
+The database holds what you tell alamino, your projects and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -356,6 +357,51 @@ Folders whose name starts with a dot, and folders of dependencies or of build ou
 A file larger than 1 MB is not read, and `alamino plan list` says so under "Left out".
 `list` and `show` print JSON with `--json`.
 
+### See what your agents did
+
+Claude Code, Codex and Copilot each keep a file of every session you run with them.
+alamino reads from those files where a session ran and when, and keeps the sessions that worked in a registered project:
+
+```sh
+alamino session capture
+```
+
+```text
+Sessions the agents kept since 2026-05-01 09:00
+  found                      6
+  in a registered project    4
+  stored for the first time  4
+alamino session list shows them, and alamino status shows them branch by branch.
+```
+
+A session that is stored already is brought up to date and not stored again, so run the command as often as you like.
+`alamino status` then shows, under the tasks of each project, the branches your agents worked on:
+
+```text
+shop  acme/shop
+  ID  LANE     STATUS   YOU CAN     TASK
+  2   Backlog  Backlog  done, drop  Fix the login redirect
+  Captured agent work
+    BRANCH  AGENTS           SESSIONS  LAST ACTIVE       LAST SESSION FILE
+    cart    claude, copilot  3         2026-05-08 08:40  /home/you/.copilot/session-state/4e5f/events.jsonl
+    main    claude           1         2026-05-06 17:12  /home/you/.claude/projects/-home-you-shop/0a1b.jsonl
+```
+
+A session belongs to a project when it worked in the checkout you registered, in another working tree of it, or in another clone of the same repository.
+An agent records the branch of the folder a session was started in.
+So a session started inside the project is counted under its branch, once for each branch it saw, and a session started in another place that only came to work in the project is counted under `-`, for no branch.
+
+alamino keeps the folder, the branch, the moments and the path of the session file, so you can find the session again.
+It keeps nothing of what was said in a session.
+
+| Command | What it does |
+| --- | --- |
+| `alamino session capture` | Looks at the sessions of the last 7 days and stores the ones of your projects. `--days` looks further back, or less far. |
+| `alamino session list` | Lists the stored sessions, the last active first, a line for each session on each branch. `--project` keeps one project, and `--all` lists more than the last 50. |
+| `alamino status` | Prints the board, with the last ten branches your agents worked on under the tasks of each project. |
+
+`capture` and `list` print JSON with `--json`.
+
 ## Security notes
 
 These are the risks that stay with you when you run alamino.
@@ -395,7 +441,14 @@ What is true today:
   `alamino plan list` opens the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
   It does not follow a link out of the checkout, it writes nothing there, and it asks nothing of git.
   The text of each file goes into the database, so that a task can point at the item it came from.
-- **Your tasks and the text of your plan files are in the database, as plain text.**
+- **alamino reads where and when your agents worked, and nothing of what was said.**
+  `alamino session capture` opens the session files of Claude Code (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`), the index of Codex (`~/.codex/state_*.sqlite`, or `CODEX_HOME`) and the session files of Copilot (`~/.copilot/session-state`), and writes to none of them.
+  From each it takes the folder the agent was in, the branch it recorded and the time, and it takes nothing else: no prompt, no answer, no title and no command.
+  To find those three it goes through a session file line by line, and what else a line holds is neither decoded nor kept.
+  It stores those, the name the agent gives the session and the path of its file, for the sessions that worked in a registered project.
+  For a folder outside your registered checkouts it asks git which repository the folder belongs to, which reads and writes nothing there.
+  A session file is written by another program, so a name in it that holds a character a terminal obeys is not kept.
+- **Your tasks, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 
 What the role pipeline adds when it lands, in phase 3:
