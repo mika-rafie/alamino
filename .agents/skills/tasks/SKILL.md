@@ -26,6 +26,8 @@ It is open until a person closes it, as done or as dropped.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
 - `frontend/src/Board.tsx`: the board in the window, from `Board` of `internal/bridge`, which is what `alamino status --json` prints.
   `taskCommands` says which command does each action.
+- `frontend/src/Backlog.tsx` (the form that adds a task, and the list of `alamino task list`), `frontend/src/TaskPanel.tsx` (one task, as `alamino task show` prints it) and `frontend/src/TaskControls.tsx` (the controls of a task, on its card and in its panel).
+  `calls` in `TaskControls.tsx` is the window's `taskCommands`: the call that does each action.
 
 ## Invariants
 
@@ -55,6 +57,8 @@ It is open until a person closes it, as done or as dropped.
   Regression: `TestTheTextOfATaskIsPrintedAsTypedAndDoesNothing`.
 - `ProjectAt` only reads the folder: the top of its main working tree, compared with the checkouts of the registered projects as files (`os.SameFile`), so a worktree, a symbolic link or another spelling of the path finds the same project.
   A command outside every registered checkout does not guess a project.
+- The window draws every control of a status, on a card and in the panel, and a disabled one is drawn with `aria-disabled`: pressing it shows its reason and sends nothing.
+  Regression: the tests of `TaskControls` in `Board.test.tsx` and `TaskPanel.test.tsx`.
 - What the window loops over is never null: a lane with no task has an empty list, and a task that is open has a `closedAt` of null.
   Regression: `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver`, which pins the whole shape.
 
@@ -64,3 +68,4 @@ It is open until a person closes it, as done or as dropped.
 2. Add the function that does it to `internal/core`, and make it call `allowed` first.
 3. Add it to `acts` in `TestTheCoreDoesExactlyWhatTheStatusEnables`.
 4. Add its command to `taskCommands` in `internal/cli/task.go`, or leave it out when it is done in the app only: `task show` then says "in the app".
+5. Add its method to `internal/bridge` and its call to `calls` in `frontend/src/TaskControls.tsx`, or the window says it cannot do it yet when the control is pressed.
