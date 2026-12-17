@@ -96,6 +96,68 @@ func (s *Service) Board(ctx context.Context) (core.Board, error) {
 	return c.Board(ctx, "")
 }
 
+// Projects returns every registered project, as alamino project list --json
+// prints them.
+func (s *Service) Projects(ctx context.Context) ([]core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return nil, err
+	}
+	return c.Projects(ctx)
+}
+
+// Tasks returns the open tasks of every project, or of the one named, the
+// oldest first, and after them the closed ones when closed is true. It is
+// what alamino task list --json prints, with --project and --all.
+func (s *Service) Tasks(ctx context.Context, project string, closed bool) ([]core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return nil, err
+	}
+	return c.Tasks(ctx, core.TaskQuery{Project: project, Closed: closed})
+}
+
+// Task returns the task with a number, with its status and every control. It
+// is what alamino task show --json prints.
+func (s *Service) Task(ctx context.Context, id int64) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.Task(ctx, id)
+}
+
+// AddTask adds a task to the backlog of the project named, as alamino task add
+// does with --project and --body. The core checks the text and refuses what it
+// does not take.
+func (s *Service) AddTask(ctx context.Context, project, title, body string) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.AddTask(ctx, core.NewTask{Project: project, Title: title, Body: body})
+}
+
+// MarkTaskDone closes a task as done, as alamino task done does. The core
+// refuses it when the status of the task has the control disabled.
+func (s *Service) MarkTaskDone(ctx context.Context, id int64) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.MarkTaskDone(ctx, id)
+}
+
+// DropTask closes a task that will not be done, as alamino task drop does. The
+// core refuses it when the status of the task has the control disabled.
+func (s *Service) DropTask(ctx context.Context, id int64) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.DropTask(ctx, id)
+}
+
 // About returns the version of the running program.
 func (s *Service) About() About {
 	return About{
