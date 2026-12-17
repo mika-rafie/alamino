@@ -180,6 +180,10 @@ func TestASectionThatIsGoneIsDeletedUnlessATaskWasMadeFromIt(t *testing.T) {
 	if still := items["delivery"]; !still.GoneAt.IsZero() {
 		t.Errorf("a section that is still in the file is marked gone: %+v", still)
 	}
+	// What is in the file comes first, and what left it after.
+	if want := []string{"delivery", "delivery/phase-1"}; !reflect.DeepEqual(anchors(itemsOf(t, d, p.ID)), want) {
+		t.Errorf("the sections are read in the order %q, want %q", anchors(itemsOf(t, d, p.ID)), want)
+	}
 
 	// It stays gone since the first time it was missed.
 	store(t, d, p.ID, missed.Add(time.Hour), shorter)

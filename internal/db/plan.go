@@ -227,12 +227,12 @@ func (d *DB) Plans(ctx context.Context, projectID int64) ([]Plan, error) {
 
 // PlanItems returns the sections of the plan files of a project: file after
 // file in the order Plans gives them, and in each file in the order of its
-// text. The sections that are gone come first in their file. A project id of
+// text. The sections that are gone come last in their file. A project id of
 // 0 means every project.
 func (d *DB) PlanItems(ctx context.Context, projectID int64) ([]PlanItem, error) {
 	rows, err := d.sql.QueryContext(ctx,
 		`SELECT `+planItemColumns+` FROM plan_item JOIN plan ON plan.id = plan_item.plan_id
-		 WHERE (?1 = 0 OR plan.project_id = ?1) ORDER BY plan.project_id, plan.path, plan_item.position, plan_item.id`, projectID)
+		 WHERE (?1 = 0 OR plan.project_id = ?1) ORDER BY plan.project_id, plan.path, plan_item.gone_at != '', plan_item.position, plan_item.id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read plan items: %w", err)
 	}
