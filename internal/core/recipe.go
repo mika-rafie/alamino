@@ -17,6 +17,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/git"
 	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/status"
 	"github.com/mika-rafie/alamino/internal/survey"
 )
 
@@ -39,6 +40,26 @@ type ProjectRecipe struct {
 	// NotInCheckout is the files to copy that are not files of the checkout
 	// now.
 	NotInCheckout []string `json:"notInCheckout"`
+	// Fingerprint names the recipe exactly as it is given here. Confirming
+	// takes it, so that a recipe that changed since it was shown is not
+	// confirmed in the place of the one that was read.
+	Fingerprint string `json:"fingerprint"`
+	// ConfirmedAt is when a person confirmed the recipe as it is, and nil
+	// for a recipe nobody confirmed since its last change.
+	ConfirmedAt *time.Time `json:"confirmedAt"`
+	// Status is where the recipe stands and what can be done with it, each
+	// control enabled or disabled with its reason.
+	Status status.RecipeStatus `json:"status"`
+}
+
+// RecipeNotice is what a person is told before they confirm a recipe. Both
+// programs show it, word for word, where the confirmation is asked.
+var RecipeNotice = []string{
+	"Confirming lets alamino run the commands of this recipe with a shell, as you, in working trees of the project that it makes under its own folder.",
+	"The files it copies there from your checkout can hold secrets, and whatever works in such a tree can read them.",
+	"Today that is the commands of the recipe, when you ask for a check.",
+	"When the role pipeline lands it is also its agents, which run with their permission checks bypassed: the same exposure as an agent working in your own checkout.",
+	"A change to the recipe asks for the confirmation again.",
 }
 
 // CopyCandidate is a file of a checkout that a recipe could copy.
@@ -134,6 +155,55 @@ func (c *Core) ResetRecipe(ctx context.Context, project string) (ProjectRecipe, 
 		return ProjectRecipe{}, err
 	}
 	return proposed, nil
+}
+
+// ConfirmRecipe records that a person read the recipe of a project and lets
+// it be run as it is. shown is the fingerprint of the recipe they were
+// shown: a recipe that changed since is not confirmed, and they are sent
+// back to read it.
+//
+// A proposed recipe that is confirmed becomes the person's, as it was shown,
+// and no longer follows the repository: what was confirmed is what is run.
+func (c *Core) ConfirmRecipe(ctx context.Context, project, shown string) (ProjectRecipe, error) {
+	row, err := c.find(ctx, project)
+	if err != nil {
+		return ProjectRecipe{}, err
+	}
+	current, err := c.recipeOf(ctx, row)
+	if err != nil {
+		return ProjectRecipe{}, err
+	}
+	if err := recipeAllows(current, status.ConfirmRecipe); err != nil {
+		return ProjectRecipe{}, err
+	}
+	if shown != current.Fingerprint {
+		return ProjectRecipe{}, fmt.Errorf("the recipe of %s is not the one that was shown: it changed since, or the fingerprint was mistyped. Read it again before you confirm it", row.Name)
+	}
+	text, err := json.Marshal(current.Recipe)
+	if err != nil {
+		return ProjectRecipe{}, fmt.Errorf("confirm the recipe: %w", err)
+	}
+	confirmed, err := c.db.ConfirmProjectSetup(ctx, row.ID, text, c.now())
+	if err != nil {
+		return ProjectRecipe{}, err
+	}
+	if !confirmed {
+		return ProjectRecipe{}, fmt.Errorf("the recipe of %s changed while it was being confirmed: read it again before you confirm it", row.Name)
+	}
+	return c.recipeOf(ctx, row)
+}
+
+// recipeAllows returns the refusal of an action on a recipe whose control is
+// disabled, and nil for one that can be done.
+func recipeAllows(r ProjectRecipe, action status.Action) error {
+	control, known := r.Status.Control(action)
+	if !known {
+		return fmt.Errorf("a recipe has no action %q", action)
+	}
+	if !control.Enabled {
+		return &Refusal{Subject: "the recipe of " + r.Project, Control: control}
+	}
+	return nil
 }
 
 // CopyCandidates lists the files of the checkout of a project that git
@@ -275,8 +345,9 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	if !ok {
 		return nil, nil
 	}
-	view := recipeView(row, read)
+	view := recipeView(row, read, !setup.ConfirmedAt.IsZero())
 	view.UpdatedAt = moment(setup.UpdatedAt)
+	view.ConfirmedAt = moment(setup.ConfirmedAt)
 	return &view, nil
 }
 
@@ -298,7 +369,7 @@ func (c *Core) proposedRecipe(ctx context.Context, row db.Project) (ProjectRecip
 	if err != nil {
 		return ProjectRecipe{}, fmt.Errorf("the recipe proposed for %s: %w", row.Name, err)
 	}
-	view := recipeView(row, proposed)
+	view := recipeView(row, proposed, false)
 	view.Proposed = true
 	view.Commit = read.Commit
 	return view, nil
@@ -328,8 +399,11 @@ func (c *Core) storeRecipe(ctx context.Context, row db.Project, r recipe.Recipe)
 	return *stored, nil
 }
 
-func recipeView(row db.Project, r recipe.Recipe) ProjectRecipe {
-	view := ProjectRecipe{Project: row.Name, Recipe: r, NotInCheckout: []string{}}
+func recipeView(row db.Project, r recipe.Recipe, confirmed bool) ProjectRecipe {
+	view := ProjectRecipe{
+		Project: row.Name, Recipe: r, NotInCheckout: []string{}, Fingerprint: recipe.Fingerprint(r),
+		Status: status.OfRecipe(status.RecipeFacts{Confirmed: confirmed, Empty: r.Empty()}),
+	}
 	for _, file := range r.Copy {
 		if !isFile(row.Checkout, file) {
 			view.NotInCheckout = append(view.NotInCheckout, file)

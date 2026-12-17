@@ -15,6 +15,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/status"
 )
 
 // lockedShop is the shop with what a recipe is proposed from: a lockfile in
@@ -98,7 +99,9 @@ func TestAProjectHasTheProposedRecipeUntilAPersonChangesIt(t *testing.T) {
 	want := `{"project":"shop","recipe":{"version":1,"folders":[` +
 		`{"path":"api","install":["uv sync --locked"],"test":["uv run pytest"],"lint":["uv run ruff check ."]},` +
 		`{"path":"web","install":["pnpm install --frozen-lockfile"],"test":["pnpm test"],"lint":["pnpm lint"]}],"copy":[]},` +
-		`"proposed":true,"commit":"` + head + `","updatedAt":null,"notInCheckout":[]}`
+		`"proposed":true,"commit":"` + head + `","updatedAt":null,"notInCheckout":[],"fingerprint":"a1f91045a793b4fa","confirmedAt":null,` +
+		`"status":{"state":"unconfirmed","label":"Not confirmed","controls":[{"action":"confirm","label":"Confirm","enabled":true,"reason":""},` +
+		`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."}]}}`
 	if text, err := jsonText(got); err != nil || text != want {
 		t.Errorf("the recipe is\n%s (err %v)\nwant\n%s", text, err, want)
 	}
@@ -483,6 +486,129 @@ func TestARecipeIsReadFromTheJSONItIsPrintedAs(t *testing.T) {
 	} {
 		if got, err := ReadRecipe([]byte(tc.text)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %+v, %v, want a refusal that says %q", name, got, err, tc.want)
+		}
+	}
+}
+
+// A recipe is confirmed by the fingerprint of the one that was shown. What
+// is confirmed is then what is stored, and it no longer follows the
+// repository.
+func TestARecipeIsConfirmedAsItWasShown(t *testing.T) {
+	c, _ := newCore(t)
+	_, repo := registered(t, c)
+	shown := recipeOf(t, c, "shop")
+	if shown.Status.State != status.RecipeUnconfirmed || shown.ConfirmedAt != nil || shown.Fingerprint != recipe.Fingerprint(shown.Recipe) {
+		t.Fatalf("a recipe nobody confirmed is %+v", shown)
+	}
+
+	const changedSince = "the recipe of shop is not the one that was shown: it changed since, or the fingerprint was mistyped. Read it again before you confirm it"
+	for _, wrong := range []string{"", "0123456789abcdef", shown.Fingerprint[:15], shown.Fingerprint + "0", strings.ToUpper(shown.Fingerprint)} {
+		if got, err := c.ConfirmRecipe(ctx, "shop", wrong); err == nil || err.Error() != changedSince {
+			t.Errorf("confirming by %q gives %+v, %v, want the refusal %q", wrong, got, err, changedSince)
+		}
+	}
+
+	// The repository changes what is proposed between the reading and the
+	// confirmation: a workflow now installs something else.
+	repo.Write(".github/workflows/api.yml", "name: API\non: [push]\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n"+
+		"      - working-directory: api\n        run: uv sync --locked --all-extras\n")
+	repo.Commit("api: install the extras in CI")
+	if _, err := c.RefreshProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ConfirmRecipe(ctx, "shop", shown.Fingerprint); err == nil || err.Error() != changedSince {
+		t.Errorf("confirming a recipe that changed since gives %+v, %v, want the refusal %q", got, err, changedSince)
+	}
+	if hasStoredRecipe(t, c) {
+		t.Fatal("a refused confirmation stored a recipe")
+	}
+
+	shown = recipeOf(t, c, "shop")
+	c.now = func() time.Time { return clock.Add(time.Minute) }
+	confirmed, err := c.ConfirmRecipe(ctx, "shop", shown.Fingerprint)
+	if err != nil {
+		t.Fatalf("ConfirmRecipe: %v", err)
+	}
+	if !reflect.DeepEqual(confirmed.Recipe, shown.Recipe) || confirmed.Fingerprint != shown.Fingerprint {
+		t.Errorf("what was confirmed is\n%s\nand what was shown is\n%s", written(confirmed.Recipe), written(shown.Recipe))
+	}
+	if confirmed.Proposed || confirmed.Commit != "" || confirmed.ConfirmedAt == nil || !confirmed.ConfirmedAt.Equal(clock.Add(time.Minute)) ||
+		confirmed.Status.State != status.RecipeConfirmed || confirmed.Status.Label != "Confirmed" {
+		t.Errorf("the confirmed recipe is %+v", confirmed)
+	}
+	if again := recipeOf(t, c, "shop"); !reflect.DeepEqual(again, confirmed) {
+		t.Errorf("read back\n%+v\nwant\n%+v", again, confirmed)
+	}
+
+	// What was confirmed is what stays, whatever the repository says next.
+	repo.Write(".github/workflows/api.yml", "name: API\non: [push]\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n"+
+		"      - working-directory: api\n        run: uv sync --locked --all-extras --all-groups\n")
+	repo.Commit("api: install every group in CI")
+	if _, err := c.RefreshProject(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if again := recipeOf(t, c, "shop"); !reflect.DeepEqual(again, confirmed) {
+		t.Errorf("after the repository changed the confirmed recipe is\n%+v\nwant\n%+v", again, confirmed)
+	}
+
+	// It is confirmed once.
+	var refusal *Refusal
+	if _, err := c.ConfirmRecipe(ctx, "shop", confirmed.Fingerprint); !errors.As(err, &refusal) ||
+		err.Error() != "Confirm is not possible for the recipe of shop. This recipe is confirmed as it is." {
+		t.Errorf("confirming a confirmed recipe gives %v", err)
+	}
+}
+
+func TestAChangeOfARecipeAsksForTheConfirmationAgain(t *testing.T) {
+	c, _ := newCore(t)
+	registered(t, c)
+	shown := recipeOf(t, c, "shop")
+	confirmed, err := c.ConfirmRecipe(ctx, "shop", shown.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The same recipe stored again is no change.
+	if again, err := c.SetRecipe(ctx, "shop", confirmed.Recipe); err != nil || !reflect.DeepEqual(again, confirmed) {
+		t.Errorf("the same recipe set again gives\n%+v (err %v)\nwant\n%+v", again, err, confirmed)
+	}
+
+	changed, err := c.EditRecipe(ctx, "shop", recipe.Edit{SetCopy: true, Copy: []string{"api/.env"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.ConfirmedAt != nil || changed.Status.State != status.RecipeUnconfirmed || changed.Fingerprint == confirmed.Fingerprint {
+		t.Errorf("a changed recipe is %+v, want it not confirmed, under another fingerprint", changed)
+	}
+	// The fingerprint that was confirmed does not confirm the changed one.
+	if _, err := c.ConfirmRecipe(ctx, "shop", confirmed.Fingerprint); err == nil || !strings.Contains(err.Error(), "is not the one that was shown") {
+		t.Errorf("the old fingerprint on the changed recipe gives %v", err)
+	}
+
+	// Changed back, it reads as it did and still asks to be confirmed.
+	back, err := c.EditRecipe(ctx, "shop", recipe.Edit{SetCopy: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Fingerprint != confirmed.Fingerprint || back.ConfirmedAt != nil || back.Status.State != status.RecipeUnconfirmed {
+		t.Errorf("changed back, the recipe is %+v, want the first fingerprint, not confirmed", back)
+	}
+	if again, err := c.ConfirmRecipe(ctx, "shop", back.Fingerprint); err != nil || again.ConfirmedAt == nil {
+		t.Errorf("confirming it again gives %+v, %v", again, err)
+	}
+
+	// A reset takes the confirmation with the recipe.
+	reset, err := c.ResetRecipe(ctx, "shop")
+	if err != nil || !reset.Proposed || reset.ConfirmedAt != nil || reset.Status.State != status.RecipeUnconfirmed {
+		t.Errorf("after a reset the recipe is %+v (err %v), want the proposal, not confirmed", reset, err)
+	}
+}
+
+func TestWhatAPersonIsToldBeforeConfirmingSaysWhatItAllows(t *testing.T) {
+	told := strings.Join(RecipeNotice, " ")
+	for _, want := range []string{"with a shell", "secrets", "permission checks bypassed", "asks for the confirmation again"} {
+		if !strings.Contains(told, want) {
+			t.Errorf("the notice does not say %q:\n%s", want, told)
 		}
 	}
 }
