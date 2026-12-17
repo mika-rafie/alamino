@@ -349,11 +349,11 @@ func TestListingWhatCouldBeCopiedRunsNothingOfTheCheckout(t *testing.T) {
 		t.Error("listing the candidates ran the program the checkout names as its watcher")
 	}
 
-	// The same listing asked of git plainly does run it, so the check above
-	// is not empty.
-	checkout.Git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+	// Git does run it when it is asked plainly what the files are, so the
+	// check above is not empty.
+	checkout.Git("status", "--porcelain")
 	if _, err := os.Stat(ran); err != nil {
-		t.Errorf("a plain listing did not run the watcher either, so this test proves nothing: %v", err)
+		t.Errorf("git did not run the watcher when asked plainly either, so this test proves nothing: %v", err)
 	}
 }
 
