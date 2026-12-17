@@ -7,9 +7,14 @@
 //
 // Whatever arrives here from the window is data: it is checked, bounded and
 // never used as markup or as a command.
+//
+// What the window shows comes from internal/core, the functions the alamino
+// command calls, and a method here passes on what they return. No method
+// decides a state, a lane or whether something can be done.
 package bridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/mika-rafie/alamino/internal/buildinfo"
+	"github.com/mika-rafie/alamino/internal/core"
 )
 
 // About is what the window shows about the running program. Commit and Date
@@ -42,12 +48,20 @@ type Options struct {
 	OpenURL func(address string) error
 	// Log receives what the window reports. A nil Log discards it.
 	Log *slog.Logger
+	// Core is what the window shows and changes. It is nil when it could not
+	// be opened, and Unavailable then says why.
+	Core *core.Core
+	// Unavailable is why the core could not be opened. Every call that needs
+	// the core returns it, so the window shows it in place of a screen.
+	Unavailable error
 }
 
 // Service is the set of calls bound to the window.
 type Service struct {
-	openURL func(address string) error
-	log     *slog.Logger
+	openURL     func(address string) error
+	log         *slog.Logger
+	core        *core.Core
+	unavailable error
 }
 
 // New returns the service bound to the window.
@@ -56,7 +70,30 @@ func New(opts Options) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{openURL: opts.OpenURL, log: log}
+	unavailable := opts.Unavailable
+	if opts.Core == nil && unavailable == nil {
+		unavailable = errors.New("this window was opened without the data of alamino")
+	}
+	return &Service{openURL: opts.OpenURL, log: log, core: opts.Core, unavailable: unavailable}
+}
+
+// opened is the core, or why there is none.
+func (s *Service) opened() (*core.Core, error) {
+	if s.core == nil {
+		return nil, s.unavailable
+	}
+	return s.core, nil
+}
+
+// Board returns the board of every project: its lanes with their tasks, each
+// with its status and every control, then the work agents did in it. It is
+// what alamino status --json prints.
+func (s *Service) Board(ctx context.Context) (core.Board, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Board{}, err
+	}
+	return c.Board(ctx, "")
 }
 
 // About returns the version of the running program.

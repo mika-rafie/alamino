@@ -1,0 +1,146 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mika-rafie/alamino/internal/cli"
+	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/gittest"
+	"github.com/mika-rafie/alamino/internal/paths"
+)
+
+func TestMain(m *testing.M) {
+	gittest.Main(m)
+}
+
+// command runs the alamino command, which must succeed, and returns what it
+// printed.
+func command(t *testing.T, args ...string) string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := cli.Run(context.Background(), args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("alamino %s: code %d, stderr %q", strings.Join(args, " "), code, errOut.String())
+	}
+	return out.String()
+}
+
+// useHome gives the programs a home of their own for one test, and the agents
+// one too, so that no test reads the sessions of whoever runs it.
+func useHome(t *testing.T) (agents string) {
+	t.Helper()
+	t.Setenv("ALAMINO_HOME", filepath.Join(t.TempDir(), "home"))
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	agents = t.TempDir()
+	for name, value := range map[string]string{"HOME": agents, "USERPROFILE": agents, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""} {
+		t.Setenv(name, value)
+	}
+	return agents
+}
+
+// openCore opens the core of the home useHome gave, as the app does.
+func openCore(t *testing.T) *core.Core {
+	t.Helper()
+	home, err := paths.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := core.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// claudeSession writes a session of Claude Code that worked in a folder on a
+// branch an hour ago.
+func claudeSession(t *testing.T, agents, folder, branch string) {
+	t.Helper()
+	line, err := json.Marshal(map[string]any{
+		"type": "user", "cwd": folder, "gitBranch": branch,
+		"timestamp": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(agents, ".claude", "projects", "-a-place", "0a1b.jsonl")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// asData reads a JSON text into plain values, so two texts that differ only
+// in their spacing compare equal.
+func asData(t *testing.T, text []byte) any {
+	t.Helper()
+	var data any
+	if err := json.Unmarshal(text, &data); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, text)
+	}
+	return data
+}
+
+// The window and the command show one board, because both ask the same
+// function: every task with the same status and the same controls, and the
+// same work of the agents.
+func TestTheWindowGetsTheBoardTheCommandPrints(t *testing.T) {
+	agents := useHome(t)
+	repo := gittest.NewRepo(t)
+	repo.Write("README.md", "# shop\n")
+	repo.Commit("start the shop")
+	checkout := gittest.NewGitHub(t).Checkout("acme/shop", repo)
+	command(t, "project", "add", checkout.Dir)
+
+	command(t, "task", "add", "--project", "shop", "Show the total in the cart")
+	command(t, "task", "add", "--project", "shop", `<img src=x onerror="alert(1)"> $(rm -rf ~)`, "--body", "a\n\tb")
+	command(t, "task", "add", "--project", "shop", "Give up on the old theme")
+	command(t, "task", "done", "1")
+	command(t, "task", "drop", "3")
+	claudeSession(t, agents, checkout.Dir, "cart")
+	command(t, "session", "capture")
+
+	board, err := New(Options{Core: openCore(t)}).Board(context.Background())
+	if err != nil {
+		t.Fatalf("Board: %v", err)
+	}
+	fromWindow, err := json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromCommand := command(t, "status", "--json")
+
+	if got, want := asData(t, fromWindow), asData(t, []byte(fromCommand)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the window gets\n%s\nwhere the command prints\n%s", fromWindow, fromCommand)
+	}
+	// The board above must hold what is worth comparing.
+	for _, want := range []string{`"id":1`, `"id":2`, `"branch":"cart"`, `onerror`} {
+		if !strings.Contains(string(fromWindow), want) {
+			t.Errorf("the board compared holds no %s:\n%s", want, fromWindow)
+		}
+	}
+}
+
+func TestWithoutItsDataTheWindowIsToldWhy(t *testing.T) {
+	why := errors.New("the database was written by a newer alamino")
+
+	_, err := New(Options{Unavailable: why}).Board(context.Background())
+	if !errors.Is(err, why) {
+		t.Fatalf("Board returned %v, want %v", err, why)
+	}
+
+	if _, err := New(Options{}).Board(context.Background()); err == nil {
+		t.Fatal("Board answered without a core")
+	}
+}
