@@ -121,31 +121,35 @@ func (d *DB) StoreSessions(ctx context.Context, seen []SeenSession, at time.Time
 	return after - before, nil
 }
 
-// Sessions returns the sessions of a project, the last active first. A
-// project id of 0 means every project, and a limit of 0 means no limit.
-func (d *DB) Sessions(ctx context.Context, projectID int64, limit int) ([]Session, error) {
+// Sessions returns the sessions of a project, the last active first, and how
+// many there are in all. A project id of 0 means every project, and a limit
+// of 0 means no limit.
+func (d *DB) Sessions(ctx context.Context, projectID int64, limit int) (sessions []Session, total int, err error) {
 	if limit <= 0 {
 		limit = -1
+	}
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM session WHERE (?1 = 0 OR project_id = ?1)`, projectID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count sessions: %w", err)
 	}
 	rows, err := d.sql.QueryContext(ctx,
 		`SELECT `+sessionColumns+` FROM session WHERE (?1 = 0 OR project_id = ?1)
 		 ORDER BY last_activity DESC, id DESC LIMIT ?2`, projectID, limit)
 	if err != nil {
-		return nil, fmt.Errorf("read sessions: %w", err)
+		return nil, 0, fmt.Errorf("read sessions: %w", err)
 	}
 	defer rows.Close()
-	sessions := []Session{}
+	sessions = []Session{}
 	for rows.Next() {
 		s, err := scanSession(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		sessions = append(sessions, s)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read sessions: %w", err)
+		return nil, 0, fmt.Errorf("read sessions: %w", err)
 	}
-	return sessions, nil
+	return sessions, total, nil
 }
 
 // SessionWork returns the sessions of a project branch by branch, the branch

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,8 +60,14 @@ type Capture struct {
 	// New is how many stretches of work were stored for the first time. A
 	// session that worked on two branches is two.
 	New int `json:"new"`
-	// Problems names the agents whose sessions could not be read, and why.
-	Problems []string `json:"problems"`
+	// Problems is the agents whose sessions could not be read.
+	Problems []CaptureProblem `json:"problems"`
+}
+
+// CaptureProblem is why the sessions of one agent could not be read.
+type CaptureProblem struct {
+	Agent   string `json:"agent"`
+	Problem string `json:"problem"`
 }
 
 // SessionQuery says which sessions are asked for.
@@ -72,8 +79,18 @@ type SessionQuery struct {
 	Limit int
 }
 
+// SessionList is stored sessions, the last active first.
+type SessionList struct {
+	Sessions []Session `json:"sessions"`
+	// More is how many older sessions are not listed.
+	More int `json:"more"`
+}
+
 // SessionWindow is how far back a capture looks when it is not told.
 const SessionWindow = 7 * 24 * time.Hour
+
+// MaxSessionWindow is the furthest back a capture can be told to look.
+const MaxSessionWindow = 10 * 365 * 24 * time.Hour
 
 // capturedShown is how many branches of captured work a band of the board
 // lists.
@@ -87,32 +104,35 @@ const (
 	maxSessionIDLength = 255
 )
 
-// CaptureSessions looks at the sessions the agents kept since a moment, and
-// stores the ones that worked in a registered project. A zero moment means
-// SessionWindow ago.
+// CaptureSessions looks at the sessions the agents kept in a length of time
+// up to now, and stores the ones that worked in a registered project. A
+// length of zero means SessionWindow.
 //
 // The session files are only read, and so is every folder a session worked
 // in. Where a session ran and when is stored, with the path of its file. What
 // was said in it is not read.
-func (c *Core) CaptureSessions(ctx context.Context, since time.Time) (Capture, error) {
-	if since.IsZero() {
-		since = c.now().Add(-SessionWindow)
+func (c *Core) CaptureSessions(ctx context.Context, back time.Duration) (Capture, error) {
+	switch {
+	case back == 0:
+		back = SessionWindow
+	case back < 0 || back > MaxSessionWindow:
+		return Capture{}, fmt.Errorf("a capture looks back up to %d days, not %s", int(MaxSessionWindow/(24*time.Hour)), back)
 	}
-	capture := Capture{Since: since, Problems: []string{}}
+	capture := Capture{Since: c.now().Add(-back), Problems: []CaptureProblem{}}
 	projects, err := c.db.Projects(ctx)
 	if err != nil {
 		return Capture{}, err
 	}
 
 	options := c.sessions
-	options.Since = since
-	found, err := agentsession.Recent(ctx, c.readers, options)
-	if ctx.Err() != nil {
-		return Capture{}, ctx.Err()
-	}
+	options.Since = capture.Since
+	found, problems, err := agentsession.Recent(ctx, c.readers, options)
 	if err != nil {
-		// The agents that could be read still count.
-		capture.Problems = problems(err)
+		return Capture{}, err
+	}
+	// The agents that could be read still count.
+	for _, problem := range problems {
+		capture.Problems = append(capture.Problems, CaptureProblem{Agent: problem.Agent, Problem: problem.Err.Error()})
 	}
 	capture.Found = len(found)
 
@@ -134,24 +154,11 @@ func (c *Core) CaptureSessions(ctx context.Context, since time.Time) (Capture, e
 	return capture, nil
 }
 
-// problems returns each error of a joined error as a text of its own.
-func problems(err error) []string {
-	joined, ok := err.(interface{ Unwrap() []error })
-	if !ok {
-		return []string{err.Error()}
-	}
-	list := []string{}
-	for _, one := range joined.Unwrap() {
-		list = append(list, one.Error())
-	}
-	return list
-}
-
 // Sessions returns the stored sessions, the last active first.
-func (c *Core) Sessions(ctx context.Context, q SessionQuery) ([]Session, error) {
+func (c *Core) Sessions(ctx context.Context, q SessionQuery) (SessionList, error) {
 	rows, err := c.projectRows(ctx, q.Project)
 	if err != nil {
-		return nil, err
+		return SessionList{}, err
 	}
 	names := map[int64]string{}
 	for _, row := range rows {
@@ -161,9 +168,9 @@ func (c *Core) Sessions(ctx context.Context, q SessionQuery) ([]Session, error) 
 	if q.Project != "" {
 		projectID = rows[0].ID
 	}
-	stored, err := c.db.Sessions(ctx, projectID, q.Limit)
+	stored, total, err := c.db.Sessions(ctx, projectID, q.Limit)
 	if err != nil {
-		return nil, err
+		return SessionList{}, err
 	}
 	sessions := make([]Session, 0, len(stored))
 	for _, row := range stored {
@@ -173,7 +180,7 @@ func (c *Core) Sessions(ctx context.Context, q SessionQuery) ([]Session, error) 
 			StartedAt: moment(row.StartedAt), LastActivity: row.LastActivity,
 		})
 	}
-	return sessions, nil
+	return SessionList{Sessions: sessions, More: max(0, total-len(sessions))}, nil
 }
 
 // capturedWork returns the branches of a project that agents last worked on,

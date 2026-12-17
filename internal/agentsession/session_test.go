@@ -91,9 +91,9 @@ func TestTheSessionsOfEveryAgentComeTogetherTheLastActiveFirst(t *testing.T) {
 		{Agent: "two", ID: "c", LastActivity: noon.Add(time.Hour)},
 		{Agent: "two", ID: "a", LastActivity: noon},
 	}}
-	got, err := Recent(ctx, []Reader{one, two}, Options{})
-	if err != nil {
-		t.Fatalf("Recent: %v", err)
+	got, problems, err := Recent(ctx, []Reader{one, two}, Options{})
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("Recent: %v, with the problems %+v", err, problems)
 	}
 	var order []string
 	for _, session := range got {
@@ -107,18 +107,18 @@ func TestTheSessionsOfEveryAgentComeTogetherTheLastActiveFirst(t *testing.T) {
 func TestAnAgentWhoseFilesCannotBeReadDoesNotHideTheOthers(t *testing.T) {
 	broken := fakeReader{name: "broken", err: errors.New("its index is locked")}
 	fine := fakeReader{name: "fine", sessions: []Session{{Agent: "fine", ID: "a"}}}
-	got, err := Recent(ctx, []Reader{broken, fine}, Options{})
-	if len(got) != 1 || got[0].Agent != "fine" {
-		t.Errorf("the sessions are %+v, want the one of the agent that could be read", got)
+	got, problems, err := Recent(ctx, []Reader{broken, fine}, Options{})
+	if err != nil || len(got) != 1 || got[0].Agent != "fine" {
+		t.Errorf("the sessions are %+v, %v, want the one of the agent that could be read", got, err)
 	}
-	if err == nil || err.Error() != "broken: its index is locked" {
-		t.Errorf("the error is %v, want it to name the agent and its problem", err)
+	if len(problems) != 1 || problems[0].Agent != "broken" || problems[0].Err != broken.err {
+		t.Errorf("the problems are %+v, want the one of the agent that could not be read", problems)
 	}
 
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
-	if got, err := Recent(stopped, []Reader{fine}, Options{}); got != nil || !errors.Is(err, context.Canceled) {
-		t.Errorf("after the caller stopped: %+v, %v", got, err)
+	if got, problems, err := Recent(stopped, []Reader{fine, broken}, Options{}); got != nil || problems != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("after the caller stopped: %+v, %+v, %v", got, problems, err)
 	}
 }
 

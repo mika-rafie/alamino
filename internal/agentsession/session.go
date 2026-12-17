@@ -81,24 +81,28 @@ func Readers() []Reader {
 	return []Reader{claudeReader{}, codexReader{}, copilotReader{}}
 }
 
+// Problem is why the sessions of one agent could not be read.
+type Problem struct {
+	// Agent is the name of the reader.
+	Agent string
+	Err   error
+}
+
 // Recent returns the sessions every reader finds, the last active first. One
 // agent whose files cannot be read does not hide the sessions of the others:
-// its error is returned next to what the others found.
-func Recent(ctx context.Context, readers []Reader, opts Options) ([]Session, error) {
-	var (
-		all      []Session
-		problems []error
-	)
+// its problem is returned next to what the others found. The error is for a
+// caller that stopped waiting.
+func Recent(ctx context.Context, readers []Reader, opts Options) (all []Session, problems []Problem, err error) {
 	for _, reader := range readers {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		found, err := reader.Recent(ctx, opts)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
-			problems = append(problems, errors.New(reader.Name()+": "+err.Error()))
+			problems = append(problems, Problem{Agent: reader.Name(), Err: err})
 		}
 		all = append(all, found...)
 	}
@@ -111,7 +115,7 @@ func Recent(ctx context.Context, readers []Reader, opts Options) ([]Session, err
 		}
 		return all[i].ID < all[j].ID
 	})
-	return all, errors.Join(problems...)
+	return all, problems, nil
 }
 
 func homeDir(opts Options) (string, error) {

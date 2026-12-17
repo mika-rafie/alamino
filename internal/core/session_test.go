@@ -110,7 +110,7 @@ func in(agent, id, folder, branch string, last time.Time) agentsession.Session {
 
 func capture(t *testing.T, c *Core) Capture {
 	t.Helper()
-	found, err := c.CaptureSessions(ctx, time.Time{})
+	found, err := c.CaptureSessions(ctx, 0)
 	if err != nil {
 		t.Fatalf("CaptureSessions: %v", err)
 	}
@@ -123,7 +123,7 @@ func sessions(t *testing.T, c *Core, q SessionQuery) []Session {
 	if err != nil {
 		t.Fatalf("Sessions: %v", err)
 	}
-	return list
+	return list.Sessions
 }
 
 // sameJSON compares two values as the window receives them.
@@ -160,7 +160,7 @@ func TestSessionsAreCapturedOnceHoweverOftenTheAgentsAreLookedAt(t *testing.T) {
 	second := claudeSession(t, c, "2c3d", turn{dir, "cart", "2026-05-04T10:00:00Z"})
 
 	sameJSON(t, "the first capture", capture(t, c),
-		Capture{Since: clock.Add(-SessionWindow), Found: 2, Kept: 2, New: 2, Problems: []string{}})
+		Capture{Since: clock.Add(-SessionWindow), Found: 2, Kept: 2, New: 2, Problems: []CaptureProblem{}})
 	stored := sessions(t, c, SessionQuery{})
 	started, last := when("2026-05-05T09:00:00Z"), when("2026-05-05T09:30:00.5Z")
 	older := when("2026-05-04T10:00:00Z")
@@ -173,7 +173,7 @@ func TestSessionsAreCapturedOnceHoweverOftenTheAgentsAreLookedAt(t *testing.T) {
 	}
 
 	sameJSON(t, "the second capture", capture(t, c),
-		Capture{Since: clock.Add(-SessionWindow), Found: 2, Kept: 2, New: 0, Problems: []string{}})
+		Capture{Since: clock.Add(-SessionWindow), Found: 2, Kept: 2, New: 0, Problems: []CaptureProblem{}})
 	sameJSON(t, "what is stored after the second capture", sessions(t, c, SessionQuery{}), stored)
 
 	// A session that went on is the same session, with a later last moment.
@@ -370,7 +370,7 @@ func TestAnAgentThatCannotBeReadIsAProblemAndTheOthersStillCount(t *testing.T) {
 
 	sameJSON(t, "the capture", capture(t, c), Capture{
 		Since: clock.Add(-SessionWindow), Found: 1, Kept: 1, New: 1,
-		Problems: []string{"codex: its index cannot be opened", "copilot: first line\nsecond line"},
+		Problems: []CaptureProblem{{Agent: "codex", Problem: "its index cannot be opened"}, {Agent: "copilot", Problem: "first line\nsecond line"}},
 	})
 	if got, want := branches(sessions(t, c, SessionQuery{})), []string{`shop claude 0a1b "main"`}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("the stored sessions are %q, want %q", got, want)
@@ -387,17 +387,22 @@ func TestACaptureLooksAWeekBackUnlessItIsToldHowFar(t *testing.T) {
 	if found := capture(t, c); !found.Since.Equal(clock.Add(-SessionWindow)) || found.Found != 1 || found.New != 1 {
 		t.Errorf("the capture is %+v, want the one session of the last week", found)
 	}
-	month := clock.Add(-30 * 24 * time.Hour)
+	month := 30 * 24 * time.Hour
 	found, err := c.CaptureSessions(ctx, month)
 	if err != nil {
 		t.Fatalf("CaptureSessions: %v", err)
 	}
-	if !found.Since.Equal(month) || found.Found != 2 || found.Kept != 2 || found.New != 1 {
+	if !found.Since.Equal(clock.Add(-month)) || found.Found != 2 || found.Kept != 2 || found.New != 1 {
 		t.Errorf("the capture of a month is %+v, want two sessions of which one is new", found)
 	}
 	// What was stored stays, however short the next look is.
-	if found, err := c.CaptureSessions(ctx, clock); err != nil || found.Found != 0 || found.New != 0 {
-		t.Errorf("the capture of no time at all is %+v, %v", found, err)
+	if found, err := c.CaptureSessions(ctx, time.Minute); err != nil || found.Found != 0 || found.New != 0 {
+		t.Errorf("the capture of a minute is %+v, %v", found, err)
+	}
+	for name, back := range map[string]time.Duration{"a time to come": -time.Hour, "longer than ten years": MaxSessionWindow + time.Hour} {
+		if _, err := c.CaptureSessions(ctx, back); err == nil || !strings.Contains(err.Error(), "looks back up to 3650 days") {
+			t.Errorf("%s: %v, want a refusal that says how far back a capture looks", name, err)
+		}
 	}
 	if got, want := branches(sessions(t, c, SessionQuery{})), []string{`shop claude this-week "main"`, `shop claude last-week "main"`}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("the stored sessions are %q, want %q", got, want)
@@ -528,7 +533,8 @@ func TestSessionsAreListedForOneProjectAndUpToANumber(t *testing.T) {
 	project(t, c, "gears", gearsDir)
 
 	// Nothing captured yet is an empty list, which is not null.
-	if text, err := jsonText(sessions(t, c, SessionQuery{})); err != nil || text != "[]" {
+	none, err := c.Sessions(ctx, SessionQuery{})
+	if text, _ := jsonText(none); err != nil || text != `{"sessions":[],"more":0}` {
 		t.Errorf("the sessions before any capture are %s, %v", text, err)
 	}
 	claudeSession(t, c, "0a1b", turn{shopDir, "main", "2026-05-05T09:00:00Z"})
@@ -547,6 +553,17 @@ func TestSessionsAreListedForOneProjectAndUpToANumber(t *testing.T) {
 	} {
 		if got := branches(sessions(t, c, check.query)); fmt.Sprint(got) != fmt.Sprint(check.want) {
 			t.Errorf("%s: the sessions are %q, want %q", name, got, check.want)
+		}
+	}
+	for name, check := range map[string]struct {
+		query SessionQuery
+		more  int
+	}{
+		"every one": {SessionQuery{}, 0}, "the last two": {SessionQuery{Limit: 2}, 1}, "more than there are": {SessionQuery{Limit: 9}, 0},
+		"the last one of a project": {SessionQuery{Project: "shop", Limit: 1}, 1}, "a project": {SessionQuery{Project: "gears"}, 0},
+	} {
+		if list, err := c.Sessions(ctx, check.query); err != nil || list.More != check.more {
+			t.Errorf("%s: %d more sessions are announced, %v, want %d", name, list.More, err, check.more)
 		}
 	}
 	if _, err := c.Sessions(ctx, SessionQuery{Project: "no-such-project"}); !errors.Is(err, ErrNoSuchProject) {

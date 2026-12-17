@@ -30,7 +30,7 @@ func storeSessions(t *testing.T, d *DB, at time.Time, sessions ...SeenSession) i
 
 func sessionsOf(t *testing.T, d *DB, projectID int64, limit int) []Session {
 	t.Helper()
-	sessions, err := d.Sessions(context.Background(), projectID, limit)
+	sessions, _, err := d.Sessions(context.Background(), projectID, limit)
 	if err != nil {
 		t.Fatalf("Sessions: %v", err)
 	}
@@ -69,8 +69,15 @@ func TestSessionsAreStoredAndReadBackTheLastActiveFirst(t *testing.T) {
 	if b := got[2]; b.Path != "" || !b.StartedAt.IsZero() || b.Branch != "" {
 		t.Errorf("the session with no file, no start and no branch reads %+v", b)
 	}
-	if limited := sessionsOf(t, d, p.ID, 2); len(limited) != 2 || limited[0].ExternalID != "c" {
-		t.Errorf("the two last active are %q", sessionNames(limited))
+	limited, total, err := d.Sessions(context.Background(), p.ID, 2)
+	if err != nil || len(limited) != 2 || limited[0].ExternalID != "c" || total != 3 {
+		t.Errorf("the two last active are %q of %d, %v, want two of 3", sessionNames(limited), total, err)
+	}
+	if _, total, err := d.Sessions(context.Background(), 0, 1); err != nil || total != 3 {
+		t.Errorf("every project has %d sessions, %v, want 3", total, err)
+	}
+	if _, total, err := d.Sessions(context.Background(), p.ID+1, 0); err != nil || total != 0 {
+		t.Errorf("another project has %d sessions, %v, want none", total, err)
 	}
 	if none := sessionsOf(t, d, p.ID+1, 0); none == nil || len(none) != 0 {
 		t.Errorf("the sessions of another project are %+v, want an empty list", none)
