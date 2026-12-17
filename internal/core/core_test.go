@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/agentsession"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
@@ -33,6 +34,9 @@ func newCore(t *testing.T) (*Core, *paths.Paths) {
 	}
 	t.Cleanup(func() { c.Close() })
 	c.now = func() time.Time { return clock }
+	// The agents of a test keep their sessions in a home of its own, so no
+	// test reads the sessions of whoever runs it.
+	c.sessions = agentsession.Options{HomeDir: t.TempDir()}
 	return c, home
 }
 

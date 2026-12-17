@@ -551,7 +551,9 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
           "tasks": [],
           "more": 0
         }
-      ]
+      ],
+      "captured": [],
+      "capturedMore": 0
     }
   ]
 }`

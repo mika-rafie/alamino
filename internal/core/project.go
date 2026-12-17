@@ -152,6 +152,12 @@ func readCheckout(ctx context.Context, path string) (checkout, error) {
 	if err != nil {
 		return checkout{}, fmt.Errorf("%s is not inside a git repository", path)
 	}
+	return readRepositoryAt(ctx, root)
+}
+
+// readRepositoryAt reads which repository on GitHub the repository at a
+// folder is a copy of, given the top of its main working tree.
+func readRepositoryAt(ctx context.Context, root string) (checkout, error) {
 	// The address as it is written in the checkout's config. The app's clone
 	// applies the person's url.insteadOf rules itself when it fetches.
 	addresses, err := git.GetConfiguredRemoteURLs(ctx, root, originRemote)

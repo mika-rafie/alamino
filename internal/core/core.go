@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/agentsession"
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/paths"
+	"github.com/mika-rafie/alamino/internal/runenv"
 )
 
 // Core is the open state of a program: the database and the app's home.
@@ -19,6 +21,10 @@ type Core struct {
 	db   *db.DB
 	home *paths.Paths
 	now  func() time.Time
+	// readers finds the sessions of the agents, and sessions says where the
+	// agents keep them.
+	readers  []agentsession.Reader
+	sessions agentsession.Options
 }
 
 // Open makes the folders of the app's home, opens the database and brings
@@ -31,7 +37,13 @@ func Open(home *paths.Paths) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Core{db: database, home: home, now: time.Now}, nil
+	return &Core{
+		db: database, home: home, now: time.Now,
+		readers: agentsession.Readers(),
+		// Where the agents keep their sessions is settled once, here, from
+		// the environment the program was started in.
+		sessions: agentsession.Options{Homes: runenv.CaptureTranscriptHomes()},
+	}, nil
 }
 
 // Close closes the database.

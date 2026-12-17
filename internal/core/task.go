@@ -63,6 +63,11 @@ type ProjectBoard struct {
 	// Repo is the owner/name of the repository on GitHub.
 	Repo  string `json:"repo"`
 	Lanes []Lane `json:"lanes"`
+	// Captured is the work agents did in the project outside the app, branch
+	// by branch, the branch last worked on first.
+	Captured []CapturedWork `json:"captured"`
+	// CapturedMore is how many older branches of such work are not listed.
+	CapturedMore int `json:"capturedMore"`
 }
 
 // Lane is one lane of one project.
@@ -332,6 +337,9 @@ func (c *Core) band(ctx context.Context, project db.Project) (ProjectBoard, erro
 	// gives to a done task.
 	if i, onBoard := at[status.Of(status.Facts{Closed: status.ClosedDone}).Lane]; onBoard {
 		band.Lanes[i].More = max(0, counts.Closed[string(status.ClosedDone)]-len(done))
+	}
+	if band.Captured, band.CapturedMore, err = c.capturedWork(ctx, project); err != nil {
+		return ProjectBoard{}, err
 	}
 	return band, nil
 }
