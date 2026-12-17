@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Core, Violation } from "./core";
+import type { Violation } from "./core";
 import { keepTheWindowInTheApp, reportViolations } from "./security";
+import { standIn } from "./test/core";
 
 function recordingCore() {
   const opened: string[] = [];
   const violations: Violation[] = [];
-  const core: Core = {
-    about: () => Promise.resolve({ version: "", commit: "", date: "" }),
+  const { core } = standIn({
     openExternal: (address) => {
       opened.push(address);
       return Promise.resolve();
@@ -16,7 +16,7 @@ function recordingCore() {
       violations.push(violation);
       return Promise.resolve();
     },
-  };
+  });
   return { core, opened, violations };
 }
 

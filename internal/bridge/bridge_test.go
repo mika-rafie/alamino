@@ -16,7 +16,7 @@ import (
 // The window can call every exported method of Service. This list is the whole
 // surface, so a new binding is a deliberate change to this test.
 func TestTheWindowCanCallOnlyTheListedMethods(t *testing.T) {
-	want := []string{"About", "OpenExternal", "ReportViolation"}
+	want := []string{"About", "Board", "OpenExternal", "ReportViolation"}
 
 	serviceType := reflect.TypeFor[*Service]()
 	var got []string

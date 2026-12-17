@@ -20,6 +20,21 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - The interface is embedded only under the `production` build tag (`frontend/assets_production.go`).
   A build without it has no interface and says so on start, and there is no dev-server mode: the window always runs what ships, under the one policy.
 
+## The core in the window
+
+- `cmd/alamino-app` gives `desktop.New` the function that opens the core (`Options.OpenCore`), and `desktop.New` calls it after `application.New`, where a second launch of the app ends, so a second launch never opens or migrates the database.
+  The bridge is registered after that, with `RegisterService`.
+- The app owns the core from there: it starts the watch of the database in `Run` and closes the core in Wails' `OnShutdown` hook (`App.shutDown`), because `Run` never returns on macOS.
+- A core that cannot be opened, such as a database a newer alamino wrote, does not stop the app.
+  Every bridge call that needs the core returns that error, and each screen shows it in its error state.
+- `core.WatchChanges` looks at SQLite's `data_version` on a connection of its own every half second, which sees the commits of the app's own connection and of the command alike.
+  Each change is sent to the page as the event `desktop.ChangedEvent`, which carries nothing, and a screen reads again what it shows (`core.onChange` in `frontend/src/core.ts`).
+  `TestThePageListensForTheEventTheAppSends` keeps the two names equal.
+- A bridge method passes on what a function of `internal/core` returns, and decides nothing.
+  The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
+- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database.
+- The window check opens a core in a home of its own under the system's temporary folder, so its page draws the real, empty board and never reads a person's data.
+
 ## The policy
 
 - `ContentSecurityPolicy` in `internal/desktop/policy.go` is sent as a header on every asset by `withSecurityHeaders`.
@@ -40,7 +55,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - The page can also reach the calls Wails itself offers a page, and alamino does not narrow those.
   The defence is the policy: only the app's own script runs.
 - Only `frontend/src/core.ts` imports the generated bindings or `@wailsio/runtime` (ESLint `no-restricted-imports`), and screens use it through `useCore`.
-  Tests give a screen a stand-in `Core` through `CoreProvider`.
+  Tests give a screen a stand-in `Core` through `CoreProvider`, made by `standIn` in `frontend/src/test/core.ts`, which can also send a change.
 - `@wailsio/runtime` must be the same release as the Wails Go module, because the two talk a private protocol (`TestTheRuntimeIsTheReleaseOfTheWailsModule`).
 - `frontend/src/security.ts` keeps the window on the app: a click on an `https` link goes to `core.openExternal`, any other navigation is prevented, and dropped files are refused.
   ESLint forbids `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML` and `insertAdjacentHTML`, because text from outside is shown as text.

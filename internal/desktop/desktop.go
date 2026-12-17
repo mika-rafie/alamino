@@ -6,20 +6,29 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"strconv"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/mika-rafie/alamino/internal/bridge"
+	"github.com/mika-rafie/alamino/internal/core"
 )
 
 // instanceID names the running app so a second launch finds the first.
 const instanceID = "io.github.mika-rafie.alamino.app"
+
+// ChangedEvent is the event the page is sent when something it shows may
+// have changed, by this program or by the alamino command. It carries
+// nothing: the page reads again what it shows. frontend/src/core.ts listens
+// for this name.
+const ChangedEvent = "alamino:changed"
 
 // Options are what a program gives to get the window.
 type Options struct {
@@ -44,17 +53,69 @@ type Options struct {
 	// whatever a program must do last, such as leaving with a status of its
 	// own, is done here and not after Run.
 	Ended func()
+	// OpenCore opens what the window shows and changes. It is called once
+	// this program is known to be the only app running, so a second launch,
+	// which only brings the first window forward, never opens the database.
+	// The app owns the core from then on: it tells the page when the
+	// database changes, and closes the core when it shuts down. When it
+	// returns an error, the window shows it in place of its screens. A nil
+	// OpenCore leaves the window without data.
+	OpenCore func() (*core.Core, error)
 }
 
 // App is the running desktop app: the Wails application and its one window.
 type App struct {
 	app    *application.App
 	window *application.WebviewWindow
+	core   *core.Core
+	log    *slog.Logger
+	// stopWatching ends the watch of the database and waits for it.
+	stopWatching func()
+	closeOnce    sync.Once
 }
 
 // Run shows the window and returns when the app quits. On macOS it does not
 // return: quitting ends the process there, after Options.Ended.
-func (a *App) Run() error { return a.app.Run() }
+func (a *App) Run() error {
+	a.watch()
+	return a.app.Run()
+}
+
+// watch tells the page each time the database changes, until the app shuts
+// down.
+func (a *App) watch() {
+	if a.core == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	a.stopWatching = func() {
+		cancel()
+		<-ended
+	}
+	go func() {
+		defer close(ended)
+		err := a.core.WatchChanges(ctx, func() { a.app.Event.Emit(ChangedEvent) })
+		if err != nil {
+			a.log.Error("the window no longer sees changes made by the alamino command", "error", err.Error())
+		}
+	}()
+}
+
+// shutDown stops the watch of the database and closes the core, once, when
+// the app is about to end.
+func (a *App) shutDown() {
+	a.closeOnce.Do(func() {
+		if a.stopWatching != nil {
+			a.stopWatching()
+		}
+		if a.core != nil {
+			if err := a.core.Close(); err != nil {
+				a.log.Error("the database did not close", "error", err.Error())
+			}
+		}
+	})
+}
 
 // Quit closes the window and ends Run.
 func (a *App) Quit() { a.app.Quit() }
@@ -91,19 +152,12 @@ func New(opts Options) (*App, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 
-	desktop := &App{}
-
-	openURL := opts.OpenURL
-	if openURL == nil {
-		openURL = func(address string) error { return desktop.app.Browser.OpenURL(address) }
-	}
-	service := bridge.New(bridge.Options{OpenURL: openURL, Log: log})
+	desktop := &App{log: log}
 
 	options := application.Options{
 		Name:        "alamino",
 		Description: "Track my work and optimise my tools with the role pipeline",
 		Logger:      log,
-		Services:    []application.Service{application.NewService(service)},
 		Assets: application.AssetOptions{
 			Handler:    application.AssetFileServerFS(opts.Assets),
 			Middleware: withSecurityHeaders,
@@ -113,6 +167,9 @@ func New(opts Options) (*App, error) {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		// The database is closed here and not after Run, which does not
+		// return on macOS.
+		OnShutdown:   desktop.shutDown,
 		PostShutdown: opts.Ended,
 	}
 	if !opts.ManyAtOnce {
@@ -134,7 +191,20 @@ func New(opts Options) (*App, error) {
 		}
 	}
 
+	// A second launch ends inside application.New, so nothing below it runs
+	// twice at once.
 	desktop.app = application.New(options)
+
+	var unavailable error
+	if opts.OpenCore != nil {
+		desktop.core, unavailable = opts.OpenCore()
+	}
+	openURL := opts.OpenURL
+	if openURL == nil {
+		openURL = func(address string) error { return desktop.app.Browser.OpenURL(address) }
+	}
+	service := bridge.New(bridge.Options{OpenURL: openURL, Log: log, Core: desktop.core, Unavailable: unavailable})
+	desktop.app.RegisterService(application.NewService(service))
 
 	background := lightBackground
 	if desktop.app.Env.IsDarkMode() {
@@ -142,6 +212,7 @@ func New(opts Options) (*App, error) {
 	}
 	red, green, blue, err := parseColour(background)
 	if err != nil {
+		desktop.shutDown()
 		return nil, err
 	}
 	desktop.window = desktop.app.Window.NewWithOptions(application.WebviewWindowOptions{

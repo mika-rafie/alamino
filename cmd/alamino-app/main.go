@@ -10,6 +10,7 @@ import (
 
 	"github.com/mika-rafie/alamino/frontend"
 	"github.com/mika-rafie/alamino/internal/buildinfo"
+	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/desktop"
 	"github.com/mika-rafie/alamino/internal/logstore"
 	"github.com/mika-rafie/alamino/internal/paths"
@@ -52,19 +53,33 @@ func runApp() error {
 	defer logFile.Close()
 	log := slog.New(slog.NewTextHandler(logFile, nil))
 
-	if err := openWindow(log); err != nil {
+	if err := openWindow(home, log); err != nil {
 		log.Error("the app stopped", "error", err.Error())
 		return err
 	}
 	return nil
 }
 
-func openWindow(log *slog.Logger) error {
+func openWindow(home *paths.Paths, log *slog.Logger) error {
 	assets, err := frontend.Assets()
 	if err != nil {
 		return err
 	}
-	app, err := desktop.New(desktop.Options{Assets: assets, Log: log})
+	app, err := desktop.New(desktop.Options{
+		Assets: assets,
+		Log:    log,
+		// A database the app cannot open, such as one a newer alamino
+		// wrote, does not stop the window: the window says why in place of
+		// its screens, where a person sees it.
+		OpenCore: func() (*core.Core, error) {
+			data, err := core.Open(home)
+			if err != nil {
+				log.Error("the data of alamino could not be opened", "error", err.Error())
+				return nil, fmt.Errorf("alamino could not open its data: %w", err)
+			}
+			return data, nil
+		},
+	})
 	if err != nil {
 		return err
 	}
