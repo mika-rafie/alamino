@@ -20,9 +20,11 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/mika-rafie/alamino/internal/buildinfo"
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/title"
 )
 
 // About is what the window shows about the running program. Commit and Date
@@ -46,6 +48,11 @@ type Violation struct {
 type Options struct {
 	// OpenURL opens an address in the system browser.
 	OpenURL func(address string) error
+	// ChooseFolder asks the person for a folder in the system's folder
+	// dialog, and returns "" when they close it without choosing one. The
+	// folder of a project to register comes only from here, so the page never
+	// sends a path.
+	ChooseFolder func() (string, error)
 	// Log receives what the window reports. A nil Log discards it.
 	Log *slog.Logger
 	// Core is what the window shows and changes. It is nil when it could not
@@ -58,7 +65,11 @@ type Options struct {
 
 // Service is the set of calls bound to the window.
 type Service struct {
-	openURL     func(address string) error
+	openURL      func(address string) error
+	chooseFolder func() (string, error)
+	// choosing is held while the folder dialog is open, so the page cannot
+	// open a second one over it.
+	choosing    sync.Mutex
 	log         *slog.Logger
 	core        *core.Core
 	unavailable error
@@ -74,7 +85,7 @@ func New(opts Options) *Service {
 	if opts.Core == nil && unavailable == nil {
 		unavailable = errors.New("this window was opened without the data of alamino")
 	}
-	return &Service{openURL: opts.OpenURL, log: log, core: opts.Core, unavailable: unavailable}
+	return &Service{openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable}
 }
 
 // opened is the core, or why there is none.
@@ -104,6 +115,105 @@ func (s *Service) Projects(ctx context.Context) ([]core.Project, error) {
 		return nil, err
 	}
 	return c.Projects(ctx)
+}
+
+// Project returns the project that goes by a name, with the structure read
+// from its repository. It is what alamino project show --json prints.
+func (s *Service) Project(ctx context.Context, name string) (core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Project{}, err
+	}
+	return c.Project(ctx, name)
+}
+
+// AddProject asks the person for the folder of a checkout in the system's
+// folder dialog, and registers the repository on GitHub it was cloned from, as
+// alamino project add does with --name and --mission. An empty name is the
+// name of the repository.
+//
+// The page sends no path: only a folder the person chose in the dialog is
+// registered. It returns null when they closed the dialog without choosing.
+func (s *Service) AddProject(ctx context.Context, name, mission string) (*core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return nil, err
+	}
+	if s.chooseFolder == nil {
+		return nil, errors.New("this window cannot open the system's folder dialog")
+	}
+	if !s.choosing.TryLock() {
+		return nil, errors.New("the folder dialog is already open")
+	}
+	folder, err := s.chooseFolder()
+	s.choosing.Unlock()
+	if err != nil {
+		s.log.Error("the folder dialog did not open", "error", err.Error())
+		return nil, fmt.Errorf("the folder dialog did not open: %w", err)
+	}
+	if folder == "" {
+		// Closing the dialog is not an error, and null is how the page hears it.
+		return nil, nil
+	}
+	added, err := c.AddProject(ctx, core.NewProject{Path: folder, Name: name, Mission: mission})
+	if err != nil {
+		return nil, err
+	}
+	return &added, nil
+}
+
+// RefreshProject fetches the default branch of a project into the app's clone
+// and reads its structure again, as alamino project refresh does. It reaches
+// the project's origin, so it lasts as long as the fetch.
+func (s *Service) RefreshProject(ctx context.Context, name string) (core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Project{}, err
+	}
+	return c.RefreshProject(ctx, name)
+}
+
+// SetProjectMission stores the mission of a project, as alamino project set
+// --mission does.
+func (s *Service) SetProjectMission(ctx context.Context, name, mission string) (core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Project{}, err
+	}
+	return c.SetProjectMission(ctx, name, mission)
+}
+
+// SetProjectTitle stores the pull request title convention of a project, as
+// alamino project set --title does with its --prefix. The core checks it.
+func (s *Service) SetProjectTitle(ctx context.Context, name string, convention title.Convention) (core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Project{}, err
+	}
+	return c.SetProjectTitle(ctx, name, convention)
+}
+
+// SetProjectPlanPatterns stores the names a plan file goes by in a project, as
+// alamino project set --plans does. No pattern is the default names, as
+// --default-plans is. The core checks each pattern.
+func (s *Service) SetProjectPlanPatterns(ctx context.Context, name string, patterns []string) (core.Project, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Project{}, err
+	}
+	return c.SetProjectPlanPatterns(ctx, name, patterns)
+}
+
+// RemoveProject forgets a project and deletes the app's clone of it and its
+// tasks, as alamino project remove does. A project with open tasks is removed
+// only with withOpenTasks, as with --with-tasks, and the core checks that
+// again as it deletes.
+func (s *Service) RemoveProject(ctx context.Context, name string, withOpenTasks bool) (core.Removed, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Removed{}, err
+	}
+	return c.RemoveProject(ctx, name, core.Removal{WithOpenTasks: withOpenTasks})
 }
 
 // Tasks returns the open tasks of every project, or of the one named, the
