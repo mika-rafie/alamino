@@ -86,9 +86,12 @@ func TestAFetchThatMakesGitTidyTheCloneReturnsWhenThatIsDone(t *testing.T) {
 	}
 
 	// Every fetch keeps its pack, and a second pack is one too many: the
-	// second fetch gives git a reason to tidy.
+	// second fetch gives git a reason to tidy. Which way git tidies by
+	// default depends on its version, so the test names the one every
+	// version has, which leaves one pack.
 	gitIn(t, c, "config", "fetch.unpackLimit", "1")
 	gitIn(t, c, "config", "gc.autoPackLimit", "1")
+	gitIn(t, c, "config", "maintenance.strategy", "gc")
 	packs := func() []string {
 		t.Helper()
 		found, err := filepath.Glob(filepath.Join(c.Dir(), "objects", "pack", "*.pack"))
@@ -110,7 +113,7 @@ func TestAFetchThatMakesGitTidyTheCloneReturnsWhenThatIsDone(t *testing.T) {
 		t.Fatalf("Fetch = %q, %v, want %s", commit, err, head)
 	}
 	if got := packs(); len(got) != 1 {
-		t.Errorf("the fetch returned with %d packs in the clone, want the 1 that the tidying leaves", len(got))
+		t.Errorf("the fetch returned with %d packs in the clone, want the 1 that the tidying leaves (%s)", len(got), gitIn(t, c, "version"))
 	}
 	for _, lock := range []string{"gc.pid", filepath.Join("objects", "maintenance.lock")} {
 		if _, err := os.Stat(filepath.Join(c.Dir(), lock)); !os.IsNotExist(err) {
