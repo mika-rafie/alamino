@@ -317,3 +317,20 @@ func TestAStoredSurveyIsReadBack(t *testing.T) {
 		t.Error("a text that is not a survey was read as one")
 	}
 }
+
+// The window loops over the lists of a survey, so one read back is written
+// with lists, also when the stored text had null or nothing in their place.
+func TestAStoredSurveyIsReadBackWithLists(t *testing.T) {
+	stored := `{"version":1,"commit":"c0ffee","files":3,"languages":null,"units":[{"path":".","language":"go","frameworks":null}]}`
+	back, ok, err := Stored([]byte(stored))
+	if err != nil || !ok {
+		t.Fatalf("read back: ok %v, err %v", ok, err)
+	}
+	text, err := json.Marshal(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(text), "null") {
+		t.Errorf("a survey read back is written as %s, with a null where a list goes", text)
+	}
+}

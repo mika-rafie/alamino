@@ -24,7 +24,9 @@ What works today:
   It shows what `alamino status` prints, and a change made with the command appears in the window without a restart.
 - In the window you add a task in the Backlog, which lists the tasks as `alamino task list` does, and you open a task from its card or its row to read it and to close it as done or dropped.
   A control the status of the task disables says why, as `alamino task show` does.
-  Projects, plans and recipes are still changed with the command.
+- In Projects you register a project from a checkout you choose in the system's folder dialog, and you open a project to read the structure alamino read of it, to change its mission, its pull request title convention and its plan file names, to refresh it and to remove it.
+  Each does what the matching `alamino project` command does.
+  Plans, sessions and recipes are still changed with the command.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -521,10 +523,12 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects and the tasks as `alamino project list --json` and `alamino task list --json` print them, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in three ways, the ones `alamino task add`, `alamino task done` and `alamino task drop` offer: add a task, and close one as done or as dropped.
-  Each goes through the same function as the command, which refuses what the status of the task disables.
-  Apart from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects and the tasks as `alamino project list --json`, `alamino project show --json` and `alamino task list --json` print them, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in the ways these commands offer: `alamino task add`, `alamino task done` and `alamino task drop`, and `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`.
+  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task disables.
+  The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
+  Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
+  Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
   The program tells the page when its database changed, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
@@ -537,10 +541,10 @@ What is true today:
   It names that one file, in a folder only root can write to, so no other program gains anything from it.
 - **alamino keeps a copy of each project you register.**
   The clone under the data folder holds the default branch of the repository and its history, readable by your user only.
-  `alamino project remove` deletes it.
+  `alamino project remove`, or removing the project in the window, deletes it.
   A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
 - **alamino talks to one place: the origin of a project you register.**
-  `alamino project add` and `alamino project refresh` run `git` to fetch the default branch from it.
+  `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it.
   Nothing is pushed, and your checkout is only read.
   There is no telemetry and no update check.
   The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.

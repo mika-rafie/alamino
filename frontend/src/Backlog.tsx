@@ -15,6 +15,8 @@ interface BacklogProps {
   /** The task open in the panel, or null. */
   opened: number | null;
   onOpen: (task: number) => void;
+  /** Goes to where a project is added. */
+  onAddProject: () => void;
 }
 
 /**
@@ -22,7 +24,7 @@ interface BacklogProps {
  * list prints them, of every project or of the one chosen, with the closed
  * ones when asked.
  */
-export function Backlog({ project, onProject, opened, onOpen }: BacklogProps) {
+export function Backlog({ project, onProject, opened, onOpen, onAddProject }: BacklogProps) {
   const { value: projects, error, again } = useRead(readProjects);
   const [closed, setClosed] = useState(false);
   const closedId = useId();
@@ -49,7 +51,7 @@ export function Backlog({ project, onProject, opened, onOpen }: BacklogProps) {
   }
 
   if (projects.length === 0) {
-    return <NoProject />;
+    return <NoProject onAddProject={onAddProject} />;
   }
 
   const names = projects.map((p) => p.name);

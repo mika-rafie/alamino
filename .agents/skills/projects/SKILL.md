@@ -20,6 +20,7 @@ A project is a repository on GitHub, registered from the person's checkout of it
 - `internal/title`: `Detect`, the title convention read from commit subjects, and `Convention.Checked`.
 - `internal/db/project.go`: the `project` table.
 - `internal/cli/project.go`: the `alamino project` commands, which print what the core returns.
+- The window: `frontend/src/Projects.tsx` (the projects screen and its form) and `frontend/src/ProjectPanel.tsx` (one project, with every change the `project set`, `refresh` and `remove` commands make), through the methods of `internal/bridge` the `desktop-window` skill owns.
 
 ## Invariants
 
@@ -43,7 +44,9 @@ A project is a repository on GitHub, registered from the person's checkout of it
 - The clone fetches one branch and no tag (`git.FetchRemoteBranch`), and its hooks are its own (`git.IsolateHooksPath`).
 - Git is given ids and never names from the project: `Files` and `Subjects` refuse anything that is not a full object id, and a file's content is read by the id of its content.
 - The survey reads through `io/fs` and never touches git, so its tests use `fstest.MapFS`.
-  It gives the same answer for the same commit, with lists that are empty and never null.
+  It gives the same answer for the same commit, with lists that are empty and never null, and `Stored` reads one back with lists too, because the window loops over them.
+  Regression: `TestAStoredSurveyIsReadBackWithLists`.
+- The window removes a project with open tasks only after a confirmation that counts them, and sends `withOpenTasks` only when it said they go; the core checks the count again as it deletes.
 - A manifest under documents or examples (`asideFolders`) makes no unit, and a manifest with no source of its ecosystem next to it makes none either.
 - A unit's dependencies come from the first manifest of its folder that names any, in the table's order.
   A `requirements.txt` next to a `pyproject.toml` that declares dependencies is the full list of what got installed, and reading it would take a library three levels down for a choice of the project.

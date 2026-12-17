@@ -16,7 +16,16 @@ interface Around {
 /** The board as the app holds it, with the choice of a project kept. */
 function Holder({ onOpen = () => undefined, onAddTask = () => undefined, opened = null }: Around) {
   const [project, setProject] = useState("");
-  return <Board project={project} onProject={setProject} opened={opened} onOpen={onOpen} onAddTask={onAddTask} />;
+  return (
+    <Board
+      project={project}
+      onProject={setProject}
+      opened={opened}
+      onOpen={onOpen}
+      onAddTask={onAddTask}
+      onAddProject={() => undefined}
+    />
+  );
 }
 
 function renderBoard(core: Core, around: Around = {}) {

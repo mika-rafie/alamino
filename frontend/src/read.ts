@@ -21,8 +21,11 @@ export interface Reading<T> {
  * read keeps its identity while what it reads stays the same (a function of
  * the module, or one from useCallback). A new read starts with nothing read,
  * so a screen never shows the answer to another question as this one's.
+ *
+ * While paused it reads nothing, not even on a change, and keeps the last
+ * answer, such as while what it reads is being removed.
  */
-export function useRead<T>(read: (core: Core) => Promise<T>): Reading<T> {
+export function useRead<T>(read: (core: Core) => Promise<T>, paused = false): Reading<T> {
   const core = useCore();
   const [state, setState] = useState<{ read: (core: Core) => Promise<T>; value: T | null; error: string | null }>({
     read,
@@ -32,6 +35,9 @@ export function useRead<T>(read: (core: Core) => Promise<T>): Reading<T> {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (paused) {
+      return;
+    }
     let current = true;
     let latest = 0;
     const once = () => {
@@ -55,7 +61,7 @@ export function useRead<T>(read: (core: Core) => Promise<T>): Reading<T> {
       current = false;
       stop();
     };
-  }, [core, read, attempt]);
+  }, [core, read, attempt, paused]);
 
   const answered = state.read === read;
   return {

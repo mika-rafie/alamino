@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Backlog } from "./Backlog";
 import type { Core, NewTask, Project, Status, Task, TaskQuery } from "./core";
 import { CoreProvider } from "./CoreContext";
-import { never, standIn } from "./test/core";
+import { aProject, never, standIn } from "./test/core";
 
 const open: Status = {
   state: "backlog",
@@ -41,7 +41,7 @@ function task(id: number, title: string, project = "shop", status: Status = open
 }
 
 function projects(...names: string[]): Project[] {
-  return names.map((name) => ({ name, repo: `acme/${name}` }));
+  return names.map((name, index) => aProject(name, { id: index + 1 }));
 }
 
 interface Around {
@@ -53,7 +53,9 @@ interface Around {
 /** The backlog as the app holds it, with the choice of a project kept. */
 function Holder({ project: first = "", onOpen = () => undefined, opened = null }: Around) {
   const [project, setProject] = useState(first);
-  return <Backlog project={project} onProject={setProject} opened={opened} onOpen={onOpen} />;
+  return (
+    <Backlog project={project} onProject={setProject} opened={opened} onOpen={onOpen} onAddProject={() => undefined} />
+  );
 }
 
 function renderBacklog(core: Core, around: Around = {}) {

@@ -10,18 +10,13 @@ import (
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/core"
-	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
 // shop registers a project named shop, as a person does with the command.
 func shop(t *testing.T) {
 	t.Helper()
-	repo := gittest.NewRepo(t)
-	repo.Write("README.md", "# shop\n")
-	repo.Commit("start the shop")
-	checkout := gittest.NewGitHub(t).Checkout("acme/shop", repo)
-	command(t, "project", "add", checkout.Dir)
+	command(t, "project", "add", shopCheckout(t))
 }
 
 // sameAsPrinted fails when what the window got is not what the command

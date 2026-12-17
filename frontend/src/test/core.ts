@@ -1,5 +1,5 @@
 // A stand-in for the Go side, for the tests of a screen.
-import type { About, Board, Core, Project, Task } from "../core";
+import type { About, Board, Core, Project, Removed, Task } from "../core";
 
 /** A call that never answers, for a screen that is still waiting. */
 export function never<T>(): Promise<T> {
@@ -39,6 +39,13 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     about: () => never<About>(),
     board: () => never<Board>(),
     projects: () => never<Project[]>(),
+    project: () => never<Project>(),
+    addProject: () => never<Project | null>(),
+    refreshProject: () => never<Project>(),
+    setProjectMission: () => never<Project>(),
+    setProjectTitle: () => never<Project>(),
+    setProjectPlanPatterns: () => never<Project>(),
+    removeProject: () => never<Removed>(),
     tasks: () => never<Task[]>(),
     task: () => never<Task>(),
     addTask: () => never<Task>(),
@@ -50,6 +57,12 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
   };
   const core: Core = {
     ...given,
+    addProject: written(given.addProject),
+    refreshProject: written(given.refreshProject),
+    setProjectMission: written(given.setProjectMission),
+    setProjectTitle: written(given.setProjectTitle),
+    setProjectPlanPatterns: written(given.setProjectPlanPatterns),
+    removeProject: written(given.removeProject),
     addTask: written(given.addTask),
     markTaskDone: written(given.markTaskDone),
     dropTask: written(given.dropTask),
@@ -62,4 +75,27 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     },
   };
   return { core, change, listeners: () => listening.size };
+}
+
+/**
+ * A registered project as the Go side sends it, not read yet unless the test
+ * gives it a survey.
+ */
+export function aProject(name: string, parts: Partial<Project> = {}): Project {
+  return {
+    id: 1,
+    name,
+    host: "github.com",
+    repo: `acme/${name}`,
+    origin: `git@github.com:acme/${name}.git`,
+    checkout: `/work/${name}`,
+    defaultBranch: "main",
+    mission: "",
+    title: { kind: "conventional", prefixes: [] },
+    survey: null,
+    surveyedAt: "0001-01-01T00:00:00Z",
+    createdAt: "2026-12-01T09:00:00Z",
+    planPatterns: ["*_plan.md", "*next_step*.md"],
+    ...parts,
+  };
 }

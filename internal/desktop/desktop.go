@@ -117,6 +117,22 @@ func (a *App) shutDown() {
 	})
 }
 
+// chooseFolder asks the person for the folder of a checkout, over the window,
+// and returns "" when they close the dialog without choosing one.
+func (a *App) chooseFolder() (string, error) {
+	dialog := a.app.Dialog.OpenFile().
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		CanCreateDirectories(false).
+		SetTitle("Choose the checkout of a project").
+		SetMessage("Choose a folder of your checkout of a repository on GitHub. alamino only reads it.").
+		SetButtonText("Register")
+	if a.window != nil {
+		dialog.AttachToWindow(a.window)
+	}
+	return dialog.PromptForSingleSelection()
+}
+
 // Quit closes the window and ends Run.
 func (a *App) Quit() { a.app.Quit() }
 
@@ -203,7 +219,9 @@ func New(opts Options) (*App, error) {
 	if openURL == nil {
 		openURL = func(address string) error { return desktop.app.Browser.OpenURL(address) }
 	}
-	service := bridge.New(bridge.Options{OpenURL: openURL, Log: log, Core: desktop.core, Unavailable: unavailable})
+	service := bridge.New(bridge.Options{
+		OpenURL: openURL, ChooseFolder: desktop.chooseFolder, Log: log, Core: desktop.core, Unavailable: unavailable,
+	})
 	desktop.app.RegisterService(application.NewService(service))
 
 	background := lightBackground

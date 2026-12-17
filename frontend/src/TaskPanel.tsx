@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useId } from "react";
 
 import type { Core, Task } from "./core";
 import { Moment } from "./Moment";
+import { Panel } from "./Panel";
 import { useRead } from "./read";
 import { TaskControls } from "./TaskControls";
 
@@ -18,37 +19,19 @@ interface TaskPanelProps {
 export function TaskPanel({ id, onClose }: TaskPanelProps) {
   const read = useCallback((core: Core) => core.task(id), [id]);
   const { value: task, error, again } = useRead(read);
-  const panel = useRef<HTMLElement>(null);
   const titleId = useId();
 
-  // A panel that opens takes the focus, so the keyboard is where the eyes go.
-  useEffect(() => {
-    panel.current?.focus();
-  }, [id]);
-
   return (
-    <aside
-      ref={panel}
-      className="panel"
-      tabIndex={-1}
-      aria-labelledby={titleId}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <header className="panel-header">
-        <p className="panel-kicker">
+    <Panel
+      kicker={
+        <>
           Task <span className="number">#{id}</span>
-        </p>
-        <button type="button" className="icon-button" aria-label="Close the task" onClick={onClose}>
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      </header>
+        </>
+      }
+      closeLabel="Close the task"
+      labelledBy={titleId}
+      onClose={onClose}
+    >
       {task === null ? (
         error === null ? (
           <p id={titleId} className="panel-loading" aria-busy="true">
@@ -68,7 +51,7 @@ export function TaskPanel({ id, onClose }: TaskPanelProps) {
       ) : (
         <TaskDetails task={task} titleId={titleId} error={error} again={again} />
       )}
-    </aside>
+    </Panel>
   );
 }
 
