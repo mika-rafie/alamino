@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects, the backlog, plans, the work of your agents |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans, the work of your agents |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -23,6 +23,8 @@ What works today:
 - The app opens its window, shows the version it was built from and links to this repository.
 - `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
+- `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
+  Nothing of a recipe is run yet.
 - `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
 - `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
@@ -226,7 +228,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
 It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
-The database holds what you tell alamino, your projects and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
+The database holds what you tell alamino, your projects, the setup recipes you changed and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -266,6 +268,62 @@ A project goes by its name or by the `owner/name` of its repository.
 
 alamino reads Python, JavaScript, TypeScript and Go.
 A language is one entry of one table, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-language-or-a-framework) says how to add one.
+
+### Look at the setup recipe
+
+A setup recipe says how a fresh copy of a project is made ready for work: the commands that install, test and lint each of its folders, and the files git does not track that are copied in from your checkout, such as a settings file.
+Every registered project has one.
+alamino proposes it from what it read of the repository: a folder for each unit, with the commands of the tool whose lockfile is in that folder.
+Where a CI workflow of the project runs a plain command of that tool in that folder, the command of the workflow is proposed, because it is what the project is known to pass.
+
+```sh
+alamino recipe show
+```
+
+```text
+shop: the proposed recipe, read from commit 4f0c2d9a1b3e. You changed nothing, so it follows the repository.
+
+api
+  install  uv sync --locked
+  test     uv run pytest
+  lint     uv run ruff check .
+
+web
+  install  pnpm install --frozen-lockfile
+  test     pnpm test
+  lint     pnpm lint
+
+No file is copied from your checkout.
+```
+
+While you change nothing, the proposal is made again from the repository as it was last read, so it follows the lockfiles and the workflows.
+Once you change a part, the whole recipe is yours and stays as you left it, until `alamino recipe reset` takes the proposal again:
+
+```sh
+alamino recipe set --folder api --install "uv sync --locked --all-extras"
+alamino recipe set --copy api/.env
+```
+
+alamino proposes no file to copy, because which of them the tests need is yours to say.
+`alamino recipe files` lists the files git ignores in your checkout, which is where such a file is found.
+A file is named by its exact path from the top of the repository, and a pattern is refused.
+
+The recipe is kept in alamino's database and never in the repository.
+This version stores it and runs none of it.
+
+| Command | What it does |
+| --- | --- |
+| `alamino recipe show` | Shows the recipe of the project whose checkout you are in, or of the one named with `--project`. `--proposed` shows what alamino proposes now, whatever you made of it since. |
+| `alamino recipe set` | Changes a part and leaves the rest: `--folder <path>` with `--install`, `--test` or `--lint`, each given once per command, `--drop-folder <path>`, or `--copy <path>`, given once per file. `--from <file>` stores a whole recipe, written as `show --json` prints it, and `--from -` reads it from standard input. |
+| `alamino recipe reset` | Forgets your changes, so that the project has the proposed recipe again. |
+| `alamino recipe files` | Lists the files git ignores in your checkout. A folder git ignores as a whole, such as an installed `node_modules`, is not looked into. |
+
+A command of a recipe is one line for a shell, and `--lint ""` leaves a step with no command.
+`--copy` names all the files at once, in place of the ones named before, and `--copy ""` names none.
+Every one of the four prints JSON with `--json`.
+
+alamino knows the commands of pnpm, yarn, bun, npm, uv, Poetry and Go.
+A tool is one entry of the same table as the languages, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-tool) says how to add one.
 
 ### Keep a backlog
 
@@ -448,7 +506,18 @@ What is true today:
   It stores those, the name the agent gives the session and the path of its file, for the sessions that worked in a registered project.
   For a folder outside your registered checkouts it asks git which repository the folder belongs to, which reads and writes nothing there.
   A session file is written by another program, so a name in it that holds a character a terminal obeys is not kept.
-- **Your tasks, the text of your plan files and where your agents worked are in the database, as plain text.**
+- **A setup recipe holds commands, and today none of them is run.**
+  The commands of a proposed recipe come from alamino's own table of tools and from the CI workflows of the repository.
+  A line of a workflow is proposed only when it is plain words: one with a variable, a quote, a pipe or a redirection is left in the workflow.
+  While you change nothing the recipe follows the repository, so a commit to the default branch can change what is proposed.
+  Once you change it, it is stored in the database, outside the repository, and no commit changes it.
+  A command is printed in its written form like any other text from outside.
+- **alamino asks git which files it ignores in your checkout, and reads none of them.**
+  `alamino recipe files` runs `git ls-files` in the checkout of a project, which takes no lock and writes nothing there.
+  A checkout can name a program that git starts when it looks at the files, its file system monitor, and alamino tells git not to start it.
+  The names are printed and not stored.
+  A file you name with `--copy` is stored by its path, and alamino looks whether it is there and never opens it.
+- **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 
 What the role pipeline adds when it lands, in phase 3:

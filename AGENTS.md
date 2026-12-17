@@ -50,8 +50,8 @@ Safest local verification sequence after non-trivial changes:
 - No telemetry, no update check and no analytics client.
   The programs contact one place, the origin of a registered project, and only to fetch (`internal/clone`).
   The README's "Security notes" say so, and a change that adds another place updates them.
-- The person's checkout is only read: its origin address, the folder it is in, and its plan files, which are opened as files with no git command.
-  Never fetch into it, write to it, or run a git command there that takes a lock.
+- The person's checkout is only read: its origin address, the folder it is in, its plan files, which are opened as files with no git command, and the names of the files git ignores in it.
+  Never fetch into it, write to it, or run a git command there that takes a lock or starts a program the checkout names (`ignoredFiles` in `internal/core/recipe.go` shows how one is kept from it).
   Everything the app does with a repository happens in its own bare clone under the home (`internal/clone`).
   `TestRegisteringLeavesTheCheckoutAsItWas` compares every file of a checkout before and after.
 - `internal/core` is what both programs call, and it holds the rules.
@@ -64,8 +64,11 @@ Safest local verification sequence after non-trivial changes:
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
-- `internal/lang` is the one table of languages, manifests and frameworks.
-  No other package names a language.
+- `internal/lang` is the one table of languages, manifests, frameworks and the tools that install and check a unit.
+  No other package names a language or a tool.
+- A setup recipe is proposed when it is read, from the stored survey and the app's clone, and stored only once a person changes it.
+  It names each file to copy by its exact path, and nothing of a recipe is run by anything that has landed.
+  Owner: `recipe` skill.
 - What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.
 - Everything the programs write goes under the home that `internal/paths` gives (`ALAMINO_HOME`, or `~/.alamino`), in folders and logs readable by their owner only.
   `paths.New()` refuses the default home under `go test`, so a test sets `ALAMINO_HOME` to a temp dir.

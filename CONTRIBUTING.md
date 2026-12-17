@@ -86,6 +86,20 @@ The table in `internal/lang` is the one place a language is named, and the struc
 A stored survey is not made again by itself.
 When a change makes the survey read more, raise `survey.Version`, and every project then shows its structure as not read until it is refreshed.
 
+### Adding a tool
+
+A tool installs what a unit depends on and starts what the unit defines, such as uv or pnpm.
+The table of tools in `internal/lang/tool.go` is what a setup recipe is proposed from, and the one place a tool is named.
+
+1. Add an entry to `tools`: its id, its ecosystem, the files that say a unit uses it (its lockfile, or its manifest when it has none), the command that installs a unit exactly as the lockfile says, and the words a command that installs starts with.
+   The table is in order of preference, so put it before a tool it should win over when a folder holds the files of both.
+2. Say how it starts things: `run` for a tool that goes before a program the unit installed, as in `uv run pytest`, or `script` and `scriptStarts` for one that runs the scripts of a manifest, as in `pnpm test`.
+3. If its ecosystem has programs that test or lint and are not in `checks` yet, add them there with the package they are installed from.
+4. Add the cases to `internal/lang/tool_test.go`.
+   `TestEveryToolIsWellFormedAndReadsItsOwnCommands` already fails for a tool that does not read back the commands it proposes, which is what lets a command of a CI workflow take the place of the proposed one.
+
+A proposal is not stored, so a project whose recipe nobody changed gets the new commands the next time its recipe is read.
+
 ## How a release is made
 
 1. release-please keeps a pull request open with the next version and its changelog.
