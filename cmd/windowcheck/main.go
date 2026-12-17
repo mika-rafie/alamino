@@ -34,7 +34,9 @@ import (
 
 	"github.com/mika-rafie/alamino/frontend"
 	"github.com/mika-rafie/alamino/internal/buildinfo"
+	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/desktop"
+	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 //go:embed probe.js
@@ -68,6 +70,16 @@ func run(stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	// The window reads its screens from a home of its own that holds
+	// nothing, so a check never reads or changes the data of a person.
+	home, err := os.MkdirTemp("", "alamino-windowcheck-")
+	if err != nil {
+		fmt.Fprintln(stderr, "windowcheck:", err)
+		return 2
+	}
+	removeHome := func() { os.RemoveAll(home) }
+	defer removeHome()
+
 	observed := &observations{}
 	end := &ending{}
 	done := make(chan outcome, 1)
@@ -85,7 +97,11 @@ func run(stdout, stderr io.Writer) int {
 		ManyAtOnce: true,
 		// On macOS quitting ends the process with status 0 and Run never
 		// returns, which would report a failed check as a passed one.
-		Ended: func() { os.Exit(end.status(stderr)) },
+		Ended: func() {
+			removeHome()
+			os.Exit(end.status(stderr))
+		},
+		OpenCore: func() (*core.Core, error) { return core.Open(paths.WithRoot(home)) },
 		RawMessage: func(message string) {
 			body, ours := strings.CutPrefix(message, messagePrefix)
 			if !ours {
