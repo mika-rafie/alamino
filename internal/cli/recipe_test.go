@@ -12,6 +12,9 @@ import (
 
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/gittest"
+	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/setup"
 )
 
 // lockedShop registers the shop with what a recipe is proposed from, a
@@ -474,5 +477,29 @@ Last check, of commit COMMIT at WHEN: it passed.
 	}
 	if !strings.Contains(checkSettled(stdout), "\n  failed     api  lint     exit 3  exit 3  TIME\n") || strings.Contains(stdout, "The check passed") {
 		t.Errorf("a failed check printed\n%s", stdout)
+	}
+}
+
+func TestTheCommandsOfACheckLineUpAndTellTheirTimeInSeconds(t *testing.T) {
+	folders := []recipe.Folder{{Path: "api"}, {Path: "web/admin"}}
+	width := folderWidth(folders)
+	for _, tc := range []struct {
+		command setup.Command
+		want    string
+	}{
+		{setup.Command{Folder: "api", Step: lang.StepInstall, Command: "uv sync", Outcome: setup.Passed, Millis: 480},
+			"passed     api        install  uv sync  0.5s"},
+		{setup.Command{Folder: "web/admin", Step: lang.StepTest, Command: "pnpm test", Outcome: setup.Failed, ExitCode: 1, Millis: 115_940},
+			"failed     web/admin  test     pnpm test  exit 1  1m55.9s"},
+		{setup.Command{Folder: "api", Step: lang.StepLint, Command: "ruff check .", Outcome: setup.Skipped, Note: "an install of this folder did not pass"},
+			"skipped    api        lint     ruff check .  an install of this folder did not pass"},
+		{setup.Command{Folder: "web/admin", Step: lang.StepLint, Command: "pnpm lint", Outcome: setup.TimedOut, Note: "it ran longer than 30m0s and was stopped", Millis: 1_800_020},
+			"timed out  web/admin  lint     pnpm lint  it ran longer than 30m0s and was stopped  30m0s"},
+		{setup.Command{Folder: "api", Step: lang.StepTest, Command: "pytest", Outcome: setup.Passed},
+			"passed     api        test     pytest  0.0s"},
+	} {
+		if got := commandLine(tc.command, width); got != tc.want {
+			t.Errorf("the line is\n%q\nwant\n%q", got, tc.want)
+		}
 	}
 }

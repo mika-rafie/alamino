@@ -358,6 +358,13 @@ func newRecipeCheck() *cobra.Command {
 					return err
 				}
 				out := cmd.OutOrStdout()
+				// The lines of the commands are printed as they end, so the
+				// width of their folder column is taken from the recipe first.
+				r, err := c.Recipe(ctx, name)
+				if err != nil {
+					return err
+				}
+				width := folderWidth(r.Recipe.Folders)
 				progress := core.CheckProgress{}
 				if !asJSON {
 					progress.Started = func(commit, log string) {
@@ -365,10 +372,10 @@ func newRecipeCheck() *cobra.Command {
 						fmt.Fprintf(out, "What the commands print goes to %s.\n\n", printable(log))
 					}
 					progress.Ran = func(command setup.Command) {
-						fmt.Fprintf(out, "  %s\n", commandLine(command))
+						fmt.Fprintf(out, "  %s\n", commandLine(command, width))
 					}
 				}
-				r, err := c.CheckRecipe(ctx, name, progress)
+				r, err = c.CheckRecipe(ctx, name, progress)
 				if err != nil {
 					return err
 				}
@@ -419,8 +426,9 @@ func printRecipeAndControls(out io.Writer, r core.ProjectRecipe) error {
 			result = "did not pass"
 		}
 		fmt.Fprintf(out, "\nLast check, of commit %s at %s: it %s.\n", printable(short(check.Commit)), moment(check.CheckedAt), result)
+		width := folderWidth(r.Recipe.Folders)
 		for _, command := range check.Commands {
-			fmt.Fprintf(out, "  %s\n", commandLine(command))
+			fmt.Fprintf(out, "  %s\n", commandLine(command, width))
 		}
 		fmt.Fprintf(out, "What the commands printed is in %s, until the next check.\n", printable(check.Log))
 	}
@@ -433,10 +441,21 @@ func printRecipeAndControls(out io.Writer, r core.ProjectRecipe) error {
 // printed in.
 const outcomeColumn = len(setup.TimedOut) + 2
 
+// folderWidth is the width of the column the folders of a recipe are printed
+// in.
+func folderWidth(folders []recipe.Folder) int {
+	width := 0
+	for _, folder := range folders {
+		width = max(width, len([]rune(printable(folder.Path))))
+	}
+	return width
+}
+
 // commandLine is a command of a check on one line: what came of it, where
-// and what it is, and why it did not pass or how long it ran.
-func commandLine(command setup.Command) string {
-	line := fmt.Sprintf("%-*s%s  %-*s%s", outcomeColumn, command.Outcome, printable(command.Folder), stepColumn, command.Step, printable(command.Command))
+// and what it is, and why it did not pass or how long it ran. width is the
+// width of the folder column.
+func commandLine(command setup.Command, width int) string {
+	line := fmt.Sprintf("%-*s%-*s  %-*s%s", outcomeColumn, command.Outcome, width, printable(command.Folder), stepColumn, command.Step, printable(command.Command))
 	if command.ExitCode != 0 {
 		line += fmt.Sprintf("  exit %d", command.ExitCode)
 	}
@@ -454,9 +473,14 @@ func commandLine(command setup.Command) string {
 	return line
 }
 
-// took is how long a command ran, to a tenth of a second.
+// took is how long a command ran, to a tenth of a second, always in
+// seconds below a minute: 0.5s, 7.7s, 1m55.9s.
 func took(millis int64) string {
-	return (time.Duration(millis) * time.Millisecond).Round(100 * time.Millisecond).String()
+	ran := (time.Duration(millis) * time.Millisecond).Round(100 * time.Millisecond)
+	if ran < time.Minute {
+		return fmt.Sprintf("%.1fs", ran.Seconds())
+	}
+	return ran.String()
 }
 
 // stepColumn is the width of the column the name of a step is printed in.
