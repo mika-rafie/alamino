@@ -21,6 +21,7 @@ var migrations = []migration{
 	{name: "tasks", sql: tasksStep},
 	{name: "plans", sql: plansStep},
 	{name: "sessions", sql: sessionsStep},
+	{name: "setup", sql: setupStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -144,6 +145,18 @@ CREATE TABLE session (
 	UNIQUE (project_id, agent, external_id, branch)
 ) STRICT;
 CREATE INDEX session_by_project ON session (project_id, last_activity);
+`
+
+// The setup of a project is its recipe as a person left it: the JSON text of
+// the recipe, read as a whole and never queried by field. A project whose
+// recipe nobody changed has no row, and its recipe is the one proposed from
+// its files.
+const setupStep = `
+CREATE TABLE project_setup (
+	project_id INTEGER PRIMARY KEY REFERENCES project (id) ON DELETE CASCADE,
+	recipe     TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+) STRICT;
 `
 
 // migrate applies the steps the database has not seen yet, each in its own
