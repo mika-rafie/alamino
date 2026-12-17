@@ -287,6 +287,54 @@ describe("ProjectPanel", () => {
     expect(screen.getByRole("status").textContent).toContain("Its 3 tasks went with it.");
   });
 
+  it("reads nothing while a removal is on its way, and reads again when it is refused", async () => {
+    const project = vi.fn(() => Promise.resolve(shop));
+    let refuse: (error: Error) => void = () => undefined;
+    const stand = standIn({
+      project,
+      tasks: () => Promise.resolve([]),
+      removeProject: () => new Promise<Removed>((_, reject) => (refuse = reject)),
+    });
+    renderPanel(stand.core);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the project…" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Remove shop" })).getByRole("button", { name: "Remove it" }));
+    const reads = project.mock.calls.length;
+    expect(stand.listeners()).toBe(0);
+    act(() => {
+      stand.change();
+    });
+    expect(project).toHaveBeenCalledTimes(reads);
+
+    await act(async () => {
+      refuse(new Error("a task was added to shop while it was being removed"));
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("a task was added");
+    expect(project.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByRole("heading", { name: "shop" })).toBeTruthy();
+  });
+
+  it("no longer reads a project once it is removed", async () => {
+    const project = vi.fn(() => Promise.resolve(shop));
+    const stand = standIn({
+      project,
+      tasks: () => Promise.resolve([]),
+      removeProject: () => Promise.resolve<Removed>({ project: shop, tasks: 0 }),
+    });
+    renderPanel(stand.core);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the project…" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Remove shop" })).getByRole("button", { name: "Remove it" }));
+    await screen.findByRole("heading", { name: "shop was removed" });
+    const reads = project.mock.calls.length;
+    act(() => {
+      stand.change();
+    });
+    expect(project).toHaveBeenCalledTimes(reads);
+    expect(stand.listeners()).toBe(0);
+  });
+
   it("removes a project with no open task without saying that tasks go, and can be called off", async () => {
     const removeProject = vi.fn(() => Promise.resolve<Removed>({ project: shop, tasks: 0 }));
     const onClose = vi.fn();

@@ -19,18 +19,50 @@ interface ProjectPanelProps {
  * is read again whenever the data changes.
  */
 export function ProjectPanel({ name, onClose }: ProjectPanelProps) {
-  const read = useCallback((core: Core) => core.project(name), [name]);
-  const { value: project, error, again } = useRead(read);
   const [removed, setRemoved] = useState<Removed | null>(null);
   const titleId = useId();
 
-  let content: ReactNode;
-  if (removed !== null) {
-    content = <RemovedProject removed={removed} titleId={titleId} onClose={onClose} />;
-  } else if (project !== null) {
-    content = <ProjectDetails project={project} titleId={titleId} error={error} again={again} onRemoved={setRemoved} />;
-  } else if (error !== null) {
-    content = (
+  return (
+    <Panel kicker="Project" closeLabel="Close the project" labelledBy={titleId} onClose={onClose}>
+      {removed === null ? (
+        <ReadProject name={name} titleId={titleId} onRemoved={setRemoved} />
+      ) : (
+        <RemovedProject removed={removed} titleId={titleId} onClose={onClose} />
+      )}
+    </Panel>
+  );
+}
+
+interface ReadProjectProps {
+  name: string;
+  titleId: string;
+  onRemoved: (removed: Removed) => void;
+}
+
+/**
+ * The project as it is read now. It is not read while it is being removed,
+ * because the data changes before the answer comes, and once it is removed
+ * this goes.
+ */
+function ReadProject({ name, titleId, onRemoved }: ReadProjectProps) {
+  const read = useCallback((core: Core) => core.project(name), [name]);
+  const [removing, setRemoving] = useState(false);
+  const { value: project, error, again } = useRead(read, removing);
+
+  if (project !== null) {
+    return (
+      <ProjectDetails
+        project={project}
+        titleId={titleId}
+        error={error}
+        again={again}
+        onRemoving={setRemoving}
+        onRemoved={onRemoved}
+      />
+    );
+  }
+  if (error !== null) {
+    return (
       <div className="panel-failed" role="alert">
         <h2 id={titleId} className="panel-title">
           The project could not be read
@@ -41,18 +73,11 @@ export function ProjectPanel({ name, onClose }: ProjectPanelProps) {
         </button>
       </div>
     );
-  } else {
-    content = (
-      <p id={titleId} className="panel-loading" aria-busy="true">
-        Reading the project…
-      </p>
-    );
   }
-
   return (
-    <Panel kicker="Project" closeLabel="Close the project" labelledBy={titleId} onClose={onClose}>
-      {content}
-    </Panel>
+    <p id={titleId} className="panel-loading" aria-busy="true">
+      Reading the project…
+    </p>
   );
 }
 
@@ -61,10 +86,12 @@ interface ProjectDetailsProps {
   titleId: string;
   error: string | null;
   again: () => void;
+  /** Says when a removal is sent, and when it was refused. */
+  onRemoving: (removing: boolean) => void;
   onRemoved: (removed: Removed) => void;
 }
 
-function ProjectDetails({ project, titleId, error, again, onRemoved }: ProjectDetailsProps) {
+function ProjectDetails({ project, titleId, error, again, onRemoving, onRemoved }: ProjectDetailsProps) {
   return (
     <div className="panel-content">
       {error !== null && (
@@ -116,7 +143,7 @@ function ProjectDetails({ project, titleId, error, again, onRemoved }: ProjectDe
       <Titles project={project} />
       <PlanNames project={project} />
       <Structure survey={project.survey} />
-      <Remove project={project} onRemoved={onRemoved} />
+      <Remove project={project} onRemoving={onRemoving} onRemoved={onRemoved} />
     </div>
   );
 }
@@ -750,6 +777,7 @@ function frameworkLines(unit: Unit): string[] {
 
 interface RemoveProps {
   project: Project;
+  onRemoving: (removing: boolean) => void;
   onRemoved: (removed: Removed) => void;
 }
 
@@ -758,7 +786,7 @@ interface RemoveProps {
  * The confirmation counts the open tasks, which go with the project, and the
  * Go side refuses the removal when a task was opened since it was drawn.
  */
-function Remove({ project, onRemoved }: RemoveProps) {
+function Remove({ project, onRemoving, onRemoved }: RemoveProps) {
   const [asked, setAsked] = useState(false);
 
   return (
@@ -766,6 +794,7 @@ function Remove({ project, onRemoved }: RemoveProps) {
       {asked ? (
         <ConfirmRemoval
           project={project}
+          onRemoving={onRemoving}
           onRemoved={onRemoved}
           onCancel={() => {
             setAsked(false);
@@ -796,15 +825,17 @@ function Remove({ project, onRemoved }: RemoveProps) {
 
 interface ConfirmRemovalProps {
   project: Project;
+  onRemoving: (removing: boolean) => void;
   onRemoved: (removed: Removed) => void;
   onCancel: () => void;
 }
 
-function ConfirmRemoval({ project, onRemoved, onCancel }: ConfirmRemovalProps) {
+function ConfirmRemoval({ project, onRemoving, onRemoved, onCancel }: ConfirmRemovalProps) {
   const core = useCore();
   const read = useCallback((core: Core) => core.tasks({ project: project.name, closed: false }), [project.name]);
-  const { value: open, error, again } = useRead(read);
   const writing = useWrite();
+  // The count is not read again while the removal is on its way, for the same reason as the project.
+  const { value: open, error, again } = useRead(read, writing.busy);
 
   if (open === null) {
     return error === null ? (
@@ -841,7 +872,15 @@ function ConfirmRemoval({ project, onRemoved, onCancel }: ConfirmRemovalProps) {
           className="button button-danger-strong"
           aria-busy={writing.busy ? true : undefined}
           onClick={() => {
-            writing.run(() => core.removeProject(project.name, withTasks), onRemoved);
+            onRemoving(true);
+            writing.run(
+              () =>
+                core.removeProject(project.name, withTasks).catch((error: unknown) => {
+                  onRemoving(false);
+                  throw error;
+                }),
+              onRemoved,
+            );
           }}
         >
           {writing.busy ? "Removing…" : withTasks ? `Remove it and its ${counted(open.length, "open task")}` : "Remove it"}

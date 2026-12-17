@@ -33,6 +33,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - A write the page makes through `core.ts` (`written`) also tells the page's own listeners as soon as it succeeds, so a screen does not show the old answer until the next look at the database.
   The stand-in of the tests does the same.
 - A screen reads through `useRead` in `frontend/src/read.ts`, which reads again on every change, keeps only the answer to the last read, and starts with nothing read when the question changes.
+  Paused, it reads nothing and keeps its last answer: the project panel pauses while a removal is on its way, because the watch of the database can tell of the removal before its answer comes, and a read then would ask for a project that is gone.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
 - `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, and `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one.
