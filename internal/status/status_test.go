@@ -123,3 +123,24 @@ func TestAStatusIsWrittenWithListsThatAreNeverNull(t *testing.T) {
 		t.Errorf("no enabled control is written as %s, want []", text)
 	}
 }
+
+func TestAnItemOfAPlanBecomesATaskOnceAtATime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		facts   PlanItemFacts
+		enabled bool
+		reason  string
+	}{
+		"an item nobody touched":     {PlanItemFacts{}, true, ""},
+		"an item with an open task":  {PlanItemFacts{OpenTask: 12}, false, "Task 12 was made from this item and is still open."},
+		"an item that left its file": {PlanItemFacts{Gone: true}, false, "This item is no longer in the plan file."},
+		"gone, and its task open":    {PlanItemFacts{Gone: true, OpenTask: 12}, false, "This item is no longer in the plan file."},
+	} {
+		controls := OfPlanItem(tc.facts)
+		if len(controls) != 1 || controls[0].Action != AddToBacklog || controls[0].Label != "Add to backlog" {
+			t.Fatalf("%s: the controls are %+v, want the one that adds to the backlog", name, controls)
+		}
+		if got := controls[0]; got.Enabled != tc.enabled || got.Reason != tc.reason {
+			t.Errorf("%s: enabled=%v because %q, want enabled=%v because %q", name, got.Enabled, got.Reason, tc.enabled, tc.reason)
+		}
+	}
+}

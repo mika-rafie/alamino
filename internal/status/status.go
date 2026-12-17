@@ -1,10 +1,14 @@
-// Package status derives where a task stands and what can be done with it.
+// Package status derives where a task stands and what can be done with it,
+// and what can be done with an item of a plan.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The window and the alamino command both show
-// what Of returns, and the core refuses an action whose control Of disabled,
-// so the screen, the command and the guard all follow one rule.
+// what Of and OfPlanItem return, and the core refuses an action whose control
+// they disabled, so the screen, the command and the guard all follow one
+// rule.
 package status
+
+import "fmt"
 
 // State is where a task stands.
 type State string
@@ -52,7 +56,10 @@ const (
 	Drop Action = "drop"
 )
 
-// Control is one action on one task: enabled, or disabled with the reason.
+// AddToBacklog makes a task from an item of a plan.
+const AddToBacklog Action = "add"
+
+// Control is one action on one thing: enabled, or disabled with the reason.
 type Control struct {
 	Action Action `json:"action"`
 	// Label is what the control is called on a button.
@@ -147,4 +154,29 @@ func (s Status) Enabled() []Control {
 		}
 	}
 	return enabled
+}
+
+// PlanItemFacts is what the app has recorded about an item of a plan.
+type PlanItemFacts struct {
+	// Gone says the item is no longer in its plan file.
+	Gone bool
+	// OpenTask is the number of an open task that was made from the item, or
+	// 0 when there is none.
+	OpenTask int64
+}
+
+// OfPlanItem returns what can be done with an item of a plan: every control,
+// in the same order for every item, each enabled or disabled with its reason.
+//
+// An item becomes a task once at a time. While a task made from it is open,
+// a second one would be the same work written twice.
+func OfPlanItem(f PlanItemFacts) []Control {
+	add := Control{Action: AddToBacklog, Label: "Add to backlog", Enabled: true}
+	switch {
+	case f.Gone:
+		add.Enabled, add.Reason = false, "This item is no longer in the plan file."
+	case f.OpenTask != 0:
+		add.Enabled, add.Reason = false, fmt.Sprintf("Task %d was made from this item and is still open.", f.OpenTask)
+	}
+	return []Control{add}
 }
