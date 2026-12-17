@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/plan"
 	"github.com/mika-rafie/alamino/internal/survey"
 	"github.com/mika-rafie/alamino/internal/title"
 )
@@ -140,27 +141,38 @@ func newProjectSet() *cobra.Command {
 	var (
 		mission, kind string
 		prefixes      []string
+		plans         []string
+		defaultPlans  bool
 	)
 	set := &cobra.Command{
 		Use:   "set <project>",
-		Short: "Change the mission or the pull request title convention of a project",
+		Short: "Change the mission, the title convention or the plan file names of a project",
 		Long: "Changes what you decide about a project.\n\n" +
 			"The title convention is how the title of a pull request is written, which is also the\n" +
 			"subject of the commit it is merged as:\n" +
 			"  --title conventional              type(scope): summary\n" +
-			"  --title prefix --prefix api ...   api: summary, with the areas of the project",
+			"  --title prefix --prefix api ...   api: summary, with the areas of the project\n\n" +
+			"The plan file names are the patterns a file must match to be read as a plan. A pattern\n" +
+			"with no slash is matched against the name of a file wherever it is, and one with a slash\n" +
+			"against its path from the top of the checkout:\n" +
+			"  --plans '*_plan.md' --plans 'docs/plans/*.md'\n" +
+			"  --default-plans                   *_plan.md and *next_step*.md again",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			changes := cmd.Flags()
-			if !changes.Changed("mission") && !changes.Changed("title") && !changes.Changed("prefix") {
-				return errors.New("nothing to change: give --mission, or --title with its --prefix")
+			if !changes.Changed("mission") && !changes.Changed("title") && !changes.Changed("prefix") &&
+				!changes.Changed("plans") && !defaultPlans {
+				return errors.New("nothing to change: give --mission, --title with its --prefix, --plans or --default-plans")
 			}
 			if changes.Changed("prefix") && !changes.Changed("title") {
 				return errors.New("--prefix goes with --title prefix")
 			}
+			if changes.Changed("plans") && defaultPlans {
+				return errors.New("give --plans or --default-plans, not both")
+			}
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
-				// Both are checked before either is stored, so a command that
-				// is refused changes nothing.
+				// Everything is checked before anything is stored, so a
+				// command that is refused changes nothing.
 				p, err := c.Project(ctx, args[0])
 				if err != nil {
 					return err
@@ -168,6 +180,11 @@ func newProjectSet() *cobra.Command {
 				convention := p.Title
 				if changes.Changed("title") {
 					if convention, err = (title.Convention{Kind: title.Kind(kind), Prefixes: prefixes}).Checked(); err != nil {
+						return err
+					}
+				}
+				if changes.Changed("plans") {
+					if plans, err = plan.CheckedPatterns(plans); err != nil {
 						return err
 					}
 				}
@@ -181,6 +198,12 @@ func newProjectSet() *cobra.Command {
 						return err
 					}
 				}
+				if changes.Changed("plans") || defaultPlans {
+					// No pattern is the default names.
+					if p, err = c.SetProjectPlanPatterns(ctx, args[0], plans); err != nil {
+						return err
+					}
+				}
 				return printProject(cmd.OutOrStdout(), p)
 			})
 		},
@@ -188,6 +211,8 @@ func newProjectSet() *cobra.Command {
 	set.Flags().StringVar(&mission, "mission", "", "a short text on what the project is for")
 	set.Flags().StringVar(&kind, "title", "", "the title convention: conventional or prefix")
 	set.Flags().StringArrayVar(&prefixes, "prefix", nil, "an area a prefix title starts with (give it once per area)")
+	set.Flags().StringArrayVar(&plans, "plans", nil, "a pattern a plan file matches (give it once per pattern)")
+	set.Flags().BoolVar(&defaultPlans, "default-plans", false, "look for plan files by the default names again")
 	return set
 }
 
@@ -253,6 +278,7 @@ func printProject(out io.Writer, p core.Project) error {
 	fmt.Fprintf(table, "  default branch\t%s\n", orDash(p.DefaultBranch))
 	fmt.Fprintf(table, "  mission\t%s\n", orDash(p.Mission))
 	fmt.Fprintf(table, "  title\t%s\n", titleLine(p.Title))
+	fmt.Fprintf(table, "  plan files\t%s\n", printableList(p.PlanPatterns))
 	if p.Survey == nil {
 		fmt.Fprintf(table, "  structure\tnot read yet: run alamino project refresh %s\n", printable(p.Name))
 		return table.Flush()
@@ -262,6 +288,15 @@ func printProject(out io.Writer, p core.Project) error {
 		return err
 	}
 	return printSurvey(out, *p.Survey)
+}
+
+// printableList is a list of names on one line.
+func printableList(names []string) string {
+	shown := make([]string, len(names))
+	for i, name := range names {
+		shown[i] = printable(name)
+	}
+	return strings.Join(shown, ", ")
 }
 
 func orDash(text string) string {

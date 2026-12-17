@@ -64,6 +64,7 @@ func TestATaskIsAddedListedShownAndClosed(t *testing.T) {
   status   Backlog
   added    WHEN
   closed   -
+  from     -
 
 You can
   Done  alamino task done 2
@@ -83,6 +84,7 @@ It loses the page asked for.
   status   Done
   added    WHEN
   closed   WHEN
+  from     -
 
 You cannot
   Done  This task is already done.
@@ -310,6 +312,7 @@ func TestTheTextOfATaskIsPrintedAsTypedAndDoesNothing(t *testing.T) {
   status   Backlog
   added    WHEN
   closed   -
+  from     -
 
 You can
   Done  alamino task done 1

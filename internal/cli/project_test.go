@@ -100,6 +100,7 @@ func TestAProjectIsAddedShownAndListed(t *testing.T) {
   default branch  main
   mission         Sell things
   title           prefix: summary, with one of all, api, web
+  plan files      *_plan.md, *next_step*.md
   structure       read WHEN at commit COMMIT
 
 Languages

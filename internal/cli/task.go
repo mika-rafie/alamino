@@ -48,6 +48,7 @@ const maxBodyRead = 1 << 20
 func newTaskAdd() *cobra.Command {
 	var (
 		project, body string
+		planItem      int64
 		asJSON        bool
 	)
 	add := &cobra.Command{
@@ -56,16 +57,42 @@ func newTaskAdd() *cobra.Command {
 		Long: "Adds a task to the backlog of the project whose checkout you are in, or of the one\n" +
 			"named with --project.\n\n" +
 			"The title is one line, given as one argument. --body takes the rest of what there is to\n" +
-			"say, on any number of lines, and --body - reads it from standard input.",
+			"say, on any number of lines, and --body - reads it from standard input.\n\n" +
+			"--plan-item makes the task from an item of a plan instead, by the number alamino plan list\n" +
+			"gives it: the title of the item is the title of the task, and its text is the body.",
 		Example: "  alamino task add \"Show the total in the cart\"\n" +
-			"  alamino task add \"Fix the login redirect\" --project shop --body \"It loses the page asked for.\"",
-		Args: func(_ *cobra.Command, args []string) error {
+			"  alamino task add \"Fix the login redirect\" --project shop --body \"It loses the page asked for.\"\n" +
+			"  alamino task add --plan-item 12",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("plan-item") {
+				if len(args) != 0 || cmd.Flags().Changed("body") || cmd.Flags().Changed("project") {
+					return errors.New("--plan-item goes alone: the item gives the task its title, its body and its project")
+				}
+				return nil
+			}
 			if len(args) != 1 {
 				return fmt.Errorf("give the title of the task as one argument, in quotes (%d were given)", len(args))
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("plan-item") {
+				if planItem <= 0 {
+					return fmt.Errorf("%d is not the number of an item of a plan: alamino plan list shows the numbers", planItem)
+				}
+				return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+					task, err := c.AddTaskFromPlanItem(ctx, planItem)
+					if err != nil {
+						return err
+					}
+					out := cmd.OutOrStdout()
+					if asJSON {
+						return printJSON(out, task)
+					}
+					_, err = fmt.Fprintf(out, "Added task %d to %s from %s\n", task.ID, printable(task.Project), origin(task.From))
+					return err
+				})
+			}
 			if body == "-" {
 				read, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxBodyRead+1))
 				if err != nil {
@@ -96,8 +123,22 @@ func newTaskAdd() *cobra.Command {
 	}
 	add.Flags().StringVar(&project, "project", "", "the project the task is for (default: the one whose checkout you are in)")
 	add.Flags().StringVar(&body, "body", "", "the rest of the task, on any number of lines (- reads it from standard input)")
+	add.Flags().Int64Var(&planItem, "plan-item", 0, "make the task from the item of a plan with this number")
 	add.Flags().BoolVar(&asJSON, "json", false, "print the new task as JSON")
 	return add
+}
+
+// origin is where a task came from, on one line, or a dash for a task that
+// was typed.
+func origin(from *core.TaskOrigin) string {
+	if from == nil {
+		return "-"
+	}
+	text := fmt.Sprintf("item %d of %s: %s", from.ItemID, printable(from.Plan), printable(from.Item))
+	if from.Gone {
+		text += " (no longer in the file)"
+	}
+	return text
 }
 
 // projectFor returns the name of the project a command is about: the one
@@ -227,35 +268,16 @@ func printTask(out io.Writer, task core.Task) error {
 	fmt.Fprintf(table, "  status\t%s\n", printable(task.Status.Label))
 	fmt.Fprintf(table, "  added\t%s\n", moment(&task.CreatedAt))
 	fmt.Fprintf(table, "  closed\t%s\n", moment(task.ClosedAt))
+	fmt.Fprintf(table, "  from\t%s\n", origin(task.From))
 	if err := table.Flush(); err != nil {
 		return err
 	}
-
-	var can, cannot [][2]string
-	for _, control := range task.Status.Controls {
-		if control.Enabled {
-			can = append(can, [2]string{control.Label, commandFor(control.Action, task.ID)})
-		} else {
-			cannot = append(cannot, [2]string{control.Label, control.Reason})
-		}
+	err := printControls(out, task.Status.Controls, func(action status.Action) string {
+		return commandFor(action, task.ID)
+	})
+	if err != nil {
+		return err
 	}
-	for _, section := range []struct {
-		heading string
-		rows    [][2]string
-	}{{"You can", can}, {"You cannot", cannot}} {
-		if len(section.rows) == 0 {
-			continue
-		}
-		fmt.Fprintf(out, "\n%s\n", section.heading)
-		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		for _, row := range section.rows {
-			fmt.Fprintf(table, "  %s\t%s\n", printable(row[0]), printable(row[1]))
-		}
-		if err := table.Flush(); err != nil {
-			return err
-		}
-	}
-
 	if task.Body != "" {
 		if _, err := fmt.Fprintf(out, "\n%s\n", printableLines(task.Body)); err != nil {
 			return err
