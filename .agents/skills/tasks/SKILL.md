@@ -18,6 +18,8 @@ It is open until a person closes it, as done or as dropped.
 - `internal/core/task.go`: `AddTask`, `Task`, `Tasks`, `MarkTaskDone`, `DropTask`, `Board`, and `ProjectAt`, which finds the project of a folder.
   `allowed` is the guard every action goes through.
 - `internal/core/text.go`: `checkedLine` and `checkedBlock`, the checks of what a person types.
+- A task made from an item of a plan carries where it came from (`Task.From`).
+  The `plans` skill owns that.
 - `internal/db/task.go`: the `task` table, `CloseTask` and `DeleteProjectWithoutOpenTasks`.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
   `taskCommands` says which command does each action.

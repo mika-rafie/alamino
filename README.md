@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans | In progress: projects, the backlog |
+| 1 | Track: projects, the board, the backlog, plans | In progress: projects, the backlog, plans |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -24,6 +24,7 @@ What works today:
 - `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
+- `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -224,7 +225,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
 It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
-The database holds what you tell alamino: your projects and the tasks you type.
+The database holds what you tell alamino, your projects and the tasks you type, and the text of the plan files it read in your checkouts.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -256,7 +257,7 @@ Nothing is fetched into it and nothing is written to it.
 | `alamino project list` | Lists the projects. |
 | `alamino project show <project>` | Shows a project and the structure read from it. |
 | `alamino project refresh <project>` | Fetches the default branch again and reads the structure it has now. |
-| `alamino project set <project>` | Changes what you decide: `--mission "..."`, `--title conventional`, or `--title prefix --prefix backend --prefix frontend`. |
+| `alamino project set <project>` | Changes what you decide: `--mission "..."`, `--title conventional`, `--title prefix --prefix backend --prefix frontend`, or the names of your plan files with `--plans`, described under [Read your plans](#read-your-plans). |
 | `alamino project remove <project>` | Forgets the project and deletes alamino's clone of it and its tasks. Your checkout and the repository on GitHub are not touched. A project that still has open tasks is removed only with `--with-tasks`. |
 
 A project goes by its name or by the `owner/name` of its repository.
@@ -293,9 +294,9 @@ shop  acme/shop
 
 | Command | What it does |
 | --- | --- |
-| `alamino task add <title>` | Adds a task to the project whose checkout you are in, or to the one named with `--project`. `--body "..."` takes the rest of what there is to say, and `--body -` reads it from standard input. |
+| `alamino task add <title>` | Adds a task to the project whose checkout you are in, or to the one named with `--project`. `--body "..."` takes the rest of what there is to say, and `--body -` reads it from standard input. `--plan-item <number>` makes the task from an item of a plan instead. |
 | `alamino task list` | Lists the open tasks of every project, the oldest first. `--project` keeps one project, and `--all` adds the tasks that are done or dropped. |
-| `alamino task show <number>` | Shows a task: its text, its status, and for each thing you could do with it either the command to type or the reason it is not possible. |
+| `alamino task show <number>` | Shows a task: its text, its status, the item of a plan it was made from, and for each thing you could do with it either the command to type or the reason it is not possible. |
 | `alamino task done <number>` | Closes a task as done. It moves to the Done lane of the board. |
 | `alamino task drop <number>` | Closes a task that will not be done. It leaves the board, and `alamino task list --all` still lists it. |
 | `alamino status` | Prints the board. `--project` keeps one project. The Done lane lists the last twenty tasks and counts the older ones. |
@@ -305,6 +306,55 @@ A closed task stays closed.
 
 The status of a task is never stored.
 One function works it out from what is recorded, together with what can be done and the reason for what cannot, and the command and the app both show its answer.
+
+### Read your plans
+
+A plan file is a Markdown file of your checkout in which you wrote what you mean to do.
+alamino finds the files named `*_plan.md` or `*next_step*.md`, up to four folders deep, and cuts each into its sections.
+A section is an item: a heading and the text under it.
+
+```sh
+alamino plan list
+```
+
+```text
+shop
+  shop_plan.md: Shop revamp
+    ID  TASKS      MISSING PATHS  ITEM
+    1   -          1              Context
+    2   -          -              Delivery
+    3   1 Backlog  -                Phase 1: the cart
+    4   -          -                Phase 2: the checkout
+```
+
+An item becomes a task of the backlog, with the title of the item as its title and the text of the item as its body:
+
+```sh
+alamino task add --plan-item 4
+```
+
+The task remembers the item it came from, and the item lists its tasks.
+An item makes one task at a time: it can become a task again once the first is closed.
+
+The files stay yours and stay what counts.
+alamino only reads them, and it reads them again each time you run `alamino plan list`, so the list is the files as they are now.
+An item keeps its number as long as its file keeps its name, and its heading and the headings it sits under keep their words.
+An item that left its file is forgotten, unless a task was made from it: then it stays listed, marked as no longer in the file.
+
+MISSING PATHS counts the paths an item names between backticks that are not in the checkout, gone since the plan was written or not made yet.
+`alamino plan show` lists them.
+
+| Command | What it does |
+| --- | --- |
+| `alamino plan list` | Reads the plan files of every project again and lists their items with the tasks made from them. `--project` keeps one project. |
+| `alamino plan show <number>` | Shows an item as it was last read: its text, its tasks, the paths it names that are not in the checkout, and whether it can become a task. |
+| `alamino task add --plan-item <number>` | Makes a task from an item. |
+| `alamino project set <project> --plans <pattern>` | Chooses the names a plan file goes by, given once per pattern. `--default-plans` goes back to the two names above. |
+
+A pattern with no slash is matched against the name of a file wherever it is, such as `*_plan.md`, and one with a slash against its path from the top of the checkout, such as `docs/plans/*.md`.
+Folders whose name starts with a dot, and folders of dependencies or of build output such as `node_modules`, are not searched.
+A file larger than 1 MB is not read, and `alamino plan list` says so under "Left out".
+`list` and `show` print JSON with `--json`.
 
 ## Security notes
 
@@ -338,10 +388,14 @@ What is true today:
   Nothing is pushed, and your checkout is only read.
   There is no telemetry and no update check.
 - **Text that comes from outside is printed as text.**
-  A task, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
+  A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
   A task is kept exactly as it was typed, and nothing in it is ever run.
-- **Your tasks are in the database, as plain text.**
+- **alamino reads the plan files of your checkouts and keeps their text.**
+  `alamino plan list` opens the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
+  It does not follow a link out of the checkout, it writes nothing there, and it asks nothing of git.
+  The text of each file goes into the database, so that a task can point at the item it came from.
+- **Your tasks and the text of your plan files are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 
 What the role pipeline adds when it lands, in phase 3:

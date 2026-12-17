@@ -50,7 +50,7 @@ Safest local verification sequence after non-trivial changes:
 - No telemetry, no update check and no analytics client.
   The programs contact one place, the origin of a registered project, and only to fetch (`internal/clone`).
   The README's "Security notes" say so, and a change that adds another place updates them.
-- The person's checkout is only read: its origin address and the folder it is in.
+- The person's checkout is only read: its origin address, the folder it is in, and its plan files, which are opened as files with no git command.
   Never fetch into it, write to it, or run a git command there that takes a lock.
   Everything the app does with a repository happens in its own bare clone under the home (`internal/clone`).
   `TestRegisteringLeavesTheCheckoutAsItWas` compares every file of a checkout before and after.
@@ -59,6 +59,7 @@ Safest local verification sequence after non-trivial changes:
 - The status of a task is derived by `internal/status` from what is recorded, and never stored.
   Its answer holds every control, enabled or disabled with a reason.
   Both programs show that answer, and `internal/core` refuses an action whose control is disabled (`TestTheCoreDoesExactlyWhatTheStatusEnables`).
+  The same package says whether an item of a plan can become a task.
   No other package decides a state, a lane or whether something can be done.
 - `internal/lang` is the one table of languages, manifests and frameworks.
   No other package names a language.

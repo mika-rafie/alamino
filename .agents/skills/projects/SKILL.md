@@ -12,7 +12,8 @@ A project is a repository on GitHub, registered from the person's checkout of it
 
 ## Owners
 
-- `internal/core/project.go`: `AddProject`, `RefreshProject`, `RemoveProject`, `SetProjectMission`, `SetProjectTitle`, and `readCheckout`, which is everything read from the person's checkout.
+- `internal/core/project.go`: `AddProject`, `RefreshProject`, `RemoveProject`, `SetProjectMission`, `SetProjectTitle`, and `readCheckout`, which is everything read from the person's checkout to register it.
+  The plan files of a checkout are read by `RefreshPlans`, which the `plans` skill owns.
 - `internal/clone`: the app's bare clone (`Ensure`, `DefaultBranch`, `Fetch`, `Remove`), the files of a commit as an `io/fs` file system (`Files`, `tree.go`), and `Address`, which takes a password or a token out of a remote address.
 - `internal/survey`: `Read`, the structure of a project from the files of one commit, and `Stored`, which reads a survey back.
 - `internal/lang`: the table of languages (`lang.go`), manifests and their dependency readers (`manifest.go`), and frameworks.
