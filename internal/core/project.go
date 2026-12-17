@@ -315,9 +315,9 @@ type Removal struct {
 
 // Removed is what removing a project deleted.
 type Removed struct {
-	Project Project
+	Project Project `json:"project"`
 	// Tasks is how many tasks were deleted with the project.
-	Tasks int
+	Tasks int `json:"tasks"`
 }
 
 // OpenTasksError is returned when a project is removed while it has open
