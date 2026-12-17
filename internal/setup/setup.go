@@ -72,6 +72,9 @@ type Options struct {
 	// Log receives what the commands print, each after a line that names
 	// it. It is where their output goes, and nowhere else.
 	Log io.Writer
+	// Ran, when it is set, is told each command once it has run, or once it
+	// is known that it will not, in the order they are returned.
+	Ran func(Command)
 }
 
 // Copy copies the files a recipe names from the person's checkout into a
@@ -191,15 +194,21 @@ func Run(ctx context.Context, tree string, r recipe.Recipe, opts Options) ([]Com
 	}
 
 	ran := []Command{}
+	keep := func(done Command) {
+		ran = append(ran, done)
+		if opts.Ran != nil {
+			opts.Ran(done)
+		}
+	}
 	for i, folder := range r.Folders {
 		for _, command := range folder.Install {
-			ran = append(ran, next(i, lang.StepInstall, command))
+			keep(next(i, lang.StepInstall, command))
 		}
 	}
 	for i, folder := range r.Folders {
 		for _, step := range []lang.Step{lang.StepTest, lang.StepLint} {
 			for _, command := range folder.Commands(step) {
-				ran = append(ran, next(i, step, command))
+				keep(next(i, step, command))
 			}
 		}
 	}

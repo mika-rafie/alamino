@@ -101,7 +101,7 @@ func TestAProjectHasTheProposedRecipeUntilAPersonChangesIt(t *testing.T) {
 		`{"path":"web","install":["pnpm install --frozen-lockfile"],"test":["pnpm test"],"lint":["pnpm lint"]}],"copy":[]},` +
 		`"proposed":true,"commit":"` + head + `","updatedAt":null,"notInCheckout":[],"fingerprint":"a1f91045a793b4fa","confirmedAt":null,` +
 		`"status":{"state":"unconfirmed","label":"Not confirmed","controls":[{"action":"confirm","label":"Confirm","enabled":true,"reason":""},` +
-		`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."}]}}`
+		`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."}]},"check":null}`
 	if text, err := jsonText(got); err != nil || text != want {
 		t.Errorf("the recipe is\n%s (err %v)\nwant\n%s", text, err, want)
 	}

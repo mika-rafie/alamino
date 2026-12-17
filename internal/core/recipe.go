@@ -50,6 +50,9 @@ type ProjectRecipe struct {
 	// Status is where the recipe stands and what can be done with it, each
 	// control enabled or disabled with its reason.
 	Status status.RecipeStatus `json:"status"`
+	// Check is the last check of the recipe as it is, and nil when it was
+	// not checked since it was last changed.
+	Check *RecipeCheck `json:"check"`
 }
 
 // RecipeNotice is what a person is told before they confirm a recipe. Both
@@ -348,6 +351,7 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	view := recipeView(row, read, !setup.ConfirmedAt.IsZero())
 	view.UpdatedAt = moment(setup.UpdatedAt)
 	view.ConfirmedAt = moment(setup.ConfirmedAt)
+	view.Check = c.checkOf(row.ID, setup.Check, setup.CheckedAt)
 	return &view, nil
 }
 
