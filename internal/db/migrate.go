@@ -22,6 +22,7 @@ var migrations = []migration{
 	{name: "plans", sql: plansStep},
 	{name: "sessions", sql: sessionsStep},
 	{name: "setup", sql: setupStep},
+	{name: "setup confirmed and checked", sql: setupConfirmedStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -157,6 +158,16 @@ CREATE TABLE project_setup (
 	recipe     TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 ) STRICT;
+`
+
+// A recipe is run only as a person confirmed it: confirmed_at is when they
+// did, and it is emptied by every change of the recipe. The last check of a
+// confirmed recipe is kept next to it, as the JSON text of what each command
+// came to, and it goes with the confirmation.
+const setupConfirmedStep = `
+ALTER TABLE project_setup ADD COLUMN confirmed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_setup ADD COLUMN checked_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_setup ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
 `
 
 // migrate applies the steps the database has not seen yet, each in its own
