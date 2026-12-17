@@ -217,7 +217,10 @@ var (
 // Parse cuts a plan file into its sections. Whatever the bytes are, it
 // returns a plan: a file that is not Markdown is one item.
 func Parse(content []byte) Plan {
+	// What is not text is replaced, and so is a NUL, which no program takes
+	// inside an argument and a task made from a section may be passed as one.
 	text := strings.ToValidUTF8(string(content), "\uFFFD")
+	text = strings.ReplaceAll(text, "\x00", "\uFFFD")
 	text = strings.TrimPrefix(text, "\ufeff")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(text, "\n")

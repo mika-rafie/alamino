@@ -275,6 +275,9 @@ func TestBytesThatAreNotTextStillMakeAPlan(t *testing.T) {
 	if plan.Title != "With a mark" || len(plan.Items) != 1 || plan.Items[0].Title != "Sect\ufffdion" {
 		t.Errorf("parsed %+v", plan)
 	}
+	if got, want := plan.Items[0].Text, "text \ufffd \ufffd"; got != want {
+		t.Errorf("the text is %q, want %q", got, want)
+	}
 }
 
 func TestALongTitleIsCut(t *testing.T) {
