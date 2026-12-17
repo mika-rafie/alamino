@@ -1,4 +1,5 @@
 {
+  "bootstrap-sha": "ba579891c5ce344cf3bc6b50fad2ed930e23c40d",
   "packages": {
     ".": {
       "release-type": "go",

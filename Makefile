@@ -1,19 +1,53 @@
-# The desktop app and its build tool arrive with the next change. Until then
-# these are plain Go commands.
+# Every step that builds, packages or checks lives in the Go program ./build,
+# so a developer and CI run the same steps on macOS, Windows and Linux. These
+# targets are short names for them.
+#
+#   go run ./build        lists the steps
 
-.PHONY: build test lint fmt
+.PHONY: build app run windowcheck package bindings frontend test lint fmt clean
 
 # The command-line program, with no cgo: bin/alamino
 build:
-	CGO_ENABLED=0 go build -o bin/alamino ./cmd/alamino
+	go run ./build cli
+
+# The desktop app and the command-line program: bin/alamino.app on macOS,
+# bin/alamino-app elsewhere
+app:
+	go run ./build app
+
+run: app
+ifeq ($(shell uname -s),Darwin)
+	open bin/alamino.app
+else
+	bin/alamino-app
+endif
+
+# Opens the real window on the real interface and checks what it refuses.
+# Needs a display: on Linux without one, run it under xvfb-run.
+windowcheck:
+	go run ./build windowcheck
+
+# This system's release archive, in dist/, checked and then run. The last step
+# opens the packed app for a moment, so it needs a display too.
+package:
+	go run ./build package
+	go run ./build check -target host
+	go run ./build try
+
+bindings:
+	go run ./build bindings
+
+frontend:
+	go run ./build frontend
 
 test:
-	go test -race ./...
+	go run ./build test
 
 lint:
-	@unformatted="$$(gofmt -l cmd internal)"; \
-	if [ -n "$$unformatted" ]; then echo "not formatted with gofmt:"; echo "$$unformatted"; exit 1; fi
-	go vet ./...
+	go run ./build lint
 
 fmt:
-	gofmt -w cmd internal
+	go run ./build fmt
+
+clean:
+	go run ./build clean

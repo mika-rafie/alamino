@@ -23,8 +23,17 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 - `ConfigureShellCommand` sets `cmd.WaitDelay` to `defaultWaitDelay` (5s) unless the caller already set one, so a grandchild holding an inherited pipe cannot block `cmd.Wait` forever.
 - `ConfigureCooperativeShellCommand` equals `ConfigureShellCommand` on Unix.
   On Windows its cancel path has a helper process send `CTRL_BREAK_EVENT` to the target, waits up to `windowsTerminateGrace` (3s), then falls back to the forced Job Object kill.
-  The helper is the running binary itself (`os.Executable`), so it works only in a program whose `main` calls `shellenv.RunWindowsCooperativeCommandHelper` before any other argument handling, as `cmd/alamino/main.go` does.
+  The helper is the running binary itself (`os.Executable`), so it works only in a program whose `main` calls `shellenv.RunWindowsCooperativeCommandHelper` before any other argument handling, as `cmd/alamino/main.go` and `cmd/alamino-app/main.go` do.
+  The helper needs a console its target shares.
+  The command-line program always has one, but the app is built without a console and can only allocate one from Windows build 26100 on (`ensureWindowsCooperativeConsole`).
+  On an older Windows the app's cancel would silently fall back to the forced kill, so a caller added to the app must start the command through `alamino.exe` instead.
 - Regressions: `internal/shellenv/shell_command_unix_test.go` and `shell_command_windows_test.go`.
+
+## Recipe commands
+
+- `internal/setup` runs each command of a confirmed recipe through `ConfigureShellCommand` and `RunShellCommand`, under a context with its own time limit, so a timeout or Ctrl-C stops the whole tree.
+- On Windows it sets `SysProcAttr.CmdLine` for `cmd.exe /d /s /c` before `ConfigureShellCommand`, which keeps the fields it finds; on Unix `ConfigureShellCommand` replaces `SysProcAttr`, so set nothing there before it.
+- Regressions: `TestACommandThatRunsTooLongIsStopped` and `TestAStoppedCheckRunsNothingMore` in `internal/setup/setup_test.go`.
 
 ## Agent subprocesses
 

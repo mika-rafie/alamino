@@ -1,0 +1,20 @@
+# AppArmor profile for the alamino desktop app.
+#
+# Ubuntu 23.10 and later, and the systems built on them, let a program set up
+# a user namespace only when an AppArmor profile allows it. WebKit's sandbox
+# needs one, so without this profile the app cannot open its window there.
+#
+# The profile leaves the app as unconfined as it is without a profile, and
+# allows it that one thing. It matches the app only in the folder the README
+# installs it to, which only root can write to.
+#
+# The README's Linux section gives the two commands that install it.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile alamino-app /opt/alamino/alamino-app flags=(unconfined) {
+  userns,
+
+  include if exists <local/alamino-app>
+}

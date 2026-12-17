@@ -1,43 +1,612 @@
 # alamino
 
-alamino is being rebuilt as a desktop app with a command-line companion.
-It will have two jobs: tracking the tasks you are working on, and improving a tool you build by passing each change down a line of narrow roles while measuring its quality at every step.
-[VISION.md](VISION.md) holds the principles the rebuild follows.
+alamino is a desktop app with a command-line companion.
+It has two jobs: tracking the tasks you are working on, and improving a tool you build by passing each change down a line of narrow roles while measuring its quality at every step.
+
+The two programs are `alamino-app`, the window, and `alamino`, the command-line program.
+They ship together, use the same code and read the same data.
 
 ## Status
+
+alamino is being rebuilt in phases, and this page describes what is on `main` today.
+
+| Phase | What it brings | State |
+| --- | --- | --- |
+| 0 | The app, its window, the command-line program, the build and the release | Done |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board in the app |
+| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
+| 4 | The four-role and six-role pipelines | Planned |
+
+What works today:
+
+- The app opens its window on the board: each project with its tasks, lane by lane, and the work of your agents in it, branch by branch.
+  It shows what `alamino status` prints, and a change made with the command appears in the window without a restart.
+  The window only shows so far; tasks, projects, plans and recipes are changed with the command.
+- The window's footer shows the version it was built from, and `alamino version` prints the same version.
+- `alamino project add` registers a project and reads its structure, as described under [Use](#use).
+- `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
+  `alamino recipe confirm` lets alamino run it as it is, and `alamino recipe check` tries it in a fresh working tree of the project.
+- `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
+- `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
+- `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
 
-What is here today is the base the rebuild starts from:
+## Install
 
-- the command-line program, with one command: `alamino version`
-- the packages kept from the gate for the phases to come: the adapters that run coding agents, the readers of agent session files, and the git and process helpers
+macOS is the system the app is used on and checked by hand.
+Windows and Linux are built, tested and run by CI on every change, and by nobody's hands so far.
 
-The desktop app, its release archives and the install instructions for macOS, Windows and Linux arrive with the next change.
+Releases are published on the [Releases page](https://github.com/mika-rafie/alamino/releases).
+Each release holds one archive per system and a `checksums.txt`.
+If there is no release for your system yet, build from source: the steps are given for each system below.
 
-## Build
+| System | Archive |
+| --- | --- |
+| macOS 13 or later, Apple silicon and Intel | `alamino-<version>-macos-universal.zip` |
+| Windows 10 and 11, x64 | `alamino-<version>-windows-amd64.zip` |
+| Linux, x86-64 | `alamino-<version>-linux-amd64.tar.gz` |
+| Linux, arm64 | `alamino-<version>-linux-arm64.tar.gz` |
 
-You need [Go](https://go.dev/dl/) 1.26 or later, which fetches the exact toolchain named in `go.mod` by itself.
+### macOS
+
+#### From a release
+
+Download `alamino-<version>-macos-universal.zip` and `checksums.txt` into one folder, then run this in that folder:
+
+```sh
+shasum -a 256 --ignore-missing -c checksums.txt
+unzip alamino-*-macos-universal.zip
+mv alamino.app /Applications/
+```
+
+The first command must print `OK` next to the archive's name.
+
+The app is signed ad hoc.
+It is not signed with an Apple Developer ID and it is not notarized, so macOS refuses to open a copy that was downloaded with a browser.
+Remove the mark the browser left on it, once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/alamino.app
+```
+
+Then open alamino from Launchpad, Spotlight or the Applications folder.
+
+The command-line program is inside the app.
+Link it into a folder that is on your `PATH`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/alamino.app/Contents/MacOS/alamino /usr/local/bin/alamino
+alamino version
+```
+
+#### From source
+
+You need:
+
+- the Xcode Command Line Tools, for the C compiler and `codesign`: `xcode-select --install`
+- [Go](https://go.dev/dl/) 1.26 or later, which fetches the exact toolchain named in `go.mod` by itself
+- [Node.js](https://nodejs.org/) 26 or later
+- [pnpm](https://pnpm.io/installation) 11
 
 ```sh
 git clone https://github.com/mika-rafie/alamino.git
 cd alamino
-make build
-bin/alamino version
+make app
+cp -R bin/alamino.app /Applications/
 ```
 
-On Windows there is no `make`: run `go build -o bin\alamino.exe ./cmd/alamino`.
+An app built on your own Mac carries no quarantine mark, so it opens without the `xattr` step.
+It is built for your Mac's processor only, and the command-line program is linked the same way as above.
+
+### Windows
+
+The window is drawn by the WebView2 Runtime.
+It is part of Windows 11, and most Windows 10 machines already have it.
+If it is missing, install the Evergreen Runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+#### From a release
+
+Download `alamino-<version>-windows-amd64.zip` and `checksums.txt` into one folder, then run this in PowerShell in that folder:
+
+```powershell
+$archive = (Get-Item .\alamino-*-windows-amd64.zip).Name
+(Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+Select-String -Path .\checksums.txt -Pattern $archive -SimpleMatch
+```
+
+The first line printed must be the same as the start of the second.
+Then unpack the archive and start the app:
+
+```powershell
+Unblock-File $archive
+Expand-Archive $archive -DestinationPath "$env:LOCALAPPDATA\Programs"
+& "$env:LOCALAPPDATA\Programs\alamino\alamino-app.exe"
+```
+
+The programs are not code-signed.
+`Unblock-File` removes the mark the browser left on the archive.
+Without it, Windows shows "Windows protected your PC" on the first start: choose "More info", then "Run anyway".
+
+The command-line program is `alamino.exe`, in the same folder.
+Add that folder to your `PATH`, then open a new terminal:
+
+```powershell
+$folder = "$env:LOCALAPPDATA\Programs\alamino"
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$folder", "User")
+```
+
+```powershell
+alamino version
+```
+
+#### From source
+
+You need [Git](https://git-scm.com/download/win), [Go](https://go.dev/dl/) 1.26 or later, [Node.js](https://nodejs.org/) 26 or later and [pnpm](https://pnpm.io/installation) 11.
+The app needs no C compiler on Windows.
+
+```powershell
+git clone https://github.com/mika-rafie/alamino.git
+cd alamino
+go run ./build app
+```
+
+This writes `bin\alamino-app.exe` and `bin\alamino.exe`.
+Keep the two files in one folder.
+
+### Linux
+
+The window is drawn by GTK 4 and WebKitGTK 6.0.
+On Ubuntu 24.04 or later and Debian 13 or later:
+
+```sh
+sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
+```
+
+Other distributions carry the same two libraries under their own names, for example `gtk4` and `webkitgtk6.0` on Fedora.
+Only the Ubuntu names are checked by CI.
+
+#### From a release
+
+Download the archive for your processor and `checksums.txt` into one folder, then run this in that folder:
+
+```sh
+sha256sum --ignore-missing -c checksums.txt
+sudo tar -xzf alamino-*-linux-*.tar.gz -C /opt --no-same-owner
+sudo ln -sf /opt/alamino/alamino /usr/local/bin/alamino
+sudo install -Dm644 /opt/alamino/alamino.desktop /usr/local/share/applications/alamino.desktop
+```
+
+The first command must print `OK` next to the archive's name.
+The second puts the app in `/opt/alamino`, a folder only root can write to.
+The last one adds alamino to your desktop's application menu.
+
+On Ubuntu 23.10 or later, and on systems built on it, run these two commands as well:
+
+```sh
+sudo install -m 644 /opt/alamino/alamino.apparmor /etc/apparmor.d/alamino-app
+sudo apparmor_parser -r /etc/apparmor.d/alamino-app
+```
+
+Those systems let a program set up a user namespace only when an AppArmor profile allows it, and the sandbox of the webview needs one.
+The profile allows `/opt/alamino/alamino-app` that one thing and confines it in no other way.
+Without it the app stops at start and says why in `~/.alamino/logs/app.log`.
+A system without that rule needs no profile.
+
+Start the app from the application menu, or directly:
+
+```sh
+/opt/alamino/alamino-app
+```
+
+The command-line program answers:
+
+```sh
+alamino version
+```
+
+To update, run the same commands on the new archive.
+CI installs the archive with these same commands on Ubuntu 24.04 and opens the app's window there.
+
+#### From source
+
+You need [Go](https://go.dev/dl/) 1.26 or later, [Node.js](https://nodejs.org/) 26 or later, [pnpm](https://pnpm.io/installation) 11, and the C compiler and headers the window is built against:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+git clone https://github.com/mika-rafie/alamino.git
+cd alamino
+go run ./build package
+```
+
+This writes the archive for your processor into `dist/`.
+Install it with the commands of "From a release", from the `tar` line on, with `dist/alamino-*-linux-*.tar.gz` as the archive.
+
+### Where alamino keeps its data
+
+Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
+Set `ALAMINO_HOME` to use another folder.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check while it runs, under `checks/`, and the logs.
+The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
+The folder, the database and the logs are readable by your user only.
+
+### Uninstall
+
+Remove the app (`/Applications/alamino.app`, `%LOCALAPPDATA%\Programs\alamino` or `/opt/alamino`), the link or `PATH` entry you added for the command-line program, and the data folder.
+On Linux, also remove `/usr/local/share/applications/alamino.desktop`, and `/etc/apparmor.d/alamino-app` if you installed it.
+
+## Use
+
+### Register a project
+
+A project is a repository on GitHub, registered from your own checkout of it.
+Run this inside the checkout:
+
+```sh
+alamino project add
+```
+
+alamino reads the `origin` address of the checkout, makes its own clone under its data folder, and fetches the default branch with your git credentials.
+From that branch it reads the structure of the project: its languages, its units (the folders with a manifest of their own, such as a `package.json` or a `pyproject.toml`), the frameworks each unit is built on, its tests and its CI workflows.
+From the history it reads how the project writes its pull request titles: as conventional commits, or with a prefix of its own such as `backend:`.
+
+Your checkout is only read.
+Nothing is fetched into it and nothing is written to it.
+
+| Command | What it does |
+| --- | --- |
+| `alamino project add [path]` | Registers the repository the checkout at `path`, or the current folder, was cloned from. `--name` gives it a short name other than the repository's, and `--mission` a short text on what it is for. |
+| `alamino project list` | Lists the projects. |
+| `alamino project show <project>` | Shows a project and the structure read from it. |
+| `alamino project refresh <project>` | Fetches the default branch again and reads the structure it has now. |
+| `alamino project set <project>` | Changes what you decide: `--mission "..."`, `--title conventional`, `--title prefix --prefix backend --prefix frontend`, or the names of your plan files with `--plans`, described under [Read your plans](#read-your-plans). |
+| `alamino project remove <project>` | Forgets the project and deletes alamino's clone of it and its tasks. Your checkout and the repository on GitHub are not touched. A project that still has open tasks is removed only with `--with-tasks`. |
+
+A project goes by its name or by the `owner/name` of its repository.
+`list` and `show` print JSON with `--json`.
+
+alamino reads Python, JavaScript, TypeScript and Go.
+A language is one entry of one table, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-language-or-a-framework) says how to add one.
+
+### Look at the setup recipe
+
+A setup recipe says how a fresh copy of a project is made ready for work: the commands that install, test and lint each of its folders, and the files git does not track that are copied in from your checkout, such as a settings file.
+Every registered project has one.
+alamino proposes it from what it read of the repository: a folder for each unit, with the commands of the tool whose lockfile is in that folder.
+Where a CI workflow of the project runs a plain command of that tool in that folder, the command of the workflow is proposed, because it is what the project is known to pass.
+
+```sh
+alamino recipe show
+```
+
+```text
+shop: the proposed recipe, read from commit 4f0c2d9a1b3e. You changed nothing, so it follows the repository.
+Not confirmed: nothing of it runs until you confirm it.
+
+api
+  install  uv sync --locked
+  test     uv run pytest
+  lint     uv run ruff check .
+
+web
+  install  pnpm install --frozen-lockfile
+  test     pnpm test
+  lint     pnpm lint
+
+No file is copied from your checkout.
+
+You can
+  Confirm  alamino recipe confirm --project shop
+
+You cannot
+  Check  This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+```
+
+While you change nothing, the proposal is made again from the repository as it was last read, so it follows the lockfiles and the workflows.
+Once you change a part, the whole recipe is yours and stays as you left it, until `alamino recipe reset` takes the proposal again:
+
+```sh
+alamino recipe set --folder api --install "uv sync --locked --all-extras"
+alamino recipe set --copy api/.env
+```
+
+alamino proposes no file to copy, because which of them the tests need is yours to say.
+`alamino recipe files` lists the files git ignores in your checkout, which is where such a file is found.
+A file is named by its exact path from the top of the repository, and a pattern is refused.
+
+The recipe is kept in alamino's database and never in the repository.
+
+### Confirm and check the recipe
+
+Nothing of a recipe runs until you confirm it as it is.
+`alamino recipe confirm` prints the recipe, what confirming it allows, and the command that confirms it:
+
+```text
+If this is the recipe you want run, confirm it as it is shown here:
+  alamino recipe confirm --project shop 3e9b0c41d7a25f68
+```
+
+The last word is a fingerprint of the recipe you were shown.
+A recipe that changed since has another one and is not confirmed, so what you confirm is what you read.
+Any change to the recipe asks for the confirmation again.
+A proposed recipe that you confirm becomes yours, and no longer follows the repository.
+
+`alamino recipe check` then tries the confirmed recipe in a fresh working tree of the default branch, as alamino last fetched it.
+It copies the files of the recipe in from your checkout, runs the installs of every folder, then the tests and the lints of each folder whose installs passed, and removes the tree:
+
+```text
+Checking the recipe of shop in a fresh working tree of commit 4f0c2d9a1b3e.
+What the commands print goes to /Users/you/.alamino/logs/check-1.log.
+
+  passed     api  install  uv sync --locked  4.2s
+  passed     api  test     uv run pytest  11.8s
+  failed     api  lint     uv run ruff check .  exit 1  0.3s
+  passed     web  install  pnpm install --frozen-lockfile  9.6s
+  passed     web  test     pnpm test  6.1s
+  passed     web  lint     pnpm lint  3.4s
+```
+
+A command may run for 30 minutes, and Ctrl-C stops the check.
+What each command came to is kept until the recipe changes, and `alamino recipe show` prints it.
+What the commands print is only in the log, which the next check of the project writes anew.
+`alamino recipe check` exits with 1 when a command did not pass.
+One check of a project runs at a time.
+
+| Command | What it does |
+| --- | --- |
+| `alamino recipe show` | Shows the recipe of the project whose checkout you are in, or of the one named with `--project`. `--proposed` shows what alamino proposes now, whatever you made of it since. |
+| `alamino recipe set` | Changes a part and leaves the rest: `--folder <path>` with `--install`, `--test` or `--lint`, each given once per command, `--drop-folder <path>`, or `--copy <path>`, given once per file. `--from <file>` stores a whole recipe, written as `show --json` prints it, and `--from -` reads it from standard input. |
+| `alamino recipe reset` | Forgets your changes, so that the project has the proposed recipe again. |
+| `alamino recipe files` | Lists the files git ignores in your checkout. A folder git ignores as a whole, such as an installed `node_modules`, is not looked into. |
+| `alamino recipe confirm` | Prints the recipe and the command that confirms it. With the fingerprint it prints, confirms it. |
+| `alamino recipe check` | Tries the confirmed recipe in a fresh working tree and keeps what came of each command. |
+
+A command of a recipe is one line for a shell, and `--lint ""` leaves a step with no command.
+`--copy` names all the files at once, in place of the ones named before, and `--copy ""` names none.
+Each of them prints JSON with `--json`, apart from `confirm` without a fingerprint.
+
+alamino knows the commands of pnpm, yarn, bun, npm, uv, Poetry and Go.
+A tool is one entry of the same table as the languages, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-tool) says how to add one.
+
+### Keep a backlog
+
+A task is something you mean to do in a project.
+It has a title on one line and, when there is more to say, a body of any length.
+Run this inside the checkout of a registered project:
+
+```sh
+alamino task add "Show the total in the cart"
+```
+
+The task goes to the backlog of that project and gets a number.
+It stays there until you close it, as done or as dropped:
+
+```sh
+alamino task done 1
+```
+
+`alamino status` prints the board: each project with its tasks, and for each task its status and what you can do with it now.
+
+```text
+shop  acme/shop
+  ID  LANE     STATUS   YOU CAN     TASK
+  2   Backlog  Backlog  done, drop  Fix the login redirect
+  1   Done     Done     -           Show the total in the cart
+```
+
+| Command | What it does |
+| --- | --- |
+| `alamino task add <title>` | Adds a task to the project whose checkout you are in, or to the one named with `--project`. `--body "..."` takes the rest of what there is to say, and `--body -` reads it from standard input. `--plan-item <number>` makes the task from an item of a plan instead. |
+| `alamino task list` | Lists the open tasks of every project, the oldest first. `--project` keeps one project, and `--all` adds the tasks that are done or dropped. |
+| `alamino task show <number>` | Shows a task: its text, its status, the item of a plan it was made from, and for each thing you could do with it either the command to type or the reason it is not possible. |
+| `alamino task done <number>` | Closes a task as done. It moves to the Done lane of the board. |
+| `alamino task drop <number>` | Closes a task that will not be done. It leaves the board, and `alamino task list --all` still lists it. |
+| `alamino status` | Prints the board. `--project` keeps one project. The Done lane lists the last twenty tasks and counts the older ones. |
+
+A closed task stays closed.
+`add`, `list`, `show` and `status` print JSON with `--json`, which is the form for a program or an agent to read.
+
+The status of a task is never stored.
+One function works it out from what is recorded, together with what can be done and the reason for what cannot, and the command and the app both show its answer.
+
+### Read your plans
+
+A plan file is a Markdown file of your checkout in which you wrote what you mean to do.
+alamino finds the files named `*_plan.md` or `*next_step*.md`, up to four folders deep, and cuts each into its sections.
+A section is an item: a heading and the text under it.
+
+```sh
+alamino plan list
+```
+
+```text
+shop
+  shop_plan.md: Shop revamp
+    ID  TASKS      MISSING PATHS  ITEM
+    1   -          1              Context
+    2   -          -              Delivery
+    3   1 Backlog  -                Phase 1: the cart
+    4   -          -                Phase 2: the checkout
+```
+
+An item becomes a task of the backlog, with the title of the item as its title and the text of the item as its body:
+
+```sh
+alamino task add --plan-item 4
+```
+
+The task remembers the item it came from, and the item lists its tasks.
+An item makes one task at a time: it can become a task again once the first is closed.
+
+The files stay yours and stay what counts.
+alamino only reads them, and it reads them again each time you run `alamino plan list`, so the list is the files as they are now.
+An item keeps its number as long as its file keeps its name, and its heading and the headings it sits under keep their words.
+An item that left its file is forgotten, unless a task was made from it: then it stays listed, marked as no longer in the file.
+
+MISSING PATHS counts the paths an item names between backticks that are not in the checkout, gone since the plan was written or not made yet.
+`alamino plan show` lists them.
+
+| Command | What it does |
+| --- | --- |
+| `alamino plan list` | Reads the plan files of every project again and lists their items with the tasks made from them. `--project` keeps one project. |
+| `alamino plan show <number>` | Shows an item as it was last read: its text, its tasks, the paths it names that are not in the checkout, and whether it can become a task. |
+| `alamino task add --plan-item <number>` | Makes a task from an item. |
+| `alamino project set <project> --plans <pattern>` | Chooses the names a plan file goes by, given once per pattern. `--default-plans` goes back to the two names above. |
+
+A pattern with no slash is matched against the name of a file wherever it is, such as `*_plan.md`, and one with a slash against its path from the top of the checkout, such as `docs/plans/*.md`.
+Folders whose name starts with a dot, and folders of dependencies or of build output such as `node_modules`, are not searched.
+A file larger than 1 MB is not read, and `alamino plan list` says so under "Left out".
+`list` and `show` print JSON with `--json`.
+
+### See what your agents did
+
+Claude Code, Codex and Copilot each keep a file of every session you run with them.
+alamino reads from those files where a session ran and when, and keeps the sessions that worked in a registered project:
+
+```sh
+alamino session capture
+```
+
+```text
+Sessions the agents kept since 2026-05-01 09:00
+  found                      6
+  in a registered project    4
+  stored for the first time  4
+alamino session list shows them, and alamino status shows them branch by branch.
+```
+
+A session that is stored already is brought up to date and not stored again, so run the command as often as you like.
+`alamino status` then shows, under the tasks of each project, the branches your agents worked on:
+
+```text
+shop  acme/shop
+  ID  LANE     STATUS   YOU CAN     TASK
+  2   Backlog  Backlog  done, drop  Fix the login redirect
+  Captured agent work
+    BRANCH  AGENTS           SESSIONS  LAST ACTIVE       LAST SESSION FILE
+    cart    claude, copilot  3         2026-05-08 08:40  /home/you/.copilot/session-state/4e5f/events.jsonl
+    main    claude           1         2026-05-06 17:12  /home/you/.claude/projects/-home-you-shop/0a1b.jsonl
+```
+
+A session belongs to a project when it worked in the checkout you registered, in another working tree of it, or in another clone of the same repository.
+An agent records the branch of the folder a session was started in.
+So a session started inside the project is counted under its branch, once for each branch it saw, and a session started in another place that only came to work in the project is counted under `-`, for no branch.
+
+alamino keeps the folder, the branch, the moments and the path of the session file, so you can find the session again.
+It keeps nothing of what was said in a session.
+
+| Command | What it does |
+| --- | --- |
+| `alamino session capture` | Looks at the sessions of the last 7 days and stores the ones of your projects. `--days` looks further back, or less far. |
+| `alamino session list` | Lists the stored sessions, the last active first, a line for each session on each branch. `--project` keeps one project, and `--all` lists more than the last 50. |
+| `alamino status` | Prints the board, with the last ten branches your agents worked on under the tasks of each project. |
+
+`capture` and `list` print JSON with `--json`.
+
+## Security notes
+
+These are the risks that stay with you when you run alamino.
+They are written down so they can be weighed.
+
+What is true today:
+
+- **The archives are not signed by a publisher.**
+  The macOS app is signed ad hoc and not notarized, and the Windows programs are not code-signed.
+  What ties a download to this repository is `checksums.txt` in the same release, so check it as shown above.
+- **The window runs only the app's own script.**
+  Its pages are files built into the program.
+  Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, opening an `https` address in your browser, and logging a policy violation.
+  None of these changes your data.
+  The program tells the page when its database changed, and the page then asks for the board again; the message carries nothing else.
+  `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
+- **The window still carries the Wails runtime.**
+  A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
+  The defence is the policy above: no script but the app's own ever runs in the page.
+  Frames are forbidden outright because of advisory [GHSA-2p5f-2gx8-mh8m](https://github.com/advisories/GHSA-2p5f-2gx8-mh8m).
+- **On Ubuntu, the app's AppArmor profile gives it back one thing Ubuntu holds back.**
+  Ubuntu 23.10 and later let a program set up a user namespace only when a profile allows it, to shrink what a flaw in the kernel can be reached through.
+  The profile in the archive allows it to `/opt/alamino/alamino-app`, because the sandbox of the webview is built on one, and confines the app in no other way.
+  It names that one file, in a folder only root can write to, so no other program gains anything from it.
+- **alamino keeps a copy of each project you register.**
+  The clone under the data folder holds the default branch of the repository and its history, readable by your user only.
+  `alamino project remove` deletes it.
+  A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
+- **alamino talks to one place: the origin of a project you register.**
+  `alamino project add` and `alamino project refresh` run `git` to fetch the default branch from it.
+  Nothing is pushed, and your checkout is only read.
+  There is no telemetry and no update check.
+  The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
+- **Text that comes from outside is printed as text.**
+  A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
+  The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
+  A task is kept exactly as it was typed, and nothing in it is ever run.
+- **alamino reads the plan files of your checkouts and keeps their text.**
+  `alamino plan list` opens the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
+  It does not follow a link out of the checkout, it writes nothing there, and it asks nothing of git.
+  The text of each file goes into the database, so that a task can point at the item it came from.
+- **alamino reads where and when your agents worked, and nothing of what was said.**
+  `alamino session capture` opens the session files of Claude Code (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`), the index of Codex (`~/.codex/state_*.sqlite`, or `CODEX_HOME`) and the session files of Copilot (`~/.copilot/session-state`), and writes to none of them.
+  From each it takes the folder the agent was in, the branch it recorded and the time, and it takes nothing else: no prompt, no answer, no title and no command.
+  To find those three it goes through a session file line by line, and what else a line holds is neither decoded nor kept.
+  It stores those, the name the agent gives the session and the path of its file, for the sessions that worked in a registered project.
+  For a folder outside your registered checkouts it asks git which repository the folder belongs to, which reads and writes nothing there.
+  A session file is written by another program, so a name in it that holds a character a terminal obeys is not kept.
+- **A setup recipe holds commands, and they run only once you confirm them.**
+  The commands of a proposed recipe come from alamino's own table of tools and from the CI workflows of the repository.
+  A line of a workflow is proposed only when it is plain words: one with a variable, a quote, a pipe or a redirection is left in the workflow.
+  While you change nothing the recipe follows the repository, so a commit to the default branch can change what is proposed, and nothing proposed is run.
+  Once you change it or confirm it, it is stored in the database, outside the repository, and no commit changes it.
+  A command is printed in its written form like any other text from outside.
+- **A confirmed recipe runs its commands with a shell, as you.**
+  `alamino recipe check` runs each one with `/bin/sh -c`, or `cmd.exe /d /s /c` on Windows, in a working tree under the data folder, with your environment and nothing to read on its input.
+  The working tree is where a command starts, not a wall: a command can do whatever your user can.
+  This is the one place alamino runs a line for a shell, and the reason you read a recipe and confirm it by its fingerprint.
+  A change to the recipe takes the confirmation away.
+- **A check copies the files you name into its working tree, and removes them with it.**
+  Each file is copied by its exact path from your checkout, through a link to the file it points to, and written readable by your user only.
+  The clone is told to ignore those paths, so nothing done in the tree takes them for new files.
+  Their contents never enter the database.
+  The tree, with the copies, is removed when the check ends, however it ends; if alamino itself is killed during a check, the tree stays under `checks/` until the next check of the project removes it.
+  What the commands print goes to `logs/check-<project>.log`, readable by your user only, and it holds whatever a command prints, a copied file included; the database keeps only what each command came to, its exit code and how long it ran.
+- **alamino asks git which files it ignores in your checkout, and reads none of them.**
+  `alamino recipe files` runs `git ls-files` in the checkout of a project, which takes no lock and writes nothing there.
+  A checkout can name a program that git starts when it looks at the files, its file system monitor, and alamino tells git not to start it.
+  The names are printed and not stored.
+  A file you name with `--copy` is stored by its path, and only a check of the recipe opens it, to copy it.
+- **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
+  Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
+
+What the role pipeline adds when it lands, in phase 3:
+
+- **Role agents run with their permission checks bypassed.**
+  A role is a coding agent working alone in a worktree, and it cannot stop to ask before each command.
+  Whatever an agent can do with your user account, a role can do.
+- **Role agents can read the secrets you let the app copy.**
+  A project's setup recipe names exact files, such as an `.env`, that are copied into the worktree so its tests can run.
+  The contents never enter the database, the pull request or the window, and the copies are removed with the worktree, but the agent working there can read them.
+- **The app acts on GitHub with your login.**
+  It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
 
 ## Development
 
 ```sh
-make test   # every Go test under the race detector
-make lint   # gofmt and go vet
-make fmt    # format the Go files
+make app          # build the app and the command-line program into bin/
+make run          # build, then open the app
+make test         # every Go test under the race detector, and the interface's tests
+make lint         # gofmt, go vet, the TypeScript compiler and ESLint
+make windowcheck  # open the real window and check what it refuses
+make package      # build, check and run this system's release archive
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the conventions.
+Each target is a short name for a step of the Go program in `build/`, which runs the same way on every system.
+`go run ./build` lists the steps, and on Windows that is how you run them.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the conventions and how a release is made.
+[VISION.md](VISION.md) holds the principles a change is judged against.
 
 ## Attribution
 

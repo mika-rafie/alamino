@@ -19,6 +19,9 @@ import (
 // DB is an open database whose schema is up to date.
 type DB struct {
 	sql *sql.DB
+	// source is the connection string, for a connection of its own, such
+	// as the one Watch reads with.
+	source string
 }
 
 // Open opens the database at path, creating it when it does not exist, and
@@ -33,6 +36,9 @@ func Open(path string) (*DB, error) {
 func open(path string, steps []migration) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+	if err := createOwnerOnly(path); err != nil {
+		return nil, err
 	}
 	source, err := dsn(path)
 	if err != nil {
@@ -50,7 +56,23 @@ func open(path string, steps []migration) (*DB, error) {
 		sqlDB.Close()
 		return nil, err
 	}
-	return &DB{sql: sqlDB}, nil
+	return &DB{sql: sqlDB, source: source}, nil
+}
+
+// createOwnerOnly makes the database file before SQLite does, readable and
+// writable by its owner only. SQLite would create it readable by everyone the
+// folder lets in, and it gives its write-ahead log and its shared-memory file
+// the permissions of the database, so this one call decides all three. The
+// folder is owner-only too, but a home that already existed keeps the
+// permissions it had.
+//
+// An existing database is left as it is.
+func createOwnerOnly(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("create database: %w", err)
+	}
+	return file.Close()
 }
 
 // openTimeout bounds how long Open waits for another program that is

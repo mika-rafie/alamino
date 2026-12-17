@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Generated from the Go side by `make bindings`, never edited by hand.
+bindings/

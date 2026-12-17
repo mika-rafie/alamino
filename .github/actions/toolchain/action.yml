@@ -1,0 +1,97 @@
+name: Toolchain
+description: >-
+  Go, Node and pnpm at the versions the repository names, and every Go module
+  the build needs. On Linux, also the libraries the window is built against, a
+  display server and a session bus to open it on, and leave to start the
+  webview's sandbox.
+
+runs:
+  using: composite
+  steps:
+    # The version is the toolchain line of go.mod. The cache holds the modules
+    # of the two programs and those of the Wails tool, each pinned by its own
+    # go.sum.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: |
+          go.sum
+          build/wails3/go.sum
+
+    # Every module is fetched here, once, and tried again when the network
+    # fails. A later step then needs no network for Go, so a network error is
+    # this step's failure and never a test's.
+    - name: Fetch the Go modules
+      shell: bash
+      run: |
+        fetch() {
+          for attempt in 1 2 3; do
+            if go mod download "$@"; then
+              return 0
+            fi
+            echo "::warning::go mod download $* failed, attempt $attempt of 3"
+            sleep $((attempt * 10))
+          done
+          return 1
+        }
+        fetch
+        fetch -modfile=build/wails3/go.mod
+
+    # The version is the packageManager field of frontend/package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: frontend/package.json
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: frontend/.node-version
+        cache: pnpm
+        cache-dependency-path: frontend/pnpm-lock.yaml
+
+    # The window is GTK 4 with WebKitGTK 6.0. A runner has no screen and no
+    # session bus, so the steps that open the window run under xvfb-run inside
+    # dbus-run-session. Without a bus the window still opens, but only after
+    # 75 seconds: three waits of 25 seconds, the time a call to a bus that is
+    # not there takes to give up.
+    - name: Install what the window is built against (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus-daemon
+
+    # Ubuntu lets a program set up a user namespace, which the webview's
+    # sandbox needs, only when an AppArmor profile allows it. This is what
+    # CONTRIBUTING.md tells a developer on Ubuntu to do: load the profile that
+    # names the programs built in this checkout.
+    - name: Let the programs built here start the webview's sandbox (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        go run ./build apparmor > "$RUNNER_TEMP/alamino-dev.apparmor"
+        sudo apparmor_parser -r "$RUNNER_TEMP/alamino-dev.apparmor"
+
+    # The Go tests start git and build programs many times over, and Defender
+    # scans every start and every file they write, which makes the same tests
+    # several times slower than on Linux. The runner is thrown away after the
+    # job, so the trees the job itself writes are left out of the scan. Best
+    # effort on purpose: an image without the Defender commands must not fail.
+    - name: Leave the build and test trees out of Defender scanning (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        try {
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $env:TEMP,
+            (go env GOCACHE),
+            (go env GOMODCACHE),
+            (go env GOROOT)
+          ) | Where-Object { $_ } | Sort-Object -Unique
+          Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+          Add-MpPreference -ExclusionProcess 'go.exe', 'git.exe' -ErrorAction Stop
+          Write-Host "Defender exclusions added for: $($paths -join ', ')"
+        } catch {
+          Write-Host "::warning::Defender exclusions are not available, so the Windows steps run untuned: $_"
+        }

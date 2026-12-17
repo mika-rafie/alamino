@@ -60,7 +60,7 @@ A secret that must be copied for a test to run is copied narrowly, never printed
 alamino is a local tool for the person whose credentials and accountability are on the line.
 Runs happen on their machine, under their identity, at their initiative.
 It is not a CI system, not a code host and not a team platform.
-GitHub, through the `gh` command the operator is signed in with, is the one outside service it uses, and only for the project's own repository.
+GitHub is the one outside service it uses, through `git` and the `gh` command the operator is signed in with, and only for the project's own repository.
 It sends nothing else anywhere: no telemetry and no scoreboard.
 Dependencies are few, because each one has to be updated and trusted.
 Every screen has four states, loading, error, empty and success, because the first three are what a person meets when something is wrong.

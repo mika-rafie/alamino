@@ -25,10 +25,17 @@ defaults:
   run:
     shell: bash
 
+# Every job runs the same steps a developer runs: they live in the Go program
+# ./build, so nothing here depends on make or on one system's shell.
 jobs:
   lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    name: lint (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -36,12 +43,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/toolchain
 
-      - name: gofmt and go vet
-        run: make lint
+      - name: gofmt, go vet, the TypeScript compiler and ESLint
+        run: go run ./build lint
 
   test:
     name: test (${{ matrix.os }})
@@ -59,41 +64,72 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/toolchain
+
+      - name: Go tests under the race detector, and the interface's tests
+        run: go run ./build test
+
+  # The app is built on the system it is for, because it needs cgo and that
+  # system's own webview. Each row builds the release archive a release would
+  # ship for it, so a release is never the first time an archive is built.
+  app:
+    name: app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+          - os: windows-2025
+          - os: ubuntu-24.04
+            display: dbus-run-session -- xvfb-run --auto-servernum
+          - os: ubuntu-24.04-arm
+            display: dbus-run-session -- xvfb-run --auto-servernum
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
+          persist-credentials: false
 
-      # The Go tests start git and build programs many times over, and
-      # Defender scans every start and every file they write, which makes the
-      # same tests several times slower than on Linux. The runner is thrown
-      # away after the job, so the trees the job itself writes are left out of
-      # the scan. Best effort on purpose: an image without the Defender
-      # commands must not fail.
-      - name: Leave the build and test trees out of Defender scanning (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          try {
-            $paths = @(
-              $env:GITHUB_WORKSPACE,
-              $env:RUNNER_TEMP,
-              $env:TEMP,
-              (go env GOCACHE),
-              (go env GOMODCACHE),
-              (go env GOROOT)
-            ) | Where-Object { $_ } | Sort-Object -Unique
-            Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
-            Add-MpPreference -ExclusionProcess 'go.exe', 'git.exe' -ErrorAction Stop
-            Write-Host "Defender exclusions added for: $($paths -join ', ')"
-          } catch {
-            Write-Host "::warning::Defender exclusions are not available, so the Windows steps run untuned: $_"
-          }
+      - uses: ./.github/actions/toolchain
 
-      - name: go vet
-        run: go vet ./...
+      # Opens the real window on the real interface, and checks that it
+      # refuses what its content security policy forbids. Then opens it again
+      # without the policy, where each of those checks must fail: that is what
+      # shows, on this system's webview, that the checks read the window.
+      - name: Check the window
+        run: ${{ matrix.display }} go run ./build windowcheck
 
-      - name: Go tests under the race detector
-        run: go test -race ./...
+      - name: Build the release archive
+        run: go run ./build package
+
+      # On Windows this is also where the two programs are told apart: the
+      # command-line program must open a console and the app must not.
+      - name: Check the archive
+        run: go run ./build check -target host
+
+      - name: Run what the archive holds
+        run: ${{ matrix.display }} go run ./build try
+
+      # On Linux the archive is also installed with the README's own commands,
+      # and the app is started from where they put it. The AppArmor profile in
+      # the archive names that folder, and nothing else shows that it works.
+      - name: Install the archive the way the README says (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux
+
+      - name: Run the installed programs (Linux)
+        if: runner.os == 'Linux'
+        run: ${{ matrix.display }} go run ./build try -installed /opt/alamino
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alamino-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
   # The command-line program has no cgo, so it builds for every system from
   # any system. This keeps it that way.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=alamino
+Comment=Track my work and optimise my tools with the role pipeline
+Exec=/opt/alamino/alamino-app
+Icon=/opt/alamino/alamino.png
+Terminal=false
+Categories=Development;
+StartupWMClass=alamino

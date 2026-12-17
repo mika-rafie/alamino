@@ -15,8 +15,160 @@ type migration struct {
 	sql  string
 }
 
-// migrations is the chain. It is empty until the first feature needs a table.
-var migrations = []migration{}
+// migrations is the chain.
+var migrations = []migration{
+	{name: "projects", sql: projectsStep},
+	{name: "tasks", sql: tasksStep},
+	{name: "plans", sql: plansStep},
+	{name: "sessions", sql: sessionsStep},
+	{name: "setup", sql: setupStep},
+	{name: "setup confirmed and checked", sql: setupConfirmedStep},
+}
+
+// A project is a GitHub repository the person registered from a checkout of
+// it. The ids are never used twice (AUTOINCREMENT), because the folder of the
+// app's clone is named after the id and must never be taken for another
+// project's.
+//
+// The survey is the JSON text of the structure survey, read as a whole and
+// never queried by field. The title columns are the project's pull request
+// title convention.
+const projectsStep = `
+CREATE TABLE project (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	name           TEXT NOT NULL UNIQUE,
+	host           TEXT NOT NULL,
+	repo           TEXT NOT NULL,
+	origin         TEXT NOT NULL,
+	checkout       TEXT NOT NULL,
+	default_branch TEXT NOT NULL DEFAULT '',
+	mission        TEXT NOT NULL DEFAULT '',
+	title_kind     TEXT NOT NULL DEFAULT 'conventional',
+	title_prefixes TEXT NOT NULL DEFAULT '[]',
+	survey         TEXT NOT NULL DEFAULT '',
+	surveyed_at    TEXT NOT NULL DEFAULT '',
+	created_at     TEXT NOT NULL,
+	UNIQUE (host, repo)
+) STRICT;
+`
+
+// A task is something a person means to do in a project. It is open until a
+// person closes it, as done or as dropped, and the two closing columns are
+// both empty or both set. Everything else shown about a task (its state, its
+// lane, what can be done with it) is derived from these columns and never
+// stored.
+//
+// The ids are never used twice, because a person types one to close a task
+// and an old id must never reach a newer task. The tasks of a project go with
+// it.
+const tasksStep = `
+CREATE TABLE task (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	title      TEXT NOT NULL,
+	body       TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	closed_at  TEXT NOT NULL DEFAULT '',
+	closed_as  TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'done', 'dropped')),
+	CHECK ((closed_at = '') = (closed_as = ''))
+) STRICT;
+CREATE INDEX task_by_project ON task (project_id, closed_as, closed_at);
+`
+
+// A plan is a plan file found in the checkout of a project, and a plan item
+// is one section of it. The file stays the source of truth: these rows are
+// what the last reading of it found, and they are replaced at every reading.
+//
+// An item is known by its anchor, which stays the same as long as its heading
+// and the headings above it do, so a task made from an item still points at
+// it after the file was edited elsewhere. An item or a plan that is no longer
+// found is deleted, unless a task was made from it: then it is kept and
+// marked gone, so the task still says where it came from.
+//
+// missing is the JSON list of the paths the item names that are not in the
+// checkout.
+//
+// plan_patterns is the JSON list of the names a plan file goes by in a
+// project. An empty list means the names the program looks for by default.
+const plansStep = `
+ALTER TABLE project ADD COLUMN plan_patterns TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE plan (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	path       TEXT NOT NULL,
+	title      TEXT NOT NULL,
+	indexed_at TEXT NOT NULL,
+	gone_at    TEXT NOT NULL DEFAULT '',
+	UNIQUE (project_id, path)
+) STRICT;
+CREATE TABLE plan_item (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	plan_id  INTEGER NOT NULL REFERENCES plan (id) ON DELETE CASCADE,
+	anchor   TEXT NOT NULL,
+	position INTEGER NOT NULL,
+	level    INTEGER NOT NULL,
+	line     INTEGER NOT NULL,
+	title    TEXT NOT NULL,
+	text     TEXT NOT NULL,
+	missing  TEXT NOT NULL DEFAULT '[]',
+	gone_at  TEXT NOT NULL DEFAULT '',
+	UNIQUE (plan_id, anchor)
+) STRICT;
+CREATE TABLE task_link (
+	task_id      INTEGER NOT NULL REFERENCES task (id) ON DELETE CASCADE,
+	plan_item_id INTEGER NOT NULL REFERENCES plan_item (id) ON DELETE CASCADE,
+	created_at   TEXT NOT NULL,
+	PRIMARY KEY (task_id, plan_item_id)
+) STRICT;
+CREATE INDEX task_link_by_item ON task_link (plan_item_id);
+`
+
+// A session is a stretch of work an agent did in a project on one branch,
+// outside the app: the agent kept a file of it, and the app found the file.
+// A row holds where and when, and a pointer to that file. It holds nothing
+// of what was said in the session.
+//
+// One session of an agent is one row per project it worked in and per branch
+// it recorded there, which is what the unique key says. An empty branch is a
+// session whose agent recorded none.
+const sessionsStep = `
+CREATE TABLE session (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id    INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	agent         TEXT NOT NULL,
+	external_id   TEXT NOT NULL,
+	branch        TEXT NOT NULL DEFAULT '',
+	path          TEXT NOT NULL DEFAULT '',
+	folder        TEXT NOT NULL,
+	started_at    TEXT NOT NULL DEFAULT '',
+	last_activity TEXT NOT NULL,
+	seen_at       TEXT NOT NULL,
+	UNIQUE (project_id, agent, external_id, branch)
+) STRICT;
+CREATE INDEX session_by_project ON session (project_id, last_activity);
+`
+
+// The setup of a project is its recipe as a person left it: the JSON text of
+// the recipe, read as a whole and never queried by field. A project whose
+// recipe nobody changed has no row, and its recipe is the one proposed from
+// its files.
+const setupStep = `
+CREATE TABLE project_setup (
+	project_id INTEGER PRIMARY KEY REFERENCES project (id) ON DELETE CASCADE,
+	recipe     TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+) STRICT;
+`
+
+// A recipe is run only as a person confirmed it: confirmed_at is when they
+// did, and it is emptied by every change of the recipe. The last check of a
+// confirmed recipe is kept next to it, as the JSON text of what each command
+// came to, and it goes with the confirmation.
+const setupConfirmedStep = `
+ALTER TABLE project_setup ADD COLUMN confirmed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_setup ADD COLUMN checked_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_setup ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
+`
 
 // migrate applies the steps the database has not seen yet, each in its own
 // transaction together with the new version, so a step is applied whole or

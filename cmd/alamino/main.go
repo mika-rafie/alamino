@@ -4,8 +4,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 
 	"github.com/mika-rafie/alamino/internal/cli"
 	"github.com/mika-rafie/alamino/internal/shellenv"
@@ -25,5 +27,9 @@ func run(args []string) int {
 		}
 		return exitCode
 	}
-	return cli.Run(args, os.Stdout, os.Stderr)
+	// Ctrl-C ends the context, so a command that is waiting on git stops and
+	// cleans up after itself instead of being cut off halfway.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return cli.Run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 }
