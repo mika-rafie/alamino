@@ -1,0 +1,110 @@
+package clone
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mika-rafie/alamino/internal/git"
+)
+
+// Head returns the commit a branch of origin was at when it was last
+// fetched. Nothing is fetched.
+func (c Clone) Head(ctx context.Context, branch string) (string, error) {
+	if branch == "" {
+		return "", errors.New("the clone was asked for the commit of no branch")
+	}
+	commit, err := git.ResolveRef(ctx, c.dir, "refs/remotes/"+remote+"/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("read the commit %s was fetched at: %w", branch, err)
+	}
+	return commit, nil
+}
+
+// AddWorktree checks a commit out into a folder that does not exist yet: a
+// working tree of the clone. It is on no branch, so nothing done in it moves
+// a branch of the clone.
+func (c Clone) AddWorktree(ctx context.Context, dir, commit string) error {
+	if !isObjectID(commit) {
+		return fmt.Errorf("%q is not the id of a commit", commit)
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("the folder of a working tree is given whole, and %q is not", dir)
+	}
+	if _, err := git.RunBare(ctx, c.dir, "worktree", "add", "--quiet", "--detach", dir, commit); err != nil {
+		return fmt.Errorf("check %s out into a working tree: %w", commit, err)
+	}
+	return nil
+}
+
+// RemoveWorktree deletes a working tree of the clone with everything in it,
+// tracked or not, and makes the clone forget it. A folder that is gone
+// already is only forgotten.
+func (c Clone) RemoveWorktree(ctx context.Context, dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("the folder of a working tree is given whole, and %q is not", dir)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove the working tree: %w", err)
+	}
+	// The clone forgets every working tree whose folder is gone.
+	if _, err := git.RunBare(ctx, c.dir, "worktree", "prune"); err != nil {
+		return fmt.Errorf("forget the working tree: %w", err)
+	}
+	return nil
+}
+
+// SetExcluded makes git pass over the given files in every working tree of
+// the clone, in place of the ones given before. Each is an exact path from
+// the top of the repository, with slashes.
+//
+// They are the files a recipe copies into a working tree. Git does not show
+// them as new and does not add them, so a copy does not end up in a commit
+// by an "add everything".
+func (c Clone) SetExcluded(files []string) error {
+	var b strings.Builder
+	b.WriteString("# Written by alamino: the files a recipe copies into a working tree.\n")
+	for _, file := range files {
+		if file == "" || strings.ContainsAny(file, "\n\r\x00") {
+			return fmt.Errorf("%q cannot be a file git passes over", file)
+		}
+		b.WriteString(excludeLine(file))
+		b.WriteByte('\n')
+	}
+	info := filepath.Join(c.dir, "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return fmt.Errorf("write what git passes over: %w", err)
+	}
+	// Written whole next to the file and moved over it, so git never reads
+	// half a list.
+	next := filepath.Join(info, "exclude.next")
+	if err := os.WriteFile(next, []byte(b.String()), 0o600); err != nil {
+		return fmt.Errorf("write what git passes over: %w", err)
+	}
+	if err := os.Rename(next, filepath.Join(info, "exclude")); err != nil {
+		os.Remove(next)
+		return fmt.Errorf("write what git passes over: %w", err)
+	}
+	return nil
+}
+
+// excludeLine writes an exact path as a line of an exclude file. The leading
+// slash ties it to the top of the repository, and every character git would
+// read as part of a pattern is written as itself.
+func excludeLine(file string) string {
+	var b strings.Builder
+	b.WriteByte('/')
+	for _, r := range file {
+		if strings.ContainsRune(`\*?[]!#`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	line := b.String()
+	// Git drops the spaces at the end of a line unless each is escaped.
+	trimmed := strings.TrimRight(line, " ")
+	return trimmed + strings.Repeat(`\ `, len(line)-len(trimmed))
+}
