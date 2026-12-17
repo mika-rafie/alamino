@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -157,7 +158,12 @@ func TestExcludedFilesAreNotSeenAsNewInAWorktree(t *testing.T) {
 		}
 	}
 	// Names git would read as patterns or as comments, were they not escaped.
-	excluded := []string{"api/.env", "#notes", "!keep", "web/a b ", "api/it's [1]"}
+	excluded := []string{"api/.env", "#notes", "!keep", "api/it's [1]"}
+	// Windows drops the spaces at the end of a file name, so no file there
+	// can be named with one.
+	if runtime.GOOS != "windows" {
+		excluded = append(excluded, "web/a b ")
+	}
 	others := []string{"web/.env", "api/.envx", "sub/api/.env", "api/it's 1", "notes"}
 	for _, file := range append(append([]string{}, excluded...), others...) {
 		put(file)
