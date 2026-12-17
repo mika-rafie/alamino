@@ -51,8 +51,14 @@ func printableLines(text string) string {
 // counted is a number with its noun, in the singular for one: "1 file",
 // "3 files".
 func counted(n int, noun string) string {
+	return countedAs(n, noun, noun+"s")
+}
+
+// countedAs is counted for a noun whose plural is not its singular with an
+// s: "1 branch", "3 branches".
+func countedAs(n int, one, many string) string {
 	if n == 1 {
-		return fmt.Sprintf("%d %s", n, noun)
+		return fmt.Sprintf("%d %s", n, one)
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+	return fmt.Sprintf("%d %s", n, many)
 }

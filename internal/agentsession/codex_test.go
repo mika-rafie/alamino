@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,9 +131,10 @@ func TestAnIndexOfCodexLaidOutAnotherWayHoldsNoSessionOrNoBranch(t *testing.T) {
 
 func TestAHomeOfCodexThatIsNoIndexIsAnError(t *testing.T) {
 	home := t.TempDir()
-	writeFile(t, time.Now(), "this is no database, however it is named", home, ".codex", "state_5.sqlite")
-	if got, err := (codexReader{}).Recent(ctx, Options{HomeDir: home}); err == nil {
-		t.Errorf("an index that is no database was read as %+v", got)
+	index := writeFile(t, time.Now(), "this is no database, however it is named", home, ".codex", "state_5.sqlite")
+	// The problem names the file, so that a person knows which one it is.
+	if got, err := (codexReader{}).Recent(ctx, Options{HomeDir: home}); err == nil || !strings.Contains(err.Error(), index) {
+		t.Errorf("an index that is no database was read as %+v, %v, want a problem that names %s", got, err, index)
 	}
 	if _, err := (codexReader{}).Recent(ctx, Options{Homes: &runenv.TranscriptHomes{ClaudeConfigDir: home, CodexHome: "relative"}}); err == nil {
 		t.Error("a home that is not an absolute path was read")

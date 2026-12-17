@@ -21,11 +21,19 @@ func TestMain(m *testing.M) {
 
 // useHome gives the command a home of its own for one test, and keeps the
 // developer's own gh settings out of the question of which hosts are GitHub.
+// The agents get a home of their own too, so that no test reads the sessions
+// of whoever runs it.
 func useHome(t *testing.T) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
 	t.Setenv("ALAMINO_HOME", home)
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	agents := t.TempDir()
+	// The folder of a person is HOME on some systems and USERPROFILE on
+	// others, and two of the agents can be told another folder.
+	for name, value := range map[string]string{"HOME": agents, "USERPROFILE": agents, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""} {
+		t.Setenv(name, value)
+	}
 	return home
 }
 

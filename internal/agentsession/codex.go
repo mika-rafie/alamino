@@ -48,15 +48,19 @@ func (codexReader) Recent(ctx context.Context, opts Options) ([]Session, error) 
 		return nil, err
 	}
 
+	// A problem names the file, so that a person knows which one to look at.
+	unread := func(err error) error {
+		return fmt.Errorf("read the index of sessions %s: %w", index, err)
+	}
 	db, err := sql.Open("sqlite", readOnlyAddress(index))
 	if err != nil {
-		return nil, fmt.Errorf("open the index of sessions: %w", err)
+		return nil, unread(err)
 	}
 	defer db.Close()
 
 	columns, err := codexColumns(ctx, db)
 	if err != nil {
-		return nil, fmt.Errorf("read the index of sessions: %w", err)
+		return nil, unread(err)
 	}
 	// An index from another version of Codex may not be laid out this way.
 	// It then holds no session this reader can describe.
@@ -76,7 +80,7 @@ func (codexReader) Recent(ctx context.Context, opts Options) ([]Session, error) 
 		 FROM threads WHERE updated_at >= ? ORDER BY updated_at DESC, id LIMIT ?`,
 		opts.Since.Unix(), maxCodexSessions)
 	if err != nil {
-		return nil, fmt.Errorf("read the index of sessions: %w", err)
+		return nil, unread(err)
 	}
 	defer rows.Close()
 
@@ -87,7 +91,7 @@ func (codexReader) Recent(ctx context.Context, opts Options) ([]Session, error) 
 			created, updated      int64
 		)
 		if err := rows.Scan(&id, &cwd, &created, &updated, &file, &branch); err != nil {
-			return nil, fmt.Errorf("read the index of sessions: %w", err)
+			return nil, unread(err)
 		}
 		if id == "" || cwd == "" {
 			continue
@@ -102,7 +106,7 @@ func (codexReader) Recent(ctx context.Context, opts Options) ([]Session, error) 
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the index of sessions: %w", err)
+		return nil, unread(err)
 	}
 	return found, nil
 }
