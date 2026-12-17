@@ -24,6 +24,7 @@ It is open until a person closes it, as done or as dropped.
   The `sessions` skill owns that.
 - `internal/db/task.go`: the `task` table, `CloseTask` and `DeleteProjectWithoutOpenTasks`.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
+- `frontend/src/Board.tsx`: the board in the window, from `Board` of `internal/bridge`, which is what `alamino status --json` prints.
   `taskCommands` says which command does each action.
 
 ## Invariants

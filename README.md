@@ -13,15 +13,17 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans, the work of your agents |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
 
-- The app opens its window, shows the version it was built from and links to this repository.
-- `alamino version` prints the same version.
+- The app opens its window on the board: each project with its tasks, lane by lane, and the work of your agents in it, branch by branch.
+  It shows what `alamino status` prints, and a change made with the command appears in the window without a restart.
+  The window only shows so far; tasks, projects, plans and recipes are changed with the command.
+- The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
   `alamino recipe confirm` lets alamino run it as it is, and `alamino recipe check` tries it in a fresh working tree of the project.
@@ -517,7 +519,9 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  The page can ask three things of the program: the version, opening an `https` address in your browser, and logging a policy violation.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, opening an `https` address in your browser, and logging a policy violation.
+  None of these changes your data.
+  The program tells the page when its database changed, and the page then asks for the board again; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
