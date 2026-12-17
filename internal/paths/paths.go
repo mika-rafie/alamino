@@ -62,6 +62,28 @@ func (p *Paths) CardDir(cardID string) string {
 	return filepath.Join(p.root, "cards", cardID)
 }
 
+// ChecksDir holds the working trees in which recipes are checked, one per
+// project, each with the lock that lets one check of the project run at a
+// time.
+func (p *Paths) ChecksDir() string { return filepath.Join(p.root, "checks") }
+
+// CheckDir is the working tree in which the recipe of one project is checked.
+// It exists only while a check runs.
+func (p *Paths) CheckDir(projectID string) string {
+	return filepath.Join(p.root, "checks", projectID)
+}
+
+// CheckLock is the file a check of one project holds a lock on while it runs.
+func (p *Paths) CheckLock(projectID string) string {
+	return filepath.Join(p.root, "checks", projectID+".lock")
+}
+
+// CheckLog is what the commands of the last check of one project's recipe
+// printed. Each check writes it anew.
+func (p *Paths) CheckLog(projectID string) string {
+	return filepath.Join(p.root, "logs", "check-"+projectID+".log")
+}
+
 // LogsDir holds the logs of the two programs and of the role runs.
 func (p *Paths) LogsDir() string { return filepath.Join(p.root, "logs") }
 
@@ -82,6 +104,7 @@ func (p *Paths) EnsureDirs() error {
 		p.root,
 		p.ClonesDir(),
 		p.CardsDir(),
+		p.ChecksDir(),
 		p.LogsDir(),
 		p.ServerPIDsDir(),
 	}

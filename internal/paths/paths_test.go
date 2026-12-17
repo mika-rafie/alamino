@@ -20,6 +20,10 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"CloneDir":      p.CloneDir("project1"),
 		"CardsDir":      p.CardsDir(),
 		"CardDir":       p.CardDir("card1"),
+		"ChecksDir":     p.ChecksDir(),
+		"CheckDir":      p.CheckDir("project1"),
+		"CheckLock":     p.CheckLock("project1"),
+		"CheckLog":      p.CheckLog("project1"),
 		"LogsDir":       p.LogsDir(),
 		"CLILog":        p.CLILog(),
 		"AppLog":        p.AppLog(),
@@ -94,7 +98,7 @@ func TestEnsureDirsCreatesOwnerOnlyDirectories(t *testing.T) {
 	if err := p.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{p.Root(), p.ClonesDir(), p.CardsDir(), p.LogsDir(), p.ServerPIDsDir()} {
+	for _, dir := range []string{p.Root(), p.ClonesDir(), p.CardsDir(), p.ChecksDir(), p.LogsDir(), p.ServerPIDsDir()} {
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatalf("%s was not created: %v", dir, err)
