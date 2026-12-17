@@ -1,0 +1,314 @@
+/* The projects screen and the panel of one project. */
+
+.form-title {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.form-text {
+  color: var(--color-text-muted);
+  text-wrap: pretty;
+}
+
+.add-project-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-2) var(--space-3);
+}
+
+.field-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.field-stacked .field-label {
+  font-size: var(--font-size-small);
+}
+
+@container (width < 560px) {
+  .add-project-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.project-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.projects-mission {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.projects-table th.projects-repo {
+  width: 22%;
+}
+
+.projects-table th.projects-languages {
+  width: 22%;
+}
+
+.projects-table th.projects-checkout {
+  width: 30%;
+}
+
+.projects-table td.projects-repo,
+.projects-table td.projects-languages {
+  color: var(--color-text-muted);
+}
+
+.projects-table td.projects-checkout {
+  color: var(--color-text-muted);
+}
+
+@container (width < 560px) {
+  .projects-table .projects-languages,
+  .projects-table .projects-checkout {
+    display: none;
+  }
+
+  .projects-table th.projects-repo {
+    width: 45%;
+  }
+}
+
+/* A part of the panel of a project, under a line. */
+.panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.panel-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.panel-section-title {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.panel-section .link-button {
+  font-size: var(--font-size-small);
+}
+
+.edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices .check {
+  flex-wrap: wrap;
+  color: var(--color-text);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-background);
+  overflow-wrap: anywhere;
+}
+
+.chip-code {
+  border-radius: 4px;
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+}
+
+.chip-removable {
+  gap: 2px;
+  padding-right: 2px;
+}
+
+.chip-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.chip-remove:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.chip-remove svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.list-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.list-editor-add {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.list-editor-add .button {
+  min-height: 32px;
+}
+
+.input-code {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+}
+
+/* What was read from a repository. */
+.survey-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.survey-caption {
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  text-align: left;
+}
+
+.survey-table th,
+.survey-table td {
+  padding: 3px 0;
+  border-top: 1px solid var(--color-border);
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.survey-table thead th {
+  border-top: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.survey-table .survey-number {
+  width: 15%;
+  padding-left: var(--space-2);
+  text-align: right;
+}
+
+.survey-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.survey-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.survey-item {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 0;
+  border-top: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.survey-item-row {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.survey-detail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.survey-item-row .survey-detail {
+  flex: none;
+}
+
+/* Removing a project. */
+.button-danger {
+  color: var(--color-danger);
+}
+
+.button-danger-strong {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-surface);
+  font-weight: 500;
+}
+
+.button-danger-strong:hover {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  filter: brightness(0.92);
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius);
+}
+
+.confirm-text {
+  overflow-wrap: anywhere;
+}
+
+.confirm-text strong {
+  font-weight: 600;
+}

@@ -17,6 +17,8 @@ interface BoardProps {
   onOpen: (task: number) => void;
   /** Goes to where a task is added to a project. */
   onAddTask: (project: string) => void;
+  /** Goes to where a project is added. */
+  onAddProject: () => void;
 }
 
 /**
@@ -24,7 +26,7 @@ interface BoardProps {
  * it outside alamino. It shows what the Go side returns, which is what
  * alamino status prints, and reads it again whenever the data changes.
  */
-export function Board({ project, onProject, opened, onOpen, onAddTask }: BoardProps) {
+export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProject }: BoardProps) {
   const { value: board, error, again } = useRead(readBoard);
 
   if (board === null) {
@@ -49,7 +51,7 @@ export function Board({ project, onProject, opened, onOpen, onAddTask }: BoardPr
   }
 
   if (board.projects.length === 0) {
-    return <NoProject />;
+    return <NoProject onAddProject={onAddProject} />;
   }
 
   const names = board.projects.map((band) => band.name);

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import type { About, Core, ProjectBoard, Task } from "./core";
 import { CoreProvider } from "./CoreContext";
-import { never, standIn } from "./test/core";
+import { aProject, never, standIn } from "./test/core";
 
 function coreThatAnswers(about: Promise<About>): Core {
   return standIn({ about: () => about }).core;
@@ -67,7 +67,7 @@ describe("App", () => {
     renderApp(
       standIn({
         board: () => Promise.resolve({ projects: [] }),
-        projects: () => Promise.resolve([{ name: "shop", repo: "acme/shop" }]),
+        projects: () => Promise.resolve([aProject("shop")]),
         tasks: () => Promise.resolve([]),
       }).core,
     );
@@ -103,15 +103,50 @@ describe("App", () => {
     expect(document.activeElement).toBe(card);
   });
 
+  it("goes to the projects to add one when none is registered", async () => {
+    renderApp(
+      standIn({ board: () => Promise.resolve({ projects: [] }), projects: () => Promise.resolve([]) }).core,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add a project" }));
+
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose the checkout…" })).toBeTruthy();
+    const screens = screen.getByRole("navigation", { name: "Screens" });
+    expect(within(screens).getByRole("button", { name: "Projects" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens a project beside the projects, and one panel at a time", async () => {
+    const shop = aProject("shop");
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [band("shop", [task(2, "Fix the login redirect")])] }),
+        task: (id) => Promise.resolve(task(id, "Fix the login redirect")),
+        projects: () => Promise.resolve([shop]),
+        project: () => Promise.resolve(shop),
+      }).core,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Fix the login redirect" }));
+    expect(await screen.findByRole("complementary", { name: "Fix the login redirect" })).toBeTruthy();
+
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Screens" })).getByRole("button", { name: "Projects" }));
+    const row = await screen.findByRole("button", { name: "shop" });
+    row.focus();
+    fireEvent.click(row);
+
+    const panel = await screen.findByRole("complementary", { name: "shop" });
+    expect(screen.getAllByRole("complementary")).toHaveLength(1);
+    expect(row.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(within(panel).getByRole("button", { name: "Close the project" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
   it("goes to the backlog of a project that has no task, to add one", async () => {
     renderApp(
       standIn({
         board: () => Promise.resolve({ projects: [band("shop"), band("blog")] }),
         projects: () =>
-          Promise.resolve([
-            { name: "shop", repo: "acme/shop" },
-            { name: "blog", repo: "acme/blog" },
-          ]),
+Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
         tasks: () => Promise.resolve([]),
       }).core,
     );

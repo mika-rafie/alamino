@@ -4,6 +4,8 @@ import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
+import { ProjectPanel } from "./ProjectPanel";
+import { Projects } from "./Projects";
 import { TaskPanel } from "./TaskPanel";
 
 const sourceAddress = "https://github.com/mika-rafie/alamino";
@@ -12,24 +14,38 @@ const sourceAddress = "https://github.com/mika-rafie/alamino";
 const screens = [
   { id: "board", label: "Board" },
   { id: "backlog", label: "Backlog" },
+  { id: "projects", label: "Projects" },
 ] as const;
 
 type Screen = (typeof screens)[number]["id"];
+
+/** What the panel beside the screen shows: a task, a project, or nothing. */
+type Opened = { kind: "task"; id: number } | { kind: "project"; name: string } | null;
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("board");
   // One choice of project for every screen, as --project is for every command.
   const [project, setProject] = useState("");
-  const [opened, setOpened] = useState<number | null>(null);
+  const [opened, setOpened] = useState<Opened>(null);
   // Where the focus was when the panel opened, to give it back when it closes.
   const opener = useRef<HTMLElement | null>(null);
 
-  const open = (task: number) => {
+  const open = (what: NonNullable<Opened>) => {
     if (opened === null && document.activeElement instanceof HTMLElement) {
       opener.current = document.activeElement;
     }
-    setOpened(task);
+    setOpened(what);
   };
+  const openTask = (id: number) => {
+    open({ kind: "task", id });
+  };
+  const openProject = (name: string) => {
+    open({ kind: "project", name });
+  };
+  const toProjects = () => {
+    setScreen("projects");
+  };
+  const openedTask = opened?.kind === "task" ? opened.id : null;
   const close = () => {
     setOpened(null);
     const back = opener.current;
@@ -62,22 +78,34 @@ export function App() {
       </header>
       <div className={opened === null ? "app-body" : "app-body app-body-panel"}>
         <main className="app-main">
-          {screen === "board" ? (
+          {screen === "board" && (
             <Board
               project={project}
               onProject={setProject}
-              opened={opened}
-              onOpen={open}
+              opened={openedTask}
+              onOpen={openTask}
               onAddTask={(name) => {
                 setProject(name);
                 setScreen("backlog");
               }}
+              onAddProject={toProjects}
             />
-          ) : (
-            <Backlog project={project} onProject={setProject} opened={opened} onOpen={open} />
+          )}
+          {screen === "backlog" && (
+            <Backlog
+              project={project}
+              onProject={setProject}
+              opened={openedTask}
+              onOpen={openTask}
+              onAddProject={toProjects}
+            />
+          )}
+          {screen === "projects" && (
+            <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />
           )}
         </main>
-        {opened !== null && <TaskPanel key={opened} id={opened} onClose={close} />}
+        {opened?.kind === "task" && <TaskPanel key={`task ${String(opened.id)}`} id={opened.id} onClose={close} />}
+        {opened?.kind === "project" && <ProjectPanel key={`project ${opened.name}`} name={opened.name} onClose={close} />}
       </div>
       <footer className="app-footer">
         <BuildLine />

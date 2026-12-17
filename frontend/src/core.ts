@@ -10,6 +10,9 @@ import { Service } from "../bindings/github.com/mika-rafie/alamino/internal/brid
 import type { About, Violation } from "../bindings/github.com/mika-rafie/alamino/internal/bridge";
 import type * as models from "../bindings/github.com/mika-rafie/alamino/internal/core";
 import type * as statusModels from "../bindings/github.com/mika-rafie/alamino/internal/status";
+import type * as surveyModels from "../bindings/github.com/mika-rafie/alamino/internal/survey";
+import { Kind as TitleKind } from "../bindings/github.com/mika-rafie/alamino/internal/title";
+import type * as titleModels from "../bindings/github.com/mika-rafie/alamino/internal/title";
 
 export type { About, Violation };
 
@@ -45,10 +48,25 @@ export type Action = Listed<statusModels.Action>;
 export type TaskOrigin = Listed<models.TaskOrigin>;
 
 /**
- * A registered project, as far as the screens read it so far. The Go side
- * sends the whole project, as alamino project list --json prints it.
+ * A registered project, as alamino project show --json prints it. Its survey
+ * is null until the repository has been read, and its lists are never null
+ * (TestAProjectIsWrittenAsJSONTheWindowCanLoopOver in internal/core).
  */
-export type Project = Pick<Listed<models.Project>, "name" | "repo">;
+export type Project = Listed<models.Project>;
+export type Survey = Listed<surveyModels.Survey>;
+export type Unit = Listed<surveyModels.Unit>;
+/** How the title of a pull request of a project is written. */
+export type TitleConvention = Listed<titleModels.Convention>;
+/** What removing a project deleted: the project and how many tasks went with it. */
+export type Removed = Listed<models.Removed>;
+
+/** What a person types to register a project. The folder is chosen in the system's dialog. */
+export interface NewProject {
+  /** The short name the project goes by, or "" for the name of the repository. */
+  name: string;
+  /** A short text on what the project is for, which may be empty. */
+  mission: string;
+}
 
 /** Which tasks to list: of one project or of every one, and the closed ones too or not. */
 export interface TaskQuery {
@@ -65,6 +83,13 @@ export interface NewTask {
   body: string;
 }
 
+/** The enum of the bindings for each text a title kind arrives as. */
+const titleKinds: Record<TitleConvention["kind"], TitleKind> = {
+  "": TitleKind.$zero,
+  conventional: TitleKind.Conventional,
+  prefix: TitleKind.Prefix,
+};
+
 /**
  * The event the Go side sends when something the window shows may have
  * changed, here or by the alamino command. It is desktop.ChangedEvent, and a
@@ -79,6 +104,28 @@ export interface Core {
   board(): Promise<Board>;
   /** Every registered project, as alamino project list prints them. */
   projects(): Promise<Project[]>;
+  /** One project with the structure read from its repository, as alamino project show prints it. */
+  project(name: string): Promise<Project>;
+  /**
+   * Asks for the folder of a checkout in the system's dialog and registers the
+   * repository it was cloned from, as alamino project add does. Null when the
+   * dialog was closed without a choice.
+   */
+  addProject(project: NewProject): Promise<Project | null>;
+  /** Fetches the default branch again and reads the structure it has now, as alamino project refresh does. */
+  refreshProject(name: string): Promise<Project>;
+  /** Stores the mission of a project, as alamino project set --mission does. */
+  setProjectMission(name: string, mission: string): Promise<Project>;
+  /** Stores the title convention of a project, as alamino project set --title does with its --prefix. */
+  setProjectTitle(name: string, convention: TitleConvention): Promise<Project>;
+  /** Stores the names a plan file goes by, as --plans does. No pattern is the default names, as --default-plans is. */
+  setProjectPlanPatterns(name: string, patterns: string[]): Promise<Project>;
+  /**
+   * Forgets a project and deletes alamino's clone of it and its tasks, as
+   * alamino project remove does. A project with open tasks is removed only
+   * with withOpenTasks, as with --with-tasks.
+   */
+  removeProject(name: string, withOpenTasks: boolean): Promise<Removed>;
   /** The tasks, as alamino task list prints them: the open ones, the oldest first, then the closed ones if asked. */
   tasks(query: TaskQuery): Promise<Task[]>;
   /** One task with its status and every control, as alamino task show prints it. */
@@ -122,6 +169,17 @@ export const core: Core = {
   about: () => Service.About(),
   board: () => Service.Board() as Promise<Board>,
   projects: () => Service.Projects() as Promise<Project[]>,
+  project: (name) => Service.Project(name) as Promise<Project>,
+  // Registering writes only once a folder was chosen, and a closed dialog
+  // changed nothing, but telling the screens then too costs one read.
+  addProject: ({ name, mission }) => written(Service.AddProject(name, mission) as Promise<Project | null>),
+  refreshProject: (name) => written(Service.RefreshProject(name) as Promise<Project>),
+  setProjectMission: (name, mission) => written(Service.SetProjectMission(name, mission) as Promise<Project>),
+  setProjectTitle: (name, { kind, prefixes }) =>
+    written(Service.SetProjectTitle(name, { kind: titleKinds[kind], prefixes }) as Promise<Project>),
+  setProjectPlanPatterns: (name, patterns) =>
+    written(Service.SetProjectPlanPatterns(name, patterns) as Promise<Project>),
+  removeProject: (name, withOpenTasks) => written(Service.RemoveProject(name, withOpenTasks) as Promise<Removed>),
   tasks: ({ project, closed }) => Service.Tasks(project, closed) as Promise<Task[]>,
   task: (id) => Service.Task(id) as Promise<Task>,
   addTask: ({ project, title, body }) => written(Service.AddTask(project, title, body) as Promise<Task>),
