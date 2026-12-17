@@ -9,6 +9,8 @@ package recipe
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,6 +232,27 @@ func Stored(text []byte) (Recipe, bool, error) {
 		return Recipe{}, false, fmt.Errorf("the stored recipe is not a recipe: %w", err)
 	}
 	return checked, true, nil
+}
+
+// fingerprintLength is how many characters a fingerprint has: 64 bits,
+// which is short enough to type and far too long to hit by trying.
+const fingerprintLength = 16
+
+// Fingerprint names a recipe by everything it holds: two recipes with one
+// fingerprint are the same commands in the same folders and the same files.
+// A person confirms a recipe by the fingerprint of the one they were shown,
+// so that another recipe is never confirmed in its place.
+//
+// It is the fingerprint of the recipe as it is stored, so give it a recipe
+// Checked returned.
+func Fingerprint(r Recipe) string {
+	text, err := json.Marshal(r)
+	if err != nil {
+		// A recipe is lists of texts, which always have a JSON form.
+		panic(fmt.Sprintf("recipe: a recipe has no JSON form: %v", err))
+	}
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])[:fingerprintLength]
 }
 
 // Edit is a change a person makes to a recipe, part by part.

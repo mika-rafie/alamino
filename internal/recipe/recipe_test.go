@@ -233,3 +233,45 @@ func TestAChangeThatCannotBeMadeIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAFingerprintNamesARecipeByEverythingItHolds(t *testing.T) {
+	base := twoFolders(t)
+	print := Fingerprint(base)
+	if len(print) != 16 || strings.Trim(print, "0123456789abcdef") != "" {
+		t.Fatalf("the fingerprint is %q, want 16 characters of 0-9 and a-f", print)
+	}
+	// The same recipe, however it was written, has the same fingerprint.
+	again, err := Checked(Recipe{
+		Copy: []string{"api/.env", "./api/.env"},
+		Folders: []Folder{
+			{Path: "web/", Install: []string{" pnpm install --frozen-lockfile "}, Test: []string{"pnpm test"}},
+			{Path: "api", Install: []string{"uv sync --locked"}, Test: []string{"uv run pytest", ""}, Lint: []string{"uv run ruff check ."}},
+		},
+	})
+	if err != nil || Fingerprint(again) != print {
+		t.Errorf("the same recipe written another way has the fingerprint %q (err %v), want %q", Fingerprint(again), err, print)
+	}
+
+	seen := map[string]string{print: "the recipe itself"}
+	for name, edit := range map[string]Edit{
+		"another command":            {Folder: "api", Steps: map[lang.Step][]string{lang.StepTest: {"uv run pytest -x"}}},
+		"a command more":             {Folder: "api", Steps: map[lang.Step][]string{lang.StepTest: {"uv run pytest", "true"}}},
+		"the same command elsewhere": {Folder: "api", Steps: map[lang.Step][]string{lang.StepTest: {}, lang.StepLint: {"uv run ruff check .", "uv run pytest"}}},
+		"two commands in one":        {Folder: "api", Steps: map[lang.Step][]string{lang.StepInstall: {"uv sync --locked uv run pytest"}, lang.StepTest: {}}},
+		"a folder less":              {DropFolders: []string{"web"}},
+		"a folder more":              {Folder: "docs"},
+		"another file":               {SetCopy: true, Copy: []string{"api/.env.local"}},
+		"a file more":                {SetCopy: true, Copy: []string{"api/.env", "web/.env"}},
+		"no file":                    {SetCopy: true},
+	} {
+		changed, err := base.With(edit)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := Fingerprint(changed)
+		if other, taken := seen[got]; taken {
+			t.Errorf("%s has the fingerprint of %s", name, other)
+		}
+		seen[got] = name
+	}
+}
