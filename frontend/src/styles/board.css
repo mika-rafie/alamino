@@ -1,44 +1,5 @@
 /* The board: a band per project, its lanes of tasks, then the work of agents. */
 
-.board {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
-  container-type: inline-size;
-}
-
-.board-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  min-height: 28px;
-}
-
-.board-title {
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-/* Shown only when a read takes long enough to notice, so a quick one does not flash. */
-.board-loading {
-  margin: auto;
-  color: var(--color-text-muted);
-  opacity: 0;
-  animation: appear 150ms ease-out 400ms forwards;
-}
-
-@keyframes appear {
-  to {
-    opacity: 1;
-  }
-}
-
 .band {
   display: flex;
   flex-direction: column;
@@ -139,28 +100,47 @@
 }
 
 .card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   background: var(--color-surface);
 }
 
+.card-open {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+/* The title opens the task. */
 .card-title {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
   overflow-wrap: anywhere;
+}
+
+.card-title:hover {
+  color: var(--color-accent);
+}
+
+.card .controls {
+  margin-top: var(--space-1);
 }
 
 .card-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--space-2);
-  margin-top: 2px;
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
-}
-
-.card-id {
-  font-family: var(--font-family-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .card-from {

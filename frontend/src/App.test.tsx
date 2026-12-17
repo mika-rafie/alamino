@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import type { About, Core } from "./core";
+import type { About, Core, ProjectBoard, Task } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { never, standIn } from "./test/core";
 
@@ -63,7 +63,102 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "No project yet" })).toBeTruthy();
   });
 
+  it("goes from one screen to another", async () => {
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [] }),
+        projects: () => Promise.resolve([{ name: "shop", repo: "acme/shop" }]),
+        tasks: () => Promise.resolve([]),
+      }).core,
+    );
+    const screens = screen.getByRole("navigation", { name: "Screens" });
+    expect(within(screens).getByRole("button", { name: "Board" }).getAttribute("aria-current")).toBe("page");
+    await screen.findByRole("heading", { name: "No project yet" });
+
+    fireEvent.click(within(screens).getByRole("button", { name: "Backlog" }));
+
+    expect(await screen.findByRole("heading", { name: "Backlog" })).toBeTruthy();
+    expect(within(screens).getByRole("button", { name: "Backlog" }).getAttribute("aria-current")).toBe("page");
+    expect(within(screens).getByRole("button", { name: "Board" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("opens a task beside the screen, and gives the focus back when it closes", async () => {
+    const shop = band("shop", [task(2, "Fix the login redirect")]);
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [shop] }),
+        task: (id) => Promise.resolve(task(id, "Fix the login redirect")),
+      }).core,
+    );
+    const card = await screen.findByRole("button", { name: "Fix the login redirect" });
+    card.focus();
+
+    fireEvent.click(card);
+
+    const panel = await screen.findByRole("complementary", { name: "Fix the login redirect" });
+    expect(document.activeElement).toBe(panel);
+    fireEvent.click(within(panel).getByRole("button", { name: "Close the task" }));
+
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(document.activeElement).toBe(card);
+  });
+
+  it("goes to the backlog of a project that has no task, to add one", async () => {
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [band("shop"), band("blog")] }),
+        projects: () =>
+          Promise.resolve([
+            { name: "shop", repo: "acme/shop" },
+            { name: "blog", repo: "acme/blog" },
+          ]),
+        tasks: () => Promise.resolve([]),
+      }).core,
+    );
+    const blog = await screen.findByRole("region", { name: "blog" });
+
+    fireEvent.click(within(blog).getByRole("button", { name: "Add one in the backlog" }));
+
+    const form = await screen.findByRole("form", { name: "Add a task" });
+    expect(within(form).getByRole<HTMLSelectElement>("combobox", { name: "For" }).value).toBe("blog");
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("blog");
+  });
+
   it("refuses to work without a core", () => {
     expect(() => render(<App />)).toThrow("useCore is used outside a CoreProvider");
   });
 });
+
+function task(id: number, title: string): Task {
+  return {
+    id,
+    project: "shop",
+    title,
+    body: "",
+    createdAt: "2026-12-16T09:00:00Z",
+    closedAt: null,
+    from: null,
+    status: {
+      state: "backlog",
+      label: "Backlog",
+      lane: "backlog",
+      controls: [
+        { action: "done", label: "Done", enabled: true, reason: "" },
+        { action: "drop", label: "Drop", enabled: true, reason: "" },
+      ],
+    },
+  };
+}
+
+function band(name: string, backlog: Task[] = []): ProjectBoard {
+  return {
+    name,
+    repo: `acme/${name}`,
+    lanes: [
+      { id: "backlog", label: "Backlog", tasks: backlog, more: 0 },
+      { id: "done", label: "Done", tasks: [], more: 0 },
+    ],
+    captured: [],
+    capturedMore: 0,
+  };
+}

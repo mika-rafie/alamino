@@ -1,21 +1,84 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
+import { TaskPanel } from "./TaskPanel";
 
 const sourceAddress = "https://github.com/mika-rafie/alamino";
 
+/** The screens, in the order the header lists them. */
+const screens = [
+  { id: "board", label: "Board" },
+  { id: "backlog", label: "Backlog" },
+] as const;
+
+type Screen = (typeof screens)[number]["id"];
+
 export function App() {
+  const [screen, setScreen] = useState<Screen>("board");
+  // One choice of project for every screen, as --project is for every command.
+  const [project, setProject] = useState("");
+  const [opened, setOpened] = useState<number | null>(null);
+  // Where the focus was when the panel opened, to give it back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+
+  const open = (task: number) => {
+    if (opened === null && document.activeElement instanceof HTMLElement) {
+      opener.current = document.activeElement;
+    }
+    setOpened(task);
+  };
+  const close = () => {
+    setOpened(null);
+    const back = opener.current;
+    opener.current = null;
+    if (back?.isConnected === true) {
+      back.focus();
+    }
+  };
+
   return (
     <div className="app">
       <header className="app-header">
         <Mark />
         <h1 className="app-name">alamino</h1>
+        <nav className="app-nav" aria-label="Screens">
+          {screens.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className="app-nav-item"
+              aria-current={screen === id ? "page" : undefined}
+              onClick={() => {
+                setScreen(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </header>
-      <main className="app-main">
-        <Board />
-      </main>
+      <div className={opened === null ? "app-body" : "app-body app-body-panel"}>
+        <main className="app-main">
+          {screen === "board" ? (
+            <Board
+              project={project}
+              onProject={setProject}
+              opened={opened}
+              onOpen={open}
+              onAddTask={(name) => {
+                setProject(name);
+                setScreen("backlog");
+              }}
+            />
+          ) : (
+            <Backlog project={project} onProject={setProject} opened={opened} onOpen={open} />
+          )}
+        </main>
+        {opened !== null && <TaskPanel key={opened} id={opened} onClose={close} />}
+      </div>
       <footer className="app-footer">
         <BuildLine />
         <a className="app-footer-link" href={sourceAddress}>

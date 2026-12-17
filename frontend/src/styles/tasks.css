@@ -1,0 +1,267 @@
+/* The controls of a task, its panel, and the backlog. */
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.controls-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.controls-reason {
+  color: var(--color-text-muted);
+}
+
+.controls-failure,
+.form-failure {
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.controls-compact {
+  gap: var(--space-1);
+}
+
+.controls-compact .controls-buttons {
+  gap: var(--space-1);
+}
+
+.controls-compact .button {
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.controls-compact .controls-reason,
+.controls-compact .controls-failure {
+  font-size: var(--font-size-small);
+}
+
+/* The panel of one task. */
+
+.panel-header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.panel-kicker {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.panel-kicker .number {
+  letter-spacing: 0;
+}
+
+.panel-content,
+.panel-failed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.panel-failed {
+  align-items: flex-start;
+}
+
+.panel-loading {
+  padding: var(--space-4);
+}
+
+.panel-title {
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.panel-text {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.fact {
+  display: contents;
+}
+
+.fact dt {
+  color: var(--color-text-muted);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fact-path {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+}
+
+.fact-note {
+  color: var(--color-text-muted);
+}
+
+/* What was typed, with its lines and its tabs. */
+.panel-body {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+  white-space: pre-wrap;
+  tab-size: 4;
+  overflow-wrap: anywhere;
+}
+
+.panel-body-empty {
+  border-style: dashed;
+  background: none;
+  color: var(--color-text-muted);
+  white-space: normal;
+}
+
+/* The backlog. */
+
+.add-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.add-task-body {
+  min-height: 64px;
+}
+
+.add-task-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.add-task-project {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.form-done {
+  color: var(--color-text-muted);
+}
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.list-empty {
+  padding: var(--space-6) var(--space-3);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.tasks-table {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  border-spacing: 0;
+  background: var(--color-surface);
+  table-layout: fixed;
+}
+
+.tasks-table th,
+.tasks-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.tasks-table th {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+}
+
+.tasks-table td {
+  border-top: 1px solid var(--color-border);
+}
+
+.tasks-table .tasks-number {
+  width: 64px;
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
+.tasks-table th.tasks-project {
+  width: 18%;
+}
+
+.tasks-table th.tasks-status {
+  width: 96px;
+}
+
+.tasks-table th.tasks-added {
+  width: 120px;
+}
+
+.tasks-row-open td {
+  background: var(--color-selected);
+}
+
+.tasks-open {
+  color: var(--color-text);
+}
+
+.tasks-open:hover {
+  color: var(--color-accent);
+}
+
+.tasks-from {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.tasks-status,
+.tasks-added {
+  color: var(--color-text-muted);
+}
+
+@container (width < 560px) {
+  .tasks-table .tasks-project,
+  .tasks-table .tasks-added {
+    display: none;
+  }
+}
