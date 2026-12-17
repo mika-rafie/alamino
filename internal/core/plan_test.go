@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -61,6 +62,19 @@ func planned(t *testing.T, c *Core) string {
 	return dir
 }
 
+// readPlans reads the plan files of one project, whose checkout is there.
+func readPlans(t *testing.T, c *Core, project string) PlanReading {
+	t.Helper()
+	readings, err := c.RefreshPlans(ctx, project)
+	if err != nil {
+		t.Fatalf("RefreshPlans: %v", err)
+	}
+	if len(readings) != 1 || readings[0].Project != project || readings[0].Problem != "" {
+		t.Fatalf("the readings are %+v, want the one of %s with no problem", readings, project)
+	}
+	return readings[0]
+}
+
 func itemTitles(p Plan) []string {
 	titles := []string{}
 	for _, item := range p.Items {
@@ -88,10 +102,7 @@ func TestThePlanFilesOfACheckoutAreReadIntoTheirItems(t *testing.T) {
 	write(t, dir, "docs/next_steps.md", "No heading here, only a note on `web/src`.\n")
 	write(t, dir, "README.md", "# Not a plan\n")
 
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatalf("RefreshPlans: %v", err)
-	}
+	reading := readPlans(t, c, "shop")
 	if len(reading.Notes) != 0 {
 		t.Errorf("notes %+v, want none", reading.Notes)
 	}
@@ -140,19 +151,14 @@ func TestReadingThePlansLeavesTheCheckoutAsItWas(t *testing.T) {
 	c, _ := newCore(t)
 	dir := planned(t, c)
 	before := snapshot(t, dir)
-	if _, err := c.RefreshPlans(ctx, "shop"); err != nil {
-		t.Fatal(err)
-	}
+	readPlans(t, c, "shop")
 	sameSnapshot(t, "after reading the plans", before, snapshot(t, dir))
 }
 
 func TestAPlanIsReadAgainAfterItWasEdited(t *testing.T) {
 	c, _ := newCore(t)
 	dir := planned(t, c)
-	first, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := readPlans(t, c, "shop")
 	phase := itemOf(t, first.Plans, "shop_plan.md", "delivery/phase-1-the-cart")
 
 	// The plan grows at the top, one item is rewritten, one is removed, and
@@ -164,10 +170,7 @@ func TestAPlanIsReadAgainAfterItWasEdited(t *testing.T) {
 	write(t, dir, "web/src/Old.jsx", "export default () => null\n")
 	later(c, time.Hour)
 
-	second, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	second := readPlans(t, c, "shop")
 	if want := []string{"Background", "Context", "Delivery", "Phase 1: the cart"}; !reflect.DeepEqual(itemTitles(second.Plans[0]), want) {
 		t.Errorf("the items are %q, want %q", itemTitles(second.Plans[0]), want)
 	}
@@ -186,10 +189,7 @@ func TestAPlanIsReadAgainAfterItWasEdited(t *testing.T) {
 func TestATaskIsMadeFromAnItemOfAPlan(t *testing.T) {
 	c, _ := newCore(t)
 	planned(t, c)
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	reading := readPlans(t, c, "shop")
 	phase := itemOf(t, reading.Plans, "shop_plan.md", "delivery/phase-1-the-cart")
 
 	task, err := c.AddTaskFromPlanItem(ctx, phase.ID)
@@ -259,10 +259,7 @@ func TestATaskIsMadeFromAnItemOfAPlan(t *testing.T) {
 func TestAnItemThatLeftItsFileIsKeptForItsTask(t *testing.T) {
 	c, _ := newCore(t)
 	dir := planned(t, c)
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	reading := readPlans(t, c, "shop")
 	phase := itemOf(t, reading.Plans, "shop_plan.md", "delivery/phase-2-the-checkout")
 	task, err := c.AddTaskFromPlanItem(ctx, phase.ID)
 	if err != nil {
@@ -272,10 +269,7 @@ func TestAnItemThatLeftItsFileIsKeptForItsTask(t *testing.T) {
 	write(t, dir, "shop_plan.md", shopPlanText[:strings.Index(shopPlanText, "### Phase 2")])
 	later(c, time.Hour)
 	missed := c.now()
-	after, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	after := readPlans(t, c, "shop")
 	gone := itemOf(t, after.Plans, "shop_plan.md", "delivery/phase-2-the-checkout")
 	if gone.ID != phase.ID || gone.GoneAt == nil || !gone.GoneAt.Equal(missed) || gone.Text != "Later." {
 		t.Errorf("the item that left reads %+v, want it kept and gone at %s", gone, missed)
@@ -293,10 +287,7 @@ func TestAnItemThatLeftItsFileIsKeptForItsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	later(c, time.Hour)
-	last, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	last := readPlans(t, c, "shop")
 	if len(last.Plans) != 1 || last.Plans[0].GoneAt == nil || !reflect.DeepEqual(itemTitles(last.Plans[0]), []string{"Phase 2: the checkout"}) {
 		t.Errorf("after the file was removed the plans are %+v", last.Plans)
 	}
@@ -311,10 +302,7 @@ func TestALongItemMakesATaskThatSaysWhereTheRestIs(t *testing.T) {
 	line := strings.Repeat("\u00e9", 99) + "\n"
 	write(t, dir, "long_plan.md", "# Long\n\n## Everything\n\n"+strings.Repeat(line, 300))
 	project(t, c, "shop", dir)
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	reading := readPlans(t, c, "shop")
 	task, err := c.AddTaskFromPlanItem(ctx, reading.Plans[0].Items[0].ID)
 	if err != nil {
 		t.Fatalf("AddTaskFromPlanItem: %v", err)
@@ -341,10 +329,7 @@ func TestThePatternsOfAProjectDecideWhichFilesArePlans(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(p.PlanPatterns, []string{"docs/plans/*.md", "todo.md"}) {
 		t.Fatalf("SetProjectPlanPatterns = %v, %v", p.PlanPatterns, err)
 	}
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	reading := readPlans(t, c, "shop")
 	var files []string
 	for _, p := range reading.Plans {
 		files = append(files, p.Path)
@@ -373,10 +358,7 @@ func TestWhatCannotBeReadIsSaidAndTheRestIsStillRead(t *testing.T) {
 	dir := planned(t, c)
 	write(t, dir, "huge_plan.md", strings.Repeat("x", plan.MaxFileSize+1))
 
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatalf("RefreshPlans: %v", err)
-	}
+	reading := readPlans(t, c, "shop")
 	if len(reading.Plans) != 1 || reading.Plans[0].Path != "shop_plan.md" {
 		t.Errorf("the plans are %+v, want the one that can be read", reading.Plans)
 	}
@@ -403,10 +385,7 @@ func TestALinkOutOfTheCheckoutIsNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatalf("RefreshPlans: %v", err)
-	}
+	reading := readPlans(t, c, "shop")
 	if len(reading.Plans) != 1 || reading.Plans[0].Path != "shop_plan.md" {
 		t.Errorf("the plans are %+v, want only the file of the checkout", reading.Plans)
 	}
@@ -415,27 +394,67 @@ func TestALinkOutOfTheCheckoutIsNotFollowed(t *testing.T) {
 	}
 }
 
-func TestTheCheckoutOfAProjectMustBeThereToReadItsPlans(t *testing.T) {
+// A checkout that moved is said for its project, and it costs neither the
+// plans of the other projects nor what was read of it before.
+func TestACheckoutThatCannotBeReadIsAProblemOfItsReadingOnly(t *testing.T) {
 	c, _ := newCore(t)
-	project(t, c, "gone", filepath.Join(t.TempDir(), "moved-away"))
-	if _, err := c.RefreshPlans(ctx, "gone"); err == nil || !strings.Contains(err.Error(), "the checkout of gone cannot be read") {
-		t.Errorf("reading the plans of a checkout that moved: %v", err)
+	planned(t, c)
+	moving := filepath.Join(t.TempDir(), "gears")
+	write(t, moving, "gears_plan.md", "# Gears\n\n## Teeth\n")
+	project(t, c, "gears", moving)
+
+	first, err := c.RefreshPlans(ctx, "")
+	if err != nil || len(first) != 2 || first[0].Project != "gears" || first[1].Project != "shop" {
+		t.Fatalf("the readings of every project are %+v, %v, want gears and then shop", first, err)
 	}
+	if first[0].Problem != "" || len(first[0].Plans) != 1 || !reflect.DeepEqual(first[0].Patterns, plan.DefaultPatterns()) {
+		t.Errorf("the reading of gears is %+v", first[0])
+	}
+
+	if err := os.Rename(moving, moving+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	later(c, time.Hour)
+	second, err := c.RefreshPlans(ctx, "")
+	if err != nil || len(second) != 2 {
+		t.Fatalf("the readings after a checkout moved are %+v, %v", second, err)
+	}
+	gears, shop := second[0], second[1]
+	if !strings.HasPrefix(gears.Problem, "the checkout of gears cannot be read: ") || !strings.Contains(gears.Problem, "gears") {
+		t.Errorf("the problem of gears is %q", gears.Problem)
+	}
+	if !reflect.DeepEqual(gears.Plans, first[0].Plans) || gears.Notes == nil || len(gears.Notes) != 0 {
+		t.Errorf("gears reads %+v, want the plans of the reading before and no note", gears)
+	}
+	if shop.Problem != "" || len(shop.Plans) != 1 || !shop.Plans[0].ReadAt.Equal(c.now()) {
+		t.Errorf("shop reads %+v, want it read again", shop)
+	}
+
 	if _, err := c.RefreshPlans(ctx, "nope"); !errors.Is(err, ErrNoSuchProject) {
 		t.Errorf("reading the plans of a project nobody has: %v", err)
 	}
-	if plans, err := c.Plans(ctx, "gone"); err != nil || plans == nil || len(plans) != 0 {
-		t.Errorf("the plans of a project never read = %v, %v, want an empty list", plans, err)
+}
+
+func TestAProjectWithNoPlanFileReadsAsEmptyLists(t *testing.T) {
+	c, _ := newCore(t)
+	project(t, c, "bare", t.TempDir())
+	reading := readPlans(t, c, "bare")
+	written, err := json.Marshal(reading)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"project":"bare","patterns":["*_plan.md","*next_step*.md"],"plans":[],"notes":[],"problem":""}`; string(written) != want {
+		t.Errorf("the reading is written as\n%s\nwant\n%s", written, want)
+	}
+	if plans, err := c.Plans(ctx, "bare"); err != nil || plans == nil || len(plans) != 0 {
+		t.Errorf("the plans of a project with none = %v, %v, want an empty list", plans, err)
 	}
 }
 
 func TestAnItemIsShownAloneWithItsPlan(t *testing.T) {
 	c, _ := newCore(t)
 	planned(t, c)
-	reading, err := c.RefreshPlans(ctx, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
+	reading := readPlans(t, c, "shop")
 	context := itemOf(t, reading.Plans, "shop_plan.md", "context")
 	p, err := c.PlanItem(ctx, context.ID)
 	if err != nil || p.Path != "shop_plan.md" || p.Title != "Shop revamp" || !reflect.DeepEqual(p.Items, []PlanItem{context}) {

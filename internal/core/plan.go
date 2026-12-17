@@ -58,9 +58,15 @@ type PlanItem struct {
 
 // PlanReading is what a reading of the plan files of a project found.
 type PlanReading struct {
-	Plans []Plan `json:"plans"`
+	Project string `json:"project"`
+	// Patterns is the names a plan file goes by in the project.
+	Patterns []string `json:"patterns"`
+	Plans    []Plan   `json:"plans"`
 	// Notes is what was left out and why.
 	Notes []plan.Note `json:"notes"`
+	// Problem says why the checkout could not be read, and is empty when it
+	// was read. The plans are then the ones of the reading before.
+	Problem string `json:"problem"`
 }
 
 // TaskOrigin says which item of which plan file a task was made from.
@@ -77,28 +83,55 @@ type TaskOrigin struct {
 // ErrNoSuchPlanItem is returned when no item of a plan has the number given.
 var ErrNoSuchPlanItem = errors.New("no such plan item")
 
-// RefreshPlans reads the plan files in the checkout of a project and stores
-// what it found, in place of what was stored before.
+// RefreshPlans reads the plan files in the checkout of every project, or of
+// the one named, and stores what it found in place of what was stored before.
+// A checkout that cannot be read is a problem of its reading and not an
+// error, so that the plans of the other projects are still read.
 //
-// The checkout is only read: its folders are listed and its plan files are
+// A checkout is only read: its folders are listed and its plan files are
 // opened. Nothing is asked of git.
-func (c *Core) RefreshPlans(ctx context.Context, project string) (PlanReading, error) {
-	row, err := c.find(ctx, project)
+func (c *Core) RefreshPlans(ctx context.Context, project string) ([]PlanReading, error) {
+	rows, err := c.projectRows(ctx, project)
 	if err != nil {
-		return PlanReading{}, err
+		return nil, err
 	}
+	readings := make([]PlanReading, 0, len(rows))
+	for _, row := range rows {
+		reading := PlanReading{Project: row.Name, Patterns: planPatterns(row), Notes: []plan.Note{}}
+		read, notes, err := readPlanFiles(ctx, row)
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case err != nil:
+			reading.Problem = fmt.Sprintf("the checkout of %s cannot be read: %v", row.Name, err)
+		default:
+			reading.Notes = notes
+			if err := c.db.StorePlans(ctx, row.ID, read, c.now()); err != nil {
+				return nil, err
+			}
+		}
+		if reading.Plans, err = c.plansOf(ctx, []db.Project{row}); err != nil {
+			return nil, err
+		}
+		readings = append(readings, reading)
+	}
+	return readings, nil
+}
+
+// readPlanFiles finds and reads the plan files in the checkout of a project.
+func readPlanFiles(ctx context.Context, row db.Project) ([]db.ReadPlan, []plan.Note, error) {
 	// A root, so that a link inside the checkout cannot lead the reading out
 	// of it.
 	root, err := os.OpenRoot(row.Checkout)
 	if err != nil {
-		return PlanReading{}, fmt.Errorf("the checkout of %s cannot be read: %w", row.Name, err)
+		return nil, nil, err
 	}
 	defer root.Close()
 	tree := root.FS()
 
 	found, err := plan.Find(ctx, tree, planPatterns(row))
 	if err != nil {
-		return PlanReading{}, fmt.Errorf("the checkout of %s: %w", row.Name, err)
+		return nil, nil, err
 	}
 	notes := found.Notes
 	read := make([]db.ReadPlan, 0, len(found.Files))
@@ -115,14 +148,7 @@ func (c *Core) RefreshPlans(ctx context.Context, project string) (PlanReading, e
 		}
 		read = append(read, readPlan(tree, file, plan.Parse(content)))
 	}
-	if err := c.db.StorePlans(ctx, row.ID, read, c.now()); err != nil {
-		return PlanReading{}, err
-	}
-	plans, err := c.plansOf(ctx, []db.Project{row})
-	if err != nil {
-		return PlanReading{}, err
-	}
-	return PlanReading{Plans: plans, Notes: notes}, nil
+	return read, notes, nil
 }
 
 // planPatterns is the names a plan file goes by in a project: the ones the
