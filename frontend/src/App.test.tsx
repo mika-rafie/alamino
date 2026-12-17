@@ -4,13 +4,10 @@ import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import type { About, Core } from "./core";
 import { CoreProvider } from "./CoreContext";
+import { never, standIn } from "./test/core";
 
 function coreThatAnswers(about: Promise<About>): Core {
-  return {
-    about: () => about,
-    openExternal: () => Promise.resolve(),
-    reportViolation: () => Promise.resolve(),
-  };
+  return standIn({ about: () => about }).core;
 }
 
 function renderApp(core: Core) {
@@ -54,10 +51,16 @@ describe("App", () => {
   });
 
   it("links to the source", () => {
-    renderApp(coreThatAnswers(new Promise<About>(() => undefined)));
+    renderApp(coreThatAnswers(never<About>()));
 
     const link = screen.getByRole("link", { name: "Source" });
     expect(link.getAttribute("href")).toBe("https://github.com/mika-rafie/alamino");
+  });
+
+  it("shows the board", async () => {
+    renderApp(standIn({ board: () => Promise.resolve({ projects: [] }) }).core);
+
+    expect(await screen.findByRole("heading", { name: "No project yet" })).toBeTruthy();
   });
 
   it("refuses to work without a core", () => {

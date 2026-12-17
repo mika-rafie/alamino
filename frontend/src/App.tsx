@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { Board } from "./Board";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
 
@@ -13,14 +14,7 @@ export function App() {
         <h1 className="app-name">alamino</h1>
       </header>
       <main className="app-main">
-        <section className="empty-state" aria-labelledby="empty-state-title">
-          <h2 id="empty-state-title" className="empty-state-title">
-            No project yet
-          </h2>
-          <p className="empty-state-text">
-            Projects, the board and the backlog come next. This window is the base they are built on.
-          </p>
-        </section>
+        <Board />
       </main>
       <footer className="app-footer">
         <BuildLine />

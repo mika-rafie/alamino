@@ -31,15 +31,20 @@
 }
 
 .app-main {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   padding: var(--space-6);
   overflow: auto;
 }
 
+/* A message that takes the place of a whole screen, in the middle of it. */
 .empty-state {
-  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 440px;
+  margin: auto;
   text-align: center;
 }
 
@@ -52,7 +57,12 @@
 .empty-state-text {
   margin-top: var(--space-2);
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
   text-wrap: pretty;
+}
+
+.empty-state-action {
+  margin-top: var(--space-4);
 }
 
 .app-footer {
