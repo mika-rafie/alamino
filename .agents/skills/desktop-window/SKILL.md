@@ -35,9 +35,10 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - A screen reads through `useRead` in `frontend/src/read.ts`, which reads again on every change, keeps only the answer to the last read, and starts with nothing read when the question changes.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
-- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, and `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`.
-- `Projects` sends the whole project, but `core.ts` types only the fields a screen reads (`Project`), because the lists of a survey can still be null.
-  A screen that reads more of a project makes those lists never null first, with a test like `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver`.
+- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, and `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one.
+- A project's lists are never null, those of its survey included, even a survey stored with null in their place (`TestAProjectIsWrittenAsJSONTheWindowCanLoopOver`, `survey.Stored`), so `core.ts` types the whole project.
+- The bindings type a Go string constant that the page sends, such as a title kind, as an enum of the bindings.
+  `core.ts` maps each text to its enum value (`titleKinds`) instead of casting, which the lint refuses.
 - The window check opens a core in a home of its own under the system's temporary folder, so its page draws the real, empty board and never reads a person's data.
 
 ## The policy
@@ -55,7 +56,13 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 
 - The methods of `bridge.Service` are everything the page can ask of the Go side, and `TestTheWindowCanCallOnlyTheListedMethods` pins the list.
   Add a method only for a screen that needs it, and update the README's "Security notes" in the same change.
-- The page can change data only through `AddTask`, `MarkTaskDone` and `DropTask`, which call the functions the command calls, so the core refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`).
+- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject` and `RemoveProject`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`).
+- `AddProject` takes no path.
+  `internal/desktop` gives the bridge `Options.ChooseFolder`, the system's folder dialog over the window, and only a folder chosen there is registered.
+  A dialog closed without a choice answers null, and one dialog is open at a time (`TestOneFolderDialogIsOpenAtATime`).
+  The page's own access to Wails' dialogs is not used: only `internal/desktop` opens one.
+- A screen sends a change through `useWrite` in `frontend/src/write.ts`, which sends one at a time and keeps the reason the Go side refused it, shown as text.
+- The task panel and the project panel share `Panel`: it takes the focus when it opens, and Escape closes it unless an edit inside it took the key first, which ends the edit instead.
 - `OpenExternal` opens `https` addresses only, with a host, without userinfo or control characters, and within a length limit.
   Every refusal is logged.
 - The page can also reach the calls Wails itself offers a page, and alamino does not narrow those.
