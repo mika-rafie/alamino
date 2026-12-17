@@ -24,7 +24,7 @@ What works today:
 - `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
-  Nothing of a recipe is run yet.
+  `alamino recipe confirm` lets alamino run it as it is, and `alamino recipe check` tries it in a fresh working tree of the project.
 - `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
 - `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
@@ -227,8 +227,8 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
-It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, and the logs.
-The database holds what you tell alamino, your projects, the setup recipes you changed and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check while it runs, under `checks/`, and the logs.
+The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -282,6 +282,7 @@ alamino recipe show
 
 ```text
 shop: the proposed recipe, read from commit 4f0c2d9a1b3e. You changed nothing, so it follows the repository.
+Not confirmed: nothing of it runs until you confirm it.
 
 api
   install  uv sync --locked
@@ -294,6 +295,12 @@ web
   lint     pnpm lint
 
 No file is copied from your checkout.
+
+You can
+  Confirm  alamino recipe confirm --project shop
+
+You cannot
+  Check  This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
 ```
 
 While you change nothing, the proposal is made again from the repository as it was last read, so it follows the lockfiles and the workflows.
@@ -309,7 +316,42 @@ alamino proposes no file to copy, because which of them the tests need is yours 
 A file is named by its exact path from the top of the repository, and a pattern is refused.
 
 The recipe is kept in alamino's database and never in the repository.
-This version stores it and runs none of it.
+
+### Confirm and check the recipe
+
+Nothing of a recipe runs until you confirm it as it is.
+`alamino recipe confirm` prints the recipe, what confirming it allows, and the command that confirms it:
+
+```text
+If this is the recipe you want run, confirm it as it is shown here:
+  alamino recipe confirm --project shop 3e9b0c41d7a25f68
+```
+
+The last word is a fingerprint of the recipe you were shown.
+A recipe that changed since has another one and is not confirmed, so what you confirm is what you read.
+Any change to the recipe asks for the confirmation again.
+A proposed recipe that you confirm becomes yours, and no longer follows the repository.
+
+`alamino recipe check` then tries the confirmed recipe in a fresh working tree of the default branch, as alamino last fetched it.
+It copies the files of the recipe in from your checkout, runs the installs of every folder, then the tests and the lints of each folder whose installs passed, and removes the tree:
+
+```text
+Checking the recipe of shop in a fresh working tree of commit 4f0c2d9a1b3e.
+What the commands print goes to /Users/you/.alamino/logs/check-1.log.
+
+  passed     api  install  uv sync --locked  4.2s
+  passed     api  test     uv run pytest  11.8s
+  failed     api  lint     uv run ruff check .  exit 1  0.3s
+  passed     web  install  pnpm install --frozen-lockfile  9.6s
+  passed     web  test     pnpm test  6.1s
+  passed     web  lint     pnpm lint  3.4s
+```
+
+A command may run for 30 minutes, and Ctrl-C stops the check.
+What each command came to is kept until the recipe changes, and `alamino recipe show` prints it.
+What the commands print is only in the log, which the next check of the project writes anew.
+`alamino recipe check` exits with 1 when a command did not pass.
+One check of a project runs at a time.
 
 | Command | What it does |
 | --- | --- |
@@ -317,10 +359,12 @@ This version stores it and runs none of it.
 | `alamino recipe set` | Changes a part and leaves the rest: `--folder <path>` with `--install`, `--test` or `--lint`, each given once per command, `--drop-folder <path>`, or `--copy <path>`, given once per file. `--from <file>` stores a whole recipe, written as `show --json` prints it, and `--from -` reads it from standard input. |
 | `alamino recipe reset` | Forgets your changes, so that the project has the proposed recipe again. |
 | `alamino recipe files` | Lists the files git ignores in your checkout. A folder git ignores as a whole, such as an installed `node_modules`, is not looked into. |
+| `alamino recipe confirm` | Prints the recipe and the command that confirms it. With the fingerprint it prints, confirms it. |
+| `alamino recipe check` | Tries the confirmed recipe in a fresh working tree and keeps what came of each command. |
 
 A command of a recipe is one line for a shell, and `--lint ""` leaves a step with no command.
 `--copy` names all the files at once, in place of the ones named before, and `--copy ""` names none.
-Every one of the four prints JSON with `--json`.
+Each of them prints JSON with `--json`, apart from `confirm` without a fingerprint.
 
 alamino knows the commands of pnpm, yarn, bun, npm, uv, Poetry and Go.
 A tool is one entry of the same table as the languages, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-tool) says how to add one.
@@ -491,6 +535,7 @@ What is true today:
   `alamino project add` and `alamino project refresh` run `git` to fetch the default branch from it.
   Nothing is pushed, and your checkout is only read.
   There is no telemetry and no update check.
+  The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
 - **Text that comes from outside is printed as text.**
   A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
@@ -506,17 +551,28 @@ What is true today:
   It stores those, the name the agent gives the session and the path of its file, for the sessions that worked in a registered project.
   For a folder outside your registered checkouts it asks git which repository the folder belongs to, which reads and writes nothing there.
   A session file is written by another program, so a name in it that holds a character a terminal obeys is not kept.
-- **A setup recipe holds commands, and today none of them is run.**
+- **A setup recipe holds commands, and they run only once you confirm them.**
   The commands of a proposed recipe come from alamino's own table of tools and from the CI workflows of the repository.
   A line of a workflow is proposed only when it is plain words: one with a variable, a quote, a pipe or a redirection is left in the workflow.
-  While you change nothing the recipe follows the repository, so a commit to the default branch can change what is proposed.
-  Once you change it, it is stored in the database, outside the repository, and no commit changes it.
+  While you change nothing the recipe follows the repository, so a commit to the default branch can change what is proposed, and nothing proposed is run.
+  Once you change it or confirm it, it is stored in the database, outside the repository, and no commit changes it.
   A command is printed in its written form like any other text from outside.
+- **A confirmed recipe runs its commands with a shell, as you.**
+  `alamino recipe check` runs each one with `/bin/sh -c`, or `cmd.exe /d /s /c` on Windows, in a working tree under the data folder, with your environment and nothing to read on its input.
+  The working tree is where a command starts, not a wall: a command can do whatever your user can.
+  This is the one place alamino runs a line for a shell, and the reason you read a recipe and confirm it by its fingerprint.
+  A change to the recipe takes the confirmation away.
+- **A check copies the files you name into its working tree, and removes them with it.**
+  Each file is copied by its exact path from your checkout, through a link to the file it points to, and written readable by your user only.
+  The clone is told to ignore those paths, so nothing done in the tree takes them for new files.
+  Their contents never enter the database.
+  The tree, with the copies, is removed when the check ends, however it ends; if alamino itself is killed during a check, the tree stays under `checks/` until the next check of the project removes it.
+  What the commands print goes to `logs/check-<project>.log`, readable by your user only, and it holds whatever a command prints, a copied file included; the database keeps only what each command came to, its exit code and how long it ran.
 - **alamino asks git which files it ignores in your checkout, and reads none of them.**
   `alamino recipe files` runs `git ls-files` in the checkout of a project, which takes no lock and writes nothing there.
   A checkout can name a program that git starts when it looks at the files, its file system monitor, and alamino tells git not to start it.
   The names are printed and not stored.
-  A file you name with `--copy` is stored by its path, and alamino looks whether it is there and never opens it.
+  A file you name with `--copy` is stored by its path, and only a check of the recipe opens it, to copy it.
 - **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 

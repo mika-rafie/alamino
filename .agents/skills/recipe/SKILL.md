@@ -1,6 +1,6 @@
 ---
 name: recipe
-description: Use when changing how the setup recipe of a project is proposed, checked, stored, changed or shown, the tools table of internal/lang, the reading of CI workflows for commands, the listing of files a recipe could copy, or the alamino recipe commands.
+description: Use when changing how the setup recipe of a project is proposed, checked, stored, changed, shown, confirmed or run, the tools table of internal/lang, the reading of CI workflows for commands, the listing of files a recipe could copy, the copying of those files or the running of a recipe's commands in a working tree, or the alamino recipe commands.
 user-invocable: false
 metadata:
   internal: true
@@ -9,26 +9,50 @@ metadata:
 # The setup recipe of a project
 
 A recipe says how a fresh working tree of a project is made ready: the commands that install, test and lint each folder, and the files git does not track that are copied in from the person's checkout.
-It is proposed from the lockfiles and the CI workflows of the repository, and it is the person's from the moment they change a part.
-What has landed proposes, shows, changes and stores a recipe.
-Nothing runs one yet.
+It is proposed from the lockfiles and the CI workflows of the repository, and it is the person's from the moment they change a part or confirm it.
+A person confirms it as it was shown, and only then can it be checked: tried in a fresh working tree of the default branch, which is removed when the check ends.
 
 ## Owners
 
 - `internal/lang/tool.go`: the table of tools (`tools`), the programs that test or lint (`checks`), and what a script of a manifest is for (`scriptSteps`).
   `ToolOf` finds the tool of a unit from the files in its folder, `Tool.Commands` gives the commands it proposes, and `Tool.StepOf` says which step a command somebody else wrote belongs to.
-- `internal/recipe/recipe.go`: `Recipe`, `Folder`, `Checked`, which is the one form a recipe is stored and returned in, `CheckedCopy`, `Stored`, and `Edit` with `Recipe.With`, a change of one part.
+- `internal/recipe/recipe.go`: `Recipe`, `Folder`, `Checked`, which is the one form a recipe is stored and returned in, `CheckedCopy`, `Stored`, `Fingerprint`, and `Edit` with `Recipe.With`, a change of one part.
 - `internal/recipe/propose.go`: `Propose`, from a survey and the files of the commit it was read from.
 - `internal/recipe/workflow.go`: `runLines`, the plain commands the workflows run and the folder each runs in.
-- `internal/core/recipe.go`: `Recipe`, `ProposedRecipe`, `SetRecipe`, `EditRecipe`, `ResetRecipe`, `CopyCandidates` and `ReadRecipe`.
-- `internal/db/setup.go`: the `project_setup` table, one row for a project whose recipe a person changed.
-- `internal/cli/recipe.go`: `alamino recipe show`, `set`, `reset` and `files`.
+- `internal/core/recipe.go`: `Recipe`, `ProposedRecipe`, `SetRecipe`, `EditRecipe`, `ResetRecipe`, `ConfirmRecipe`, `RecipeNotice`, `CopyCandidates` and `ReadRecipe`.
+- `internal/core/check.go`: `CheckRecipe`, which takes the lock, makes the tree, copies, runs and keeps what came of it.
+- `internal/status/status.go`: `OfRecipe`, whether a recipe can be confirmed or checked, and why not.
+- `internal/setup`: `Copy` and `Run`, the one package that runs a line with a shell (`shell_unix.go`, `shell_windows.go`).
+- `internal/clone/worktree.go`: `Head`, `AddWorktree`, `RemoveWorktree` and `SetExcluded`.
+- `internal/filelock`: the lock that lets one check of a project run at a time, across the two programs.
+- `internal/db/setup.go`: the `project_setup` table, one row for a project whose recipe a person changed or confirmed, with when it was confirmed and its last check.
+- `internal/cli/recipe.go`: `alamino recipe show`, `set`, `reset`, `files`, `confirm` and `check`.
 
 ## Invariants
 
-- The package `internal/recipe` reads files and runs nothing, and so does everything else that has landed.
-  The commands of a recipe are shell strings, which is why a person will confirm them before the first run.
+- The package `internal/recipe` reads files and runs nothing.
+  The commands of a recipe are shell strings, and `internal/setup` is the one package that runs them.
+  `internal/core` calls it only from `CheckRecipe`, which the status refuses for a recipe that is not confirmed as it is.
   Do not add a caller that runs one without that confirmation.
+  Regression: `TestTheCoreDoesExactlyWhatTheRecipeStatusEnables`, `TestARecipeThatIsNotConfirmedIsNotChecked`.
+- A recipe is confirmed by the fingerprint of the one that was shown (`Fingerprint`), and the database confirms only a row that still holds that recipe (`ConfirmProjectSetup`).
+  Any change clears the confirmation and the last check, and a proposed recipe that is confirmed becomes a stored row, so what was confirmed is what runs.
+  Both programs show `RecipeNotice` where the confirmation is asked.
+  Regression: `TestARecipeIsConfirmedAsItWasShown`, `TestAChangeOfARecipeAsksForTheConfirmationAgain`, `TestARecipeIsConfirmedAsItWasShownAndThenChecked`.
+- A check runs under a file lock beside its tree (`paths.CheckLock`), so one check of a project runs at a time in either program.
+  Its tree (`paths.CheckDir`) is a detached worktree of the clone at the commit the default branch was last fetched at, and nothing is fetched for it.
+  A tree a killed check left is removed by the next check, once the lock is held.
+  The tree is removed however the check ends, with a context that is not cancelled.
+  Regression: `TestACheckTriesTheConfirmedRecipeInAFreshTreeAndLeavesNothing`, `TestOneCheckOfAProjectRunsAtATime`, `TestACheckLeftBehindIsClearedByTheNext`, `TestAStoppedCheckKeepsNothingAndLeavesNothing`.
+- The files to copy are listed in the clone's exclude file before they are copied (`SetExcluded`), so no working tree of the clone sees them as new.
+  `setup.Copy` reads each through a link to its file, writes it through `os.Root` so a link in the tree cannot lead the copy out, readable by its owner only, and refuses a path the tree holds already, which is a file git tracks.
+  Their contents never reach the database.
+  Regression: `TestCopiedFilesAreTheCheckoutsReadableByTheirOwnerOnly`, `TestACopyInThePlaceOfAFileOfTheTreeIsRefused`, `TestACopyThatLeadsOutOfTheTreeIsRefused`, `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
+- `setup.Run` runs the installs of every folder, then the tests and lints of each folder whose installs passed, each command with `shellenv.ConfigureShellCommand` and `RunShellCommand`, so its whole process tree goes with it, under a time limit (`DefaultTimeout`), with nothing on its input.
+  A folder that is missing, not a folder, or led out of the tree by a link runs nothing.
+  What a command prints goes to the log the core opens (`paths.CheckLog`, owner-only, written anew by each check) and nowhere else; the stored check holds per command its outcome, exit code, time and a note in the program's own words.
+  A check that was stopped, or whose recipe changed while it ran, keeps nothing (`SetProjectCheck` stores only for the confirmed recipe it ran).
+  Regression: `TestTheInstallsRunFirstThenTheTestsAndLintsOfEachFolder`, `TestAFolderWhoseInstallDidNotPassIsNotTested`, `TestAFolderThatIsNotOneOfTheTreeRunsNothing`, `TestACommandThatRunsTooLongIsStopped`, `TestARecipeChangedDuringItsCheckKeepsNoCheck`.
 - A project whose recipe nobody changed has no row.
   Its recipe is proposed each time it is read, from the stored survey and the files of the surveyed commit in the app's clone, so it follows the repository and a better proposer reaches every such project.
   A stored row is the person's recipe, and no refresh and no update of the program changes it.
@@ -45,7 +69,7 @@ Nothing runs one yet.
   Regression: `TestNoFileToCopyIsEverProposed`.
 - A file to copy is an exact path from the top of the repository, with slashes.
   `CheckedCopy` refuses a pattern, a path out of the repository, an absolute path and anything in a `.git` folder, in any case of letters.
-  The content of such a file is never read: the core only looks whether it is there (`isFile`), following a link, because it is the file a link points to that will be copied.
+  Outside a check the content of such a file is never read: the core only looks whether it is there (`isFile`), following a link, because it is the file a link points to that is copied.
 - `Checked` is the only way a recipe reaches the database or a caller: folders in the order of their paths, each path written one way, commands trimmed and the empty ones gone, files in order and each once, and no list null.
   A command is one line: a control character in it is refused.
   Regression: `TestARecipeIsStoredInOneWay`, `TestWhatCannotBeARecipeIsRefused`.
@@ -62,7 +86,7 @@ Nothing runs one yet.
 - What `show --json` prints is what `set --from` reads (`ReadRecipe`).
   A name it does not know is refused, because what was written under it would be lost without a word.
   Regression: `TestARecipeIsReadFromTheJSONItIsPrintedAs`.
-- A command and a file name are text from outside: the command prints them through `printable`.
+- A command and a file name are text from outside: the command prints them through `printable`, and only a check runs a command.
   Regression: `TestWhatARecipeHoldsIsPrintedAsTextAndRunsNothing`.
 
 ## Adding a tool

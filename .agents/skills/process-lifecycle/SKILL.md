@@ -29,6 +29,12 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
   On an older Windows the app's cancel would silently fall back to the forced kill, so a caller added to the app must start the command through `alamino.exe` instead.
 - Regressions: `internal/shellenv/shell_command_unix_test.go` and `shell_command_windows_test.go`.
 
+## Recipe commands
+
+- `internal/setup` runs each command of a confirmed recipe through `ConfigureShellCommand` and `RunShellCommand`, under a context with its own time limit, so a timeout or Ctrl-C stops the whole tree.
+- On Windows it sets `SysProcAttr.CmdLine` for `cmd.exe /d /s /c` before `ConfigureShellCommand`, which keeps the fields it finds; on Unix `ConfigureShellCommand` replaces `SysProcAttr`, so set nothing there before it.
+- Regressions: `TestACommandThatRunsTooLongIsStopped` and `TestAStoppedCheckRunsNothingMore` in `internal/setup/setup_test.go`.
+
 ## Agent subprocesses
 
 - Native agent adapters start their CLI through `startNativeAgentCommand` in `internal/agent/native_command.go`, which terminates the process group once the leader exits.

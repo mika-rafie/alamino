@@ -47,10 +47,11 @@ Safest local verification sequence after non-trivial changes:
 - What the page can ask of the Go side is the method list of `internal/bridge`, pinned by `TestTheWindowCanCallOnlyTheListedMethods`.
   Only `frontend/src/core.ts` imports the generated bindings or `@wailsio/runtime`.
 - Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
+  The one line a shell runs is a command of a setup recipe that a person confirmed.
 - No telemetry, no update check and no analytics client.
   The programs contact one place, the origin of a registered project, and only to fetch (`internal/clone`).
   The README's "Security notes" say so, and a change that adds another place updates them.
-- The person's checkout is only read: its origin address, the folder it is in, its plan files, which are opened as files with no git command, and the names of the files git ignores in it.
+- The person's checkout is only read: its origin address, the folder it is in, its plan files, which are opened as files with no git command, the names of the files git ignores in it, and the files a confirmed recipe copies.
   Never fetch into it, write to it, or run a git command there that takes a lock or starts a program the checkout names (`ignoredFiles` in `internal/core/recipe.go` shows how one is kept from it).
   Everything the app does with a repository happens in its own bare clone under the home (`internal/clone`).
   `TestRegisteringLeavesTheCheckoutAsItWas` compares every file of a checkout before and after.
@@ -59,15 +60,17 @@ Safest local verification sequence after non-trivial changes:
 - The status of a task is derived by `internal/status` from what is recorded, and never stored.
   Its answer holds every control, enabled or disabled with a reason.
   Both programs show that answer, and `internal/core` refuses an action whose control is disabled (`TestTheCoreDoesExactlyWhatTheStatusEnables`).
-  The same package says whether an item of a plan can become a task.
+  The same package says whether an item of a plan can become a task, and whether a recipe can be confirmed or checked (`TestTheCoreDoesExactlyWhatTheRecipeStatusEnables`).
   No other package decides a state, a lane or whether something can be done.
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
 - `internal/lang` is the one table of languages, manifests, frameworks and the tools that install and check a unit.
   No other package names a language or a tool.
-- A setup recipe is proposed when it is read, from the stored survey and the app's clone, and stored only once a person changes it.
-  It names each file to copy by its exact path, and nothing of a recipe is run by anything that has landed.
+- A setup recipe is proposed when it is read, from the stored survey and the app's clone, and stored only once a person changes or confirms it.
+  It names each file to copy by its exact path.
+  `internal/setup` is the one package that runs a line with a shell, and `internal/core` calls it only for a recipe confirmed as it is, by the fingerprint of what was shown, in a working tree under the home that goes when the check ends.
+  What a command prints goes to an owner-only log and never to the database.
   Owner: `recipe` skill.
 - What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.
 - Everything the programs write goes under the home that `internal/paths` gives (`ALAMINO_HOME`, or `~/.alamino`), in folders and logs readable by their owner only.
