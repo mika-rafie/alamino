@@ -16,6 +16,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
+	"github.com/mika-rafie/alamino/internal/title"
 )
 
 func TestMain(m *testing.M) {
@@ -146,6 +147,32 @@ func TestWithoutItsDataTheWindowIsToldWhy(t *testing.T) {
 			"AddTask":      func() error { _, err := service.AddTask(ctx, "shop", "A title", ""); return err },
 			"MarkTaskDone": func() error { _, err := service.MarkTaskDone(ctx, 1); return err },
 			"DropTask":     func() error { _, err := service.DropTask(ctx, 1); return err },
+			"Project":      func() error { _, err := service.Project(ctx, "shop"); return err },
+			"AddProject":   func() error { _, err := service.AddProject(ctx, "", ""); return err },
+			"RefreshProject": func() error {
+				_, err := service.RefreshProject(ctx, "shop")
+				return err
+			},
+			"SetProjectMission": func() error {
+				_, err := service.SetProjectMission(ctx, "shop", "")
+				return err
+			},
+			"SetProjectTitle": func() error {
+				_, err := service.SetProjectTitle(ctx, "shop", title.Convention{Kind: title.Conventional})
+				return err
+			},
+			"SetProjectPlanPatterns": func() error {
+				_, err := service.SetProjectPlanPatterns(ctx, "shop", nil)
+				return err
+			},
+			"RemoveProject": func() error { _, err := service.RemoveProject(ctx, "shop", false); return err },
+			"RefreshPlans":  func() error { _, err := service.RefreshPlans(ctx, ""); return err },
+			"Plans":         func() error { _, err := service.Plans(ctx, ""); return err },
+			"PlanItem":      func() error { _, err := service.PlanItem(ctx, 1); return err },
+			"AddTaskFromPlanItem": func() error {
+				_, err := service.AddTaskFromPlanItem(ctx, 1)
+				return err
+			},
 		}
 		for name, call := range calls {
 			err := call()
