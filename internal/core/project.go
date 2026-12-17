@@ -40,6 +40,9 @@ type Project struct {
 	Survey     *survey.Survey `json:"survey"`
 	SurveyedAt time.Time      `json:"surveyedAt"`
 	CreatedAt  time.Time      `json:"createdAt"`
+	// PlanPatterns is the names a plan file goes by in the project: the ones
+	// the person chose, or the ones the program looks for by default.
+	PlanPatterns []string `json:"planPatterns"`
 }
 
 // NewProject is what a person gives to register a project.
@@ -406,7 +409,7 @@ func view(row db.Project) (Project, error) {
 		ID: row.ID, Name: row.Name, Host: row.Host, Repo: row.Repo, Origin: row.Origin, Checkout: row.Checkout,
 		DefaultBranch: row.DefaultBranch, Mission: row.Mission,
 		Title:      title.Convention{Kind: title.Kind(row.TitleKind), Prefixes: row.TitlePrefixes},
-		SurveyedAt: row.SurveyedAt, CreatedAt: row.CreatedAt,
+		SurveyedAt: row.SurveyedAt, CreatedAt: row.CreatedAt, PlanPatterns: planPatterns(row),
 	}
 	stored, ok, err := survey.Stored(row.Survey)
 	if err != nil {

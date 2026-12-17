@@ -218,7 +218,7 @@ func TestAnActionWhoseControlIsDisabledIsRefused(t *testing.T) {
 		}
 		// The reason is the one the status gives, word for word.
 		task, _ := c.Task(ctx, tc.id)
-		if control, _ := task.Status.Control(refusal.Control.Action); control != refusal.Control || refusal.TaskID != tc.id {
+		if control, _ := task.Status.Control(refusal.Control.Action); control != refusal.Control || refusal.Subject != fmt.Sprintf("task %d", tc.id) {
 			t.Errorf("%s: refused with %+v, and the task shows %+v", name, refusal.Control, control)
 		}
 		if task.ClosedAt == nil || !task.ClosedAt.Equal(closedAt) {
@@ -521,6 +521,7 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
               "body": "",
               "createdAt": "2026-05-06T07:08:09Z",
               "closedAt": null,
+              "from": null,
               "status": {
                 "state": "backlog",
                 "label": "Backlog",

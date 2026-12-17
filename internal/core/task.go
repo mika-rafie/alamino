@@ -25,6 +25,9 @@ type Task struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// ClosedAt is nil while the task is open.
 	ClosedAt *time.Time `json:"closedAt"`
+	// From is the item of a plan the task was made from, or nil for a task a
+	// person typed.
+	From *TaskOrigin `json:"from"`
 	// Status is derived from the rest: where the task stands, and every
 	// control with whether it is enabled.
 	Status status.Status `json:"status"`
@@ -80,14 +83,15 @@ var ErrNoProjectHere = errors.New("no project here")
 
 // Refusal is returned for an action whose control is disabled. The window
 // never offers such an action, but the command can ask for it, and so can a
-// window that shows a task the other program has just changed.
+// window that shows something the other program has just changed.
 type Refusal struct {
-	TaskID  int64
+	// Subject is what the action was asked of, as in "task 12".
+	Subject string
 	Control status.Control
 }
 
 func (r *Refusal) Error() string {
-	return fmt.Sprintf("%s is not possible for task %d. %s", r.Control.Label, r.TaskID, r.Control.Reason)
+	return fmt.Sprintf("%s is not possible for %s. %s", r.Control.Label, r.Subject, r.Control.Reason)
 }
 
 const (
@@ -126,7 +130,7 @@ func (c *Core) AddTask(ctx context.Context, n NewTask) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return taskView(row, project.Name), nil
+	return taskView(row, project.Name, nil), nil
 }
 
 // Task returns the task with a number.
@@ -139,7 +143,28 @@ func (c *Core) Task(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return taskView(row, project.Name), nil
+	origins, err := c.origins(ctx, 0, id)
+	if err != nil {
+		return Task{}, err
+	}
+	return taskView(row, project.Name, origins[id]), nil
+}
+
+// origins returns where the tasks that were made from an item of a plan
+// came from, by the number of the task. A project id of 0 means every
+// project, and a task id of 0 every task.
+func (c *Core) origins(ctx context.Context, projectID, taskID int64) (map[int64]*TaskOrigin, error) {
+	rows, err := c.db.TaskOrigins(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	origins := make(map[int64]*TaskOrigin, len(rows))
+	for _, row := range rows {
+		if _, has := origins[row.TaskID]; !has {
+			origins[row.TaskID] = originView(row)
+		}
+	}
+	return origins, nil
 }
 
 func (c *Core) taskRow(ctx context.Context, id int64) (db.Task, error) {
@@ -181,9 +206,13 @@ func (c *Core) Tasks(ctx context.Context, q TaskQuery) ([]Task, error) {
 		}
 		rows = append(rows, closed...)
 	}
+	origins, err := c.origins(ctx, only, 0)
+	if err != nil {
+		return nil, err
+	}
 	tasks := make([]Task, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, taskView(row, names[row.ProjectID]))
+		tasks = append(tasks, taskView(row, names[row.ProjectID], origins[row.ID]))
 	}
 	return tasks, nil
 }
@@ -234,7 +263,7 @@ func allowed(row db.Task, action status.Action) error {
 		return fmt.Errorf("%q is not something that can be done with a task", action)
 	}
 	if !control.Enabled {
-		return &Refusal{TaskID: row.ID, Control: control}
+		return &Refusal{Subject: fmt.Sprintf("task %d", row.ID), Control: control}
 	}
 	return nil
 }
@@ -281,6 +310,10 @@ func (c *Core) band(ctx context.Context, project db.Project) (ProjectBoard, erro
 	if err != nil {
 		return ProjectBoard{}, err
 	}
+	origins, err := c.origins(ctx, project.ID, 0)
+	if err != nil {
+		return ProjectBoard{}, err
+	}
 
 	band := ProjectBoard{Name: project.Name, Repo: project.Repo}
 	at := map[status.Lane]int{}
@@ -290,7 +323,7 @@ func (c *Core) band(ctx context.Context, project db.Project) (ProjectBoard, erro
 	}
 	// A task goes where its status says. This function never decides a lane.
 	for _, row := range append(open, done...) {
-		task := taskView(row, project.Name)
+		task := taskView(row, project.Name, origins[row.ID])
 		if i, onBoard := at[task.Status.Lane]; onBoard {
 			band.Lanes[i].Tasks = append(band.Lanes[i].Tasks, task)
 		}
@@ -334,14 +367,9 @@ func statusOf(row db.Task) status.Status {
 	return status.Of(status.Facts{Closed: status.Closing(row.ClosedAs)})
 }
 
-func taskView(row db.Task, project string) Task {
-	t := Task{
+func taskView(row db.Task, project string, from *TaskOrigin) Task {
+	return Task{
 		ID: row.ID, Project: project, Title: row.Title, Body: row.Body, CreatedAt: row.CreatedAt,
-		Status: statusOf(row),
+		ClosedAt: moment(row.ClosedAt), From: from, Status: statusOf(row),
 	}
-	if !row.ClosedAt.IsZero() {
-		closed := row.ClosedAt
-		t.ClosedAt = &closed
-	}
-	return t
 }
