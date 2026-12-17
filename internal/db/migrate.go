@@ -20,6 +20,7 @@ var migrations = []migration{
 	{name: "projects", sql: projectsStep},
 	{name: "tasks", sql: tasksStep},
 	{name: "plans", sql: plansStep},
+	{name: "sessions", sql: sessionsStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -118,6 +119,31 @@ CREATE TABLE task_link (
 	PRIMARY KEY (task_id, plan_item_id)
 ) STRICT;
 CREATE INDEX task_link_by_item ON task_link (plan_item_id);
+`
+
+// A session is a stretch of work an agent did in a project on one branch,
+// outside the app: the agent kept a file of it, and the app found the file.
+// A row holds where and when, and a pointer to that file. It holds nothing
+// of what was said in the session.
+//
+// One session of an agent is one row per project it worked in and per branch
+// it recorded there, which is what the unique key says. An empty branch is a
+// session whose agent recorded none.
+const sessionsStep = `
+CREATE TABLE session (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id    INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	agent         TEXT NOT NULL,
+	external_id   TEXT NOT NULL,
+	branch        TEXT NOT NULL DEFAULT '',
+	path          TEXT NOT NULL DEFAULT '',
+	folder        TEXT NOT NULL,
+	started_at    TEXT NOT NULL DEFAULT '',
+	last_activity TEXT NOT NULL,
+	seen_at       TEXT NOT NULL,
+	UNIQUE (project_id, agent, external_id, branch)
+) STRICT;
+CREATE INDEX session_by_project ON session (project_id, last_activity);
 `
 
 // migrate applies the steps the database has not seen yet, each in its own
