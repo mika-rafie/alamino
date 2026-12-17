@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.1.0](https://github.com/mika-rafie/alamino/compare/v2.0.0...v2.1.0) (2026-12-17)
+
+
+### Features
+
+* **bridge:** let the window register, change, refresh and remove projects ([d5f1edf](https://github.com/mika-rafie/alamino/commit/d5f1edfdf6946f3b77efaf58b0030eacadb00855))
+* **frontend:** add the projects screen and the project panel ([d9e3712](https://github.com/mika-rafie/alamino/commit/d9e3712bb398912fc34a30f948d95f4aa026ff4b))
+* register, change, refresh and remove projects in the window ([a8183aa](https://github.com/mika-rafie/alamino/commit/a8183aa54580a2b3b2da371a1fe883ec56a761d4))
+
+
+### Bug Fixes
+
+* **core:** write the fields of a removal in JSON as the rest are ([8b5d546](https://github.com/mika-rafie/alamino/commit/8b5d5468d0dc2d6fdf4ae782b9653aea97748e6b))
+* **frontend:** read nothing of a project while it is being removed ([94b5950](https://github.com/mika-rafie/alamino/commit/94b59502108334b9a4579bca3f8ec3f7b52a02a5))
+* **survey:** read a stored survey back with lists, never null ([cf53d33](https://github.com/mika-rafie/alamino/commit/cf53d339d7db6d15a66ca279ffbb931b12f70cff))
+
 ## [2.0.0](https://github.com/mika-rafie/alamino/compare/v1.111.0...v2.0.0) (2026-12-17)
 
 
