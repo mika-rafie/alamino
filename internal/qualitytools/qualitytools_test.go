@@ -317,6 +317,44 @@ func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 	}
 }
 
+// A setup that stopped half way is not a setup, and the next one picks up
+// where it was: it does only the steps that did not end.
+func TestASetupThatStoppedIsPickedUpWhereItWas(t *testing.T) {
+	toolstest.Python(t)
+	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
+	sources := toolstest.Sources(t)
+	broken := sources
+	broken.Grammars = filepath.Join(t.TempDir(), "no-such-manifest.json")
+
+	var log bytes.Buffer
+	if err := qualitytools.From(home, broken).Setup(ctx, &log, nil); err == nil || !strings.Contains(err.Error(), "fetch the grammars") {
+		t.Fatalf("a setup whose grammars cannot be fetched: %v\n%s", err, log.String())
+	}
+	env := qualitytools.From(home, sources)
+	facts, err := env.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Ready() || facts.SetUpAt != nil || len(facts.MissingGrammars) != len(lang.Grammars()) || !facts.Environment || !facts.Tools {
+		t.Errorf("after a setup that stopped at the grammars: %+v, want the environment and the tools there and no grammar", facts)
+	}
+
+	var ran []string
+	if err := env.Setup(ctx, &log, func(s qualitytools.Step) {
+		if s.Done {
+			ran = append(ran, s.Name)
+		}
+	}); err != nil {
+		t.Fatalf("Setup: %v\n%s", err, log.String())
+	}
+	if len(ran) != 1 || !strings.HasPrefix(ran[0], "fetch the grammars") {
+		t.Errorf("the setup after one that stopped ran %q, want only the fetch of the grammars", ran)
+	}
+	if facts, _ := env.Inspect(ctx); !facts.Ready() || facts.SetUpAt == nil {
+		t.Errorf("after the setup that picked up: %+v, want everything there", facts)
+	}
+}
+
 func TestAPackageWhoseHashIsNotPinnedIsNotInstalled(t *testing.T) {
 	toolstest.Python(t)
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))

@@ -64,7 +64,8 @@ func From(home *paths.Paths, sources Sources) Environment {
 // shape counts as no setup.
 const stateVersion = 1
 
-// state is what the last setup made, written once it ended well.
+// state is what the setups made: it is written again as each step ends, and
+// SetUpAt is set once every step ended well.
 type state struct {
 	Version int `json:"version"`
 	// Python is the interpreter the environment was made from.
@@ -75,8 +76,10 @@ type state struct {
 	// Tools names the tools that were written out, by Digest.
 	Tools string `json:"tools"`
 	// Grammars are the grammars the grammar folder held at the end.
-	Grammars []string  `json:"grammars"`
-	SetUpAt  time.Time `json:"setUpAt"`
+	Grammars []string `json:"grammars"`
+	// SetUpAt is when the last setup ended well, and nil while one runs or
+	// after one that stopped.
+	SetUpAt *time.Time `json:"setUpAt,omitempty"`
 }
 
 // Facts is what is on the machine and under the home about the tools. The
@@ -112,11 +115,10 @@ func (e Environment) Inspect(ctx context.Context) (Facts, error) {
 	facts := Facts{Grammars: []string{}, MissingGrammars: []string{}}
 	if s != nil {
 		facts.Python = s.Python
-		at := s.SetUpAt
-		facts.SetUpAt = &at
+		facts.SetUpAt = s.SetUpAt
 		facts.Environment = s.Requirements == digestOf(e.requirements()) && isFile(e.python())
 		facts.Tools = s.Tools == e.Digest() && isFile(filepath.Join(e.home.ToolsSource(), "run.py"))
-		if isDir(e.home.ToolsGrammars()) {
+		if isDir(e.home.ToolsGrammars()) && s.Grammars != nil {
 			facts.Grammars = s.Grammars
 		}
 	}
@@ -163,6 +165,12 @@ const (
 // tools written out of the program. What the programs it starts print goes
 // to log. ran, when it is set, is told each step once it ended.
 //
+// The record of what is set up is written again before a step changes
+// something, without it, and after the step, with it, so a setup that stops
+// half way, however it stops, leaves a record of what it finished: that
+// reads as not set up, and the next setup does only what is missing. Only
+// a setup that ended well sets the time it did.
+//
 // It is the one time anything is fetched for the tools. Its caller holds
 // the lock of the tools, so that no measurement runs while it changes them.
 func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) error {
@@ -173,16 +181,12 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 	if err := os.MkdirAll(e.home.ToolsDir(), 0o700); err != nil {
 		return err
 	}
-	previous, _ := e.readState()
-	// The record goes first, so that a setup that stops half way leaves
-	// one that says nothing is set up.
-	if err := os.Remove(e.home.ToolsState()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	next := state{Version: stateVersion, Python: py}
+	previous, _ := e.readState()
 	if previous != nil {
-		next.Requirements, next.Tools, next.Grammars = previous.Requirements, previous.Tools, previous.Grammars
+		next.Python, next.Requirements, next.Tools, next.Grammars = previous.Python, previous.Requirements, previous.Tools, previous.Grammars
 	}
+	save := func() error { return e.writeState(next) }
 
 	step := func(name string, needed bool, do func(context.Context) error) error {
 		if !needed {
@@ -205,11 +209,15 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 		return nil
 	}
 
-	// A new interpreter, or an environment that is gone, makes a new
-	// environment, and the packages go into it again.
-	fresh := previous == nil || previous.Python.Path != py.Path || previous.Python.Version != py.Version || !isFile(e.python())
+	// A new interpreter, an environment that is gone, or one no record
+	// says was made, makes a new environment, and the packages go into it
+	// again.
+	fresh := previous == nil || next.Python.Path != py.Path || next.Python.Version != py.Version || !isFile(e.python())
 	if err := step("make the Python environment from "+py.Path+" (Python "+py.Version+")", fresh, func(ctx context.Context) error {
-		next.Requirements = ""
+		next.Python, next.Requirements = py, ""
+		if err := save(); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(e.home.ToolsEnvironment()); err != nil {
 			return err
 		}
@@ -220,6 +228,10 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 
 	requirements := e.requirements()
 	if err := step("install the pinned packages", next.Requirements != digestOf(requirements), func(ctx context.Context) error {
+		next.Requirements = ""
+		if err := save(); err != nil {
+			return err
+		}
 		file := filepath.Join(e.home.ToolsDir(), "requirements.txt")
 		if err := os.WriteFile(file, requirements, 0o600); err != nil {
 			return err
@@ -235,7 +247,7 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 			return err
 		}
 		next.Requirements = digestOf(requirements)
-		return nil
+		return save()
 	}); err != nil {
 		return err
 	}
@@ -243,6 +255,10 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 	// The tools are written out before the grammars are fetched, because
 	// the script that fetches them is one of the files.
 	if err := step("write out the tools", next.Tools != e.Digest() || !isDir(e.home.ToolsSource()), func(context.Context) error {
+		next.Tools = ""
+		if err := save(); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(e.home.ToolsSource()); err != nil {
 			return err
 		}
@@ -254,13 +270,19 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 			return err
 		}
 		next.Tools = digestFiles(files)
-		return nil
+		return save()
 	}); err != nil {
 		return err
 	}
 
+	// The grammars that are there are kept in the record even when some
+	// could not be fetched, so the status names only the missing ones.
 	missing := !isDir(e.home.ToolsGrammars()) || !containsAll(next.Grammars, lang.Grammars())
 	if err := step("fetch the grammars of "+strings.Join(lang.Grammars(), ", "), missing, func(ctx context.Context) error {
+		next.Grammars = nil
+		if err := save(); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(e.home.ToolsGrammars(), 0o700); err != nil {
 			return err
 		}
@@ -276,15 +298,18 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 		}
 		next.Grammars = present
 		if !containsAll(present, lang.Grammars()) {
-			return fmt.Errorf("the grammar folder holds %s, and not all of %s", strings.Join(present, ", "), strings.Join(lang.Grammars(), ", "))
+			return errors.Join(fmt.Errorf("the grammar folder holds %s, and not all of %s", strings.Join(present, ", "), strings.Join(lang.Grammars(), ", ")), save())
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
 
-	next.SetUpAt = time.Now().UTC()
-	return e.writeState(next)
+	// The last step is kept with the time, in one write, so a record that
+	// names every step is one of a setup that ended well.
+	at := time.Now().UTC()
+	next.SetUpAt = &at
+	return save()
 }
 
 // grammarManifest is the list the grammars are fetched by.

@@ -22,7 +22,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/qualitytools/run.py`: the one entry point, `run.py <tool> args`, run with `python -I`.
 - `internal/qualitytools/grammars.py`: fetches the grammars named, and prints the ones there.
 - `internal/qualitytools/python.go`: `FindPython`, `ALAMINO_PYTHON`, `ErrNoPython`.
-- `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`), and the state file of a setup that ended.
+- `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`), and the state file of what the setups made.
 - `internal/qualitytools/toolstest`: fake wheels, a local grammar manifest and the requirements that pin them, for tests that set up without the network.
 - `internal/status/status.go`: `OfTools`, whether the tools are ready, what is missing, and whether a setup can start.
 - `internal/core/tools.go`: `Tools`, `SetUpTools`, `ToolsNotice`, and the locks a setup and a measurement share (`lockTools`, `toolsBusy`, `paths.ToolsLock`, `paths.ToolsRunning`).
@@ -52,10 +52,10 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   The grammars go to `paths.ToolsGrammars`, never the person's cache folder: `grammarEnv` names the folder and the manifest.
   Regression: `TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere`, `TestAPackageWhoseHashIsNotPinnedIsNotInstalled`.
 - A tool runs as `<env python> -I <ToolsSource>/run.py <tool>`, so neither the person's `PYTHON*` variables nor a module in the folder it runs in is read.
-- A setup removes the state file first and writes it, through a rename, only once every step ended well.
-  A setup that stopped half-way reads as not set up, and the next setup does only the steps that are missing.
+- A setup writes the state file again, through a rename, before a step changes something (without what the step makes) and after it (with it), and sets `SetUpAt` only once every step ended well, in the same write that records the grammars.
+  A setup that stopped half-way, however it stopped, reads as not set up, with only what it did not finish missing, and the next setup does only those steps.
   The state names the digest of the requirements and of the tools, so a program that carries other tools or other pins asks for a setup again.
-  Regression: `TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere`, `TestToolsThatAreSetUpAreNotSetUpAgain`.
+  Regression: `TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere`, `TestToolsThatAreSetUpAreNotSetUpAgain`, `TestASetupThatStoppedIsPickedUpWhereItWas`.
 - The status of the tools is derived (`OfTools`) and never stored, and the core refuses a setup its control disables.
   Missing Python is said in plain words, with the version found when there is one that is too old.
   Regression: `TestTheToolsAreSetUpOnlyWhereThereIsAPythonAndOnlyWhenSomethingIsMissing`, `TestTheCoreDoesExactlyWhatTheToolsStatusEnables`, `TestNoPythonIsSaidPlainly`, `TestAPythonTooOldIsNamedAndPassedOver`.
