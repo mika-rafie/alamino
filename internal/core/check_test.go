@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -232,9 +233,10 @@ func waits() string {
 func checkHere(t *testing.T, c *Core) <-chan error {
 	t.Helper()
 	running := make(chan struct{})
+	started := sync.OnceFunc(func() { close(running) })
 	ended := make(chan error, 1)
 	go func() {
-		_, err := c.CheckRecipe(ctx, "shop", CheckProgress{Running: func(setup.Command) { close(running) }})
+		_, err := c.CheckRecipe(ctx, "shop", CheckProgress{Running: func(setup.Command) { started() }})
 		ended <- err
 	}()
 	select {
@@ -498,21 +500,24 @@ func TestTheCoreDoesExactlyWhatTheRecipeStatusEnables(t *testing.T) {
 	}
 	for state, reach := range prepare {
 		for action, act := range acts {
-			c, _ := newCore(t)
-			reach(t, c)
-			shown := recipeOf(t, c, "shop")
-			control, known := shown.Status.Control(action)
-			if !known {
-				t.Fatalf("%s: the status has no control for %s", state, action)
-			}
-			err := act(c, shown)
-			var refusal *Refusal
-			switch {
-			case control.Enabled && err != nil:
-				t.Errorf("%s: %s is enabled and the core refused it: %v", state, action, err)
-			case !control.Enabled && !errors.As(err, &refusal):
-				t.Errorf("%s: %s is disabled and the core answered %v", state, action, err)
-			}
+			// Each in its own test, so a check it started ends with it.
+			t.Run(state+"/"+string(action), func(t *testing.T) {
+				c, _ := newCore(t)
+				reach(t, c)
+				shown := recipeOf(t, c, "shop")
+				control, known := shown.Status.Control(action)
+				if !known {
+					t.Fatalf("the status has no control for %s", action)
+				}
+				err := act(c, shown)
+				var refusal *Refusal
+				switch {
+				case control.Enabled && err != nil:
+					t.Errorf("%s is enabled and the core refused it: %v", action, err)
+				case !control.Enabled && !errors.As(err, &refusal):
+					t.Errorf("%s is disabled and the core answered %v", action, err)
+				}
+			})
 		}
 	}
 }
