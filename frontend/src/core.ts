@@ -48,6 +48,15 @@ export type Control = Listed<statusModels.Control>;
 export type Action = Listed<statusModels.Action>;
 export type TaskOrigin = Listed<models.TaskOrigin>;
 
+/** What a look at the sessions of the agents found, as alamino session capture --json prints it. */
+export type Capture = Listed<models.Capture>;
+/** Why the sessions of one agent could not be read. */
+export type CaptureProblem = Listed<models.CaptureProblem>;
+/** A stretch of work an agent did in a project on one branch: where, when, and the file it is kept in. */
+export type Session = Listed<models.Session>;
+/** Stored sessions, the last active first, and how many older ones are not listed. */
+export type SessionList = Listed<models.SessionList>;
+
 /** A plan file of a project as it was last read, with its items. Its lists are never null. */
 export type Plan = Listed<models.Plan>;
 /** One section of a plan file, with the tasks made from it and every control. */
@@ -162,6 +171,19 @@ export interface Core {
   /** Makes a task from an item of a plan, as alamino task add --plan-item does. Refused when its control is disabled. */
   addTaskFromPlanItem(id: number): Promise<Task>;
   /**
+   * Looks at the sessions the agents kept in the last seven days and stores
+   * the ones that worked in a registered project, as alamino session capture
+   * does. An agent that cannot be read is a problem of the capture, not a
+   * failure.
+   */
+  captureSessions(): Promise<Capture>;
+  /**
+   * The stored sessions of every project, or of the one named, the last
+   * active first, as alamino session list prints them: the last ones, or
+   * every one when all is true, as --all does. It reads no session file.
+   */
+  sessions(project: string, all: boolean): Promise<SessionList>;
+  /**
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
    * stops it. A write made in this window calls it as soon as it succeeds.
@@ -215,6 +237,9 @@ export const core: Core = {
   plans: (project) => Service.Plans(project) as Promise<Plan[]>,
   planItem: (id) => Service.PlanItem(id) as Promise<Plan>,
   addTaskFromPlanItem: (id) => written(Service.AddTaskFromPlanItem(id) as Promise<Task>),
+  // A capture stores what it found, so the screens hear of it.
+  captureSessions: () => written(Service.CaptureSessions() as Promise<Capture>),
+  sessions: (project, all) => Service.Sessions(project, all) as Promise<SessionList>,
   onChange: (listener) => {
     const own = () => {
       listener();

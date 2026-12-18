@@ -8,6 +8,7 @@ import "./styles/board.css";
 import "./styles/tasks.css";
 import "./styles/projects.css";
 import "./styles/plans.css";
+import "./styles/sessions.css";
 
 import { App } from "./App";
 import { core } from "./core";

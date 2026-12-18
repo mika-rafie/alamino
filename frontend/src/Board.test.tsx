@@ -10,11 +10,17 @@ import { never, standIn } from "./test/core";
 interface Around {
   onOpen?: (task: number) => void;
   onAddTask?: (project: string) => void;
+  onSessions?: (project: string) => void;
   opened?: number | null;
 }
 
 /** The board as the app holds it, with the choice of a project kept. */
-function Holder({ onOpen = () => undefined, onAddTask = () => undefined, opened = null }: Around) {
+function Holder({
+  onOpen = () => undefined,
+  onAddTask = () => undefined,
+  onSessions = () => undefined,
+  opened = null,
+}: Around) {
   const [project, setProject] = useState("");
   return (
     <Board
@@ -24,6 +30,7 @@ function Holder({ onOpen = () => undefined, onAddTask = () => undefined, opened 
       onOpen={onOpen}
       onAddTask={onAddTask}
       onAddProject={() => undefined}
+      onSessions={onSessions}
     />
   );
 }
@@ -241,7 +248,8 @@ describe("Board", () => {
       { branch: "", agents: ["claude"], sessions: 1, startedAt: null, lastActivity: "2026-12-15T10:00:00Z", file: "" },
     ];
     shop.capturedMore = 1;
-    renderBoard(answering({ projects: [shop] }).core);
+    const onSessions = vi.fn();
+    renderBoard(answering({ projects: [shop] }).core, { onSessions });
 
     const work = await screen.findByRole("region", { name: "Agent work outside alamino" });
     const rows = within(work)
@@ -252,16 +260,20 @@ describe("Board", () => {
       ["cart", "claude, copilot", "2"],
       ["No branch", "claude", "1"],
     ]);
-    expect(within(work).getByText("1 older branch not shown")).toBeTruthy();
+    expect(within(work).getByText(/^1 older branch not shown\./)).toBeTruthy();
     const moment = work.querySelector("time");
     expect(moment?.getAttribute("datetime")).toBe("2026-12-16T10:00:00Z");
+
+    fireEvent.click(within(work).getByRole("button", { name: "See the sessions" }));
+    expect(onSessions).toHaveBeenCalledWith("shop");
   });
 
   it("says when no work of the agents was captured", async () => {
     renderBoard(answering({ projects: [band("shop")] }).core);
 
-    expect(await screen.findByText("alamino session capture")).toBeTruthy();
+    expect(await screen.findByText(/^None captured\. alamino looks at the sessions/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "See the sessions" })).toBeNull();
   });
 
   it("shows text from outside as it was typed", async () => {

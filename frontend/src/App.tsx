@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { Backlog } from "./Backlog";
 import { Board } from "./Board";
+import { useCapture } from "./capture";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
 import { PlanItemPanel } from "./PlanItemPanel";
 import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
+import { Sessions } from "./Sessions";
 import { TaskPanel } from "./TaskPanel";
 
 const sourceAddress = "https://github.com/mika-rafie/alamino";
@@ -17,6 +19,7 @@ const screens = [
   { id: "board", label: "Board" },
   { id: "backlog", label: "Backlog" },
   { id: "plans", label: "Plans" },
+  { id: "sessions", label: "Sessions" },
   { id: "projects", label: "Projects" },
 ] as const;
 
@@ -32,6 +35,8 @@ export function App() {
   const [opened, setOpened] = useState<Opened>(null);
   // Where the focus was when the panel opened, to give it back when it closes.
   const opener = useRef<HTMLElement | null>(null);
+  // The window looks at the sessions of the agents on its own, whichever screen is shown.
+  const capturing = useCapture();
 
   const open = (what: NonNullable<Opened>) => {
     if (opened === null && document.activeElement instanceof HTMLElement) {
@@ -95,6 +100,10 @@ export function App() {
                 setScreen("backlog");
               }}
               onAddProject={toProjects}
+              onSessions={(name) => {
+                setProject(name);
+                setScreen("sessions");
+              }}
             />
           )}
           {screen === "backlog" && (
@@ -116,6 +125,9 @@ export function App() {
               onOpenProject={openProject}
               onAddProject={toProjects}
             />
+          )}
+          {screen === "sessions" && (
+            <Sessions project={project} onProject={setProject} capturing={capturing} onAddProject={toProjects} />
           )}
           {screen === "projects" && (
             <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />
