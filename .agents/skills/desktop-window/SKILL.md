@@ -34,6 +34,9 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   The stand-in of the tests does the same.
 - A screen reads through `useRead` in `frontend/src/read.ts`, which reads again on every change, keeps only the answer to the last read, and starts with nothing read when the question changes.
   Paused, it reads nothing and keeps its last answer: the project panel pauses while a removal is on its way, because the watch of the database can tell of the removal before its answer comes, and a read then would ask for a project that is gone.
+- Every screen and panel draws what it waits for or could not read with `frontend/src/States.tsx`: a whole screen in its middle (`ScreenLoading`, `ScreenFailed`), a part of one on a line with Try again (`ListLoading`, `ReadFailed`), and a panel (`PanelLoading`, `PanelFailed`).
+  With no project registered, a screen shows `NoProject` in `frontend/src/Projects.tsx`.
+  `frontend/src/Screens.test.tsx` holds each screen of the app to its four states, the core failing to start included.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
 - `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one, `TestTheWindowGetsThePlansTheCommandPrints` for `RefreshPlans`, `Plans` and `PlanItem`, `TestTheWindowCapturesAndListsTheSessionsTheCommandDoes` for `CaptureSessions` and `Sessions`, and `TestTheWindowGetsAndChangesTheRecipeTheCommandShows` for `Recipe`, `ProposedRecipe`, `CopyCandidates` and each change to a recipe.
