@@ -36,7 +36,9 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   Paused, it reads nothing and keeps its last answer: the project panel pauses while a removal is on its way, because the watch of the database can tell of the removal before its answer comes, and a read then would ask for a project that is gone.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
-- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, and `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one.
+- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one, and `TestTheWindowGetsThePlansTheCommandPrints` for `RefreshPlans`, `Plans` and `PlanItem`.
+- A call that writes each time it is made must not be what a screen reads on a change, or the change it causes wakes it again every half second.
+  Reading the plan files is one: `RefreshPlans` stores what it read, so the plans screen calls it when it opens and when asked, and on a change asks `Plans`, which reads only what was stored (`usePlanFiles` in `frontend/src/Plans.tsx`).
 - A project's lists are never null, those of its survey included, even a survey stored with null in their place (`TestAProjectIsWrittenAsJSONTheWindowCanLoopOver`, `survey.Stored`), so `core.ts` types the whole project.
 - The bindings type a Go string constant that the page sends, such as a title kind, as an enum of the bindings.
   `core.ts` maps each text to its enum value (`titleKinds`) instead of casting, which the lint refuses.
@@ -57,13 +59,14 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 
 - The methods of `bridge.Service` are everything the page can ask of the Go side, and `TestTheWindowCanCallOnlyTheListedMethods` pins the list.
   Add a method only for a screen that needs it, and update the README's "Security notes" in the same change.
-- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject` and `RemoveProject`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`).
+- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject`, `RemoveProject`, `RefreshPlans` and `AddTaskFromPlanItem`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`, `TestATaskIsMadeInTheWindowFromAnItemOfAPlan`).
 - `AddProject` takes no path.
   `internal/desktop` gives the bridge `Options.ChooseFolder`, the system's folder dialog over the window, and only a folder chosen there is registered.
   A dialog closed without a choice answers null, and one dialog is open at a time (`TestOneFolderDialogIsOpenAtATime`).
   The page's own access to Wails' dialogs is not used: only `internal/desktop` opens one.
 - A screen sends a change through `useWrite` in `frontend/src/write.ts`, which sends one at a time and keeps the reason the Go side refused it, shown as text.
-- The task panel and the project panel share `Panel`: it takes the focus when it opens, and Escape closes it unless an edit inside it took the key first, which ends the edit instead.
+- A control of an answer of the Go side, of a task or of an item of a plan, is drawn by `Controls` in `frontend/src/Controls.tsx`, enabled or disabled with its reason, and a disabled one sends nothing when it is pressed.
+- The task panel, the project panel and the panel of a plan item share `Panel`: it takes the focus when it opens, and Escape closes it unless an edit inside it took the key first, which ends the edit instead.
 - `OpenExternal` opens `https` addresses only, with a host, without userinfo or control characters, and within a length limit.
   Every refusal is logged.
 - The page can also reach the calls Wails itself offers a page, and alamino does not narrow those.

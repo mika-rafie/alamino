@@ -9,6 +9,7 @@ import { Events } from "@wailsio/runtime";
 import { Service } from "../bindings/github.com/mika-rafie/alamino/internal/bridge";
 import type { About, Violation } from "../bindings/github.com/mika-rafie/alamino/internal/bridge";
 import type * as models from "../bindings/github.com/mika-rafie/alamino/internal/core";
+import type * as planModels from "../bindings/github.com/mika-rafie/alamino/internal/plan";
 import type * as statusModels from "../bindings/github.com/mika-rafie/alamino/internal/status";
 import type * as surveyModels from "../bindings/github.com/mika-rafie/alamino/internal/survey";
 import { Kind as TitleKind } from "../bindings/github.com/mika-rafie/alamino/internal/title";
@@ -46,6 +47,15 @@ export type Status = Listed<statusModels.Status>;
 export type Control = Listed<statusModels.Control>;
 export type Action = Listed<statusModels.Action>;
 export type TaskOrigin = Listed<models.TaskOrigin>;
+
+/** A plan file of a project as it was last read, with its items. Its lists are never null. */
+export type Plan = Listed<models.Plan>;
+/** One section of a plan file, with the tasks made from it and every control. */
+export type PlanItem = Listed<models.PlanItem>;
+/** What a reading of the plan files of a project found, as alamino plan list --json prints it. */
+export type PlanReading = Listed<models.PlanReading>;
+/** A file a reading left out, and why. */
+export type PlanNote = Listed<planModels.Note>;
 
 /**
  * A registered project, as alamino project show --json prints it. Its survey
@@ -137,6 +147,21 @@ export interface Core {
   /** Closes a task that will not be done, as alamino task drop does. Refused when its control is disabled. */
   dropTask(id: number): Promise<Task>;
   /**
+   * Reads the plan files in the checkout of every project, or of the one
+   * named, and stores what was found, as alamino plan list does. A checkout
+   * that cannot be read is the problem of its reading, not a failure.
+   */
+  refreshPlans(project: string): Promise<PlanReading[]>;
+  /**
+   * The plan files of every project, or of the one named, as they were last
+   * read. It reads no file, so a screen can ask it on every change.
+   */
+  plans(project: string): Promise<Plan[]>;
+  /** One item of a plan inside its plan file, as alamino plan show prints it. */
+  planItem(id: number): Promise<Plan>;
+  /** Makes a task from an item of a plan, as alamino task add --plan-item does. Refused when its control is disabled. */
+  addTaskFromPlanItem(id: number): Promise<Task>;
+  /**
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
    * stops it. A write made in this window calls it as soon as it succeeds.
@@ -185,6 +210,11 @@ export const core: Core = {
   addTask: ({ project, title, body }) => written(Service.AddTask(project, title, body) as Promise<Task>),
   markTaskDone: (id) => written(Service.MarkTaskDone(id) as Promise<Task>),
   dropTask: (id) => written(Service.DropTask(id) as Promise<Task>),
+  // Reading the files stores what was read, so the screens hear of it.
+  refreshPlans: (project) => written(Service.RefreshPlans(project) as Promise<PlanReading[]>),
+  plans: (project) => Service.Plans(project) as Promise<Plan[]>,
+  planItem: (id) => Service.PlanItem(id) as Promise<Plan>,
+  addTaskFromPlanItem: (id) => written(Service.AddTaskFromPlanItem(id) as Promise<Task>),
   onChange: (listener) => {
     const own = () => {
       listener();

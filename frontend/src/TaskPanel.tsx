@@ -9,6 +9,8 @@ import { TaskControls } from "./TaskControls";
 interface TaskPanelProps {
   id: number;
   onClose: () => void;
+  /** Opens the item of a plan the task was made from. */
+  onOpenItem: (item: number) => void;
 }
 
 /**
@@ -16,7 +18,7 @@ interface TaskPanelProps {
  * stands, and every control with its reason. It is what alamino task show
  * prints, and it is read again whenever the data changes.
  */
-export function TaskPanel({ id, onClose }: TaskPanelProps) {
+export function TaskPanel({ id, onClose, onOpenItem }: TaskPanelProps) {
   const read = useCallback((core: Core) => core.task(id), [id]);
   const { value: task, error, again } = useRead(read);
   const titleId = useId();
@@ -49,7 +51,7 @@ export function TaskPanel({ id, onClose }: TaskPanelProps) {
           </div>
         )
       ) : (
-        <TaskDetails task={task} titleId={titleId} error={error} again={again} />
+        <TaskDetails task={task} titleId={titleId} error={error} again={again} onOpenItem={onOpenItem} />
       )}
     </Panel>
   );
@@ -60,9 +62,10 @@ interface TaskDetailsProps {
   titleId: string;
   error: string | null;
   again: () => void;
+  onOpenItem: (item: number) => void;
 }
 
-function TaskDetails({ task, titleId, error, again }: TaskDetailsProps) {
+function TaskDetails({ task, titleId, error, again, onOpenItem }: TaskDetailsProps) {
   return (
     <div className="panel-content">
       {error !== null && (
@@ -103,7 +106,19 @@ function TaskDetails({ task, titleId, error, again }: TaskDetailsProps) {
           <div className="fact">
             <dt>From</dt>
             <dd>
-              <span className="fact-path">{task.from.plan}</span>, item {task.from.itemId}: {task.from.item}
+              <span className="fact-path">{task.from.plan}</span>,{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  if (task.from !== null) {
+                    onOpenItem(task.from.itemId);
+                  }
+                }}
+              >
+                item {task.from.itemId}
+              </button>
+              : {task.from.item}
               {task.from.gone && <span className="fact-note"> (no longer in the file)</span>}
             </dd>
           </div>

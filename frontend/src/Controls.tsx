@@ -1,0 +1,97 @@
+import { useId, useState } from "react";
+
+import type { Action, Control } from "./core";
+import { messageOf } from "./read";
+
+interface ControlsProps {
+  /** Every control of the answer of the Go side, in its order. */
+  controls: Control[];
+  /** What the group of controls says to a screen reader, such as "What can be done with task 12". */
+  label: string;
+  /** The call that does each action. An action with none is one the command does and this window does not yet. */
+  calls: Partial<Record<Action, () => Promise<unknown>>>;
+  /**
+   * Draws the controls small, for a card, with the reason of a disabled one
+   * shown when it is pressed. Otherwise every reason is written out.
+   */
+  compact?: boolean;
+}
+
+/**
+ * The controls of something the Go side gave a status: every one it lists, in
+ * its order, enabled or disabled with the reason it gives. Pressing a disabled
+ * one sends nothing. Whether a control is enabled is never decided here, and
+ * the Go side refuses an action its status disables, so a thing changed
+ * meanwhile by the command is refused with the reason the command would print.
+ */
+export function Controls({ controls, label, calls, compact = false }: ControlsProps) {
+  const [acting, setActing] = useState<Action | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [asked, setAsked] = useState<Action | null>(null);
+  const id = useId();
+
+  // Two controls disabled for one reason point at one sentence.
+  const reasons = [...new Set(controls.filter((c) => !c.enabled).map((c) => c.reason))];
+  const reasonId = (reason: string) => `${id}-reason-${String(reasons.indexOf(reason))}`;
+  const shown = (reason: string) =>
+    !compact || controls.some((c) => c.action === asked && !c.enabled && c.reason === reason);
+
+  const press = (control: Control) => {
+    if (!control.enabled) {
+      setAsked(control.action);
+      return;
+    }
+    if (acting !== null) {
+      return;
+    }
+    const call = calls[control.action];
+    if (call === undefined) {
+      setFailure(`This window cannot do “${control.label}” yet. The alamino command can.`);
+      return;
+    }
+    setActing(control.action);
+    setFailure(null);
+    call().then(
+      () => {
+        setActing(null);
+      },
+      (error: unknown) => {
+        setActing(null);
+        setFailure(messageOf(error));
+      },
+    );
+  };
+
+  return (
+    <div className={compact ? "controls controls-compact" : "controls"}>
+      <div className="controls-buttons" role="group" aria-label={label}>
+        {controls.map((control) => (
+          <button
+            key={control.action}
+            type="button"
+            className="button control"
+            aria-disabled={control.enabled ? undefined : true}
+            aria-describedby={control.enabled ? undefined : reasonId(control.reason)}
+            aria-busy={acting === control.action ? true : undefined}
+            title={control.enabled ? undefined : control.reason}
+            onClick={() => {
+              press(control);
+            }}
+          >
+            {control.label}
+          </button>
+        ))}
+      </div>
+      {reasons.map((reason) => (
+        <p key={reason} id={reasonId(reason)} className={shown(reason) ? "controls-reason" : "visually-hidden"}>
+          {reason}
+        </p>
+      ))}
+      {failure !== null && (
+        <p className="controls-failure" role="alert">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -22,6 +22,8 @@ The database holds a copy of its sections, called items, so that a task can poin
 - `internal/status`: `OfPlanItem`, which says whether an item can become a task and why not.
 - `internal/cli/plan.go`: `alamino plan list` and `alamino plan show`.
   `alamino task add --plan-item` is in `internal/cli/task.go`, and `planItemCommands` says which command does each action on an item.
+- The window: `RefreshPlans`, `Plans`, `PlanItem` and `AddTaskFromPlanItem` of `internal/bridge`, the Plans screen (`frontend/src/Plans.tsx`) and the panel of an item (`frontend/src/PlanItemPanel.tsx`).
+  The screen reads the files when it opens and when asked, and on a change reads only what was stored, because a reading writes (the `desktop-window` skill).
 
 ## Invariants
 
@@ -51,7 +53,8 @@ The database holds a copy of its sections, called items, so that a task can poin
   What is left out is a `Note` of the reading, which the command prints under "Left out".
 - The text of a plan comes from outside.
   The command prints a title or a path through `printable` and a text through `printableLines`.
-  Regression: `TestTheTextOfAPlanIsPrintedAsTypedAndDoesNothing`.
+  The window shows it as plain text and does not draw its Markdown: drawing it would be a new kind of content, with its own check in `cmd/windowcheck`.
+  Regression: `TestTheTextOfAPlanIsPrintedAsTypedAndDoesNothing`, and the "as it was typed" tests of `Plans.test.tsx` and `PlanItemPanel.test.tsx`.
 - What the window loops over is never null: a reading with nothing has empty lists.
   Regression: `TestAProjectWithNoPlanFileReadsAsEmptyLists`.
 
@@ -60,3 +63,4 @@ The database holds a copy of its sections, called items, so that a task can poin
 1. Add the `Action` to `internal/status/status.go`, and say in `OfPlanItem` when it is enabled and why it is not.
 2. Add the function that does it to `internal/core/plan.go`, and make it go through the control first, as `freePlanItem` does.
 3. Add its command to `planItemCommands` in `internal/cli/plan.go`, or leave it out when it is done in the app only: `plan show` then says "in the app".
+4. Add its method to `internal/bridge` and its call to the item panel's `Controls`, or the window says the command can do it and it cannot yet.

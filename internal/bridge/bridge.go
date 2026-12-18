@@ -268,6 +268,54 @@ func (s *Service) DropTask(ctx context.Context, id int64) (core.Task, error) {
 	return c.DropTask(ctx, id)
 }
 
+// RefreshPlans reads the plan files in the checkout of every project, or of
+// the one named, stores what it found in place of what was stored, and
+// returns each reading with what it left out. It is what alamino plan list
+// --json prints, with --project.
+//
+// A checkout that cannot be read is the problem of its reading, which holds
+// what was read the time before, and not an error.
+func (s *Service) RefreshPlans(ctx context.Context, project string) ([]core.PlanReading, error) {
+	c, err := s.opened()
+	if err != nil {
+		return nil, err
+	}
+	return c.RefreshPlans(ctx, project)
+}
+
+// Plans returns the plan files of every project, or of the one named, as they
+// were last read, with their items and the tasks made from them. It reads no
+// file, so the window can ask it each time the data changes: reading the
+// files is RefreshPlans, which writes what it read.
+func (s *Service) Plans(ctx context.Context, project string) ([]core.Plan, error) {
+	c, err := s.opened()
+	if err != nil {
+		return nil, err
+	}
+	return c.Plans(ctx, project)
+}
+
+// PlanItem returns an item of a plan inside its plan file, with every control
+// of the item. It is what alamino plan show --json prints.
+func (s *Service) PlanItem(ctx context.Context, id int64) (core.Plan, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Plan{}, err
+	}
+	return c.PlanItem(ctx, id)
+}
+
+// AddTaskFromPlanItem adds a task made from an item of a plan to the backlog
+// of its project, as alamino task add --plan-item does. The core refuses it
+// when the control of the item is disabled.
+func (s *Service) AddTaskFromPlanItem(ctx context.Context, id int64) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.AddTaskFromPlanItem(ctx, id)
+}
+
 // About returns the version of the running program.
 func (s *Service) About() About {
 	return About{

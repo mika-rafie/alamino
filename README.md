@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board and the backlog in the app |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects and plans in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -26,7 +26,8 @@ What works today:
   A control the status of the task disables says why, as `alamino task show` does.
 - In Projects you register a project from a checkout you choose in the system's folder dialog, and you open a project to read the structure alamino read of it, to change its mission, its pull request title convention and its plan file names, to refresh it and to remove it.
   Each does what the matching `alamino project` command does.
-  Plans, sessions and recipes are still changed with the command.
+- In Plans you read the plan files of your projects, as `alamino plan list` reads them, each cut into its items, and you open an item to read it and to add it to the backlog as a task.
+  Sessions and recipes are still seen and changed with the command.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -446,7 +447,7 @@ The task remembers the item it came from, and the item lists its tasks.
 An item makes one task at a time: it can become a task again once the first is closed.
 
 The files stay yours and stay what counts.
-alamino only reads them, and it reads them again each time you run `alamino plan list`, so the list is the files as they are now.
+alamino only reads them, and it reads them again each time you run `alamino plan list`, and each time you open Plans in the app or ask it to read them again, so the list is the files as they are now.
 An item keeps its number as long as its file keeps its name, and its heading and the headings it sits under keep their words.
 An item that left its file is forgotten, unless a task was made from it: then it stays listed, marked as no longer in the file.
 
@@ -523,11 +524,12 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects and the tasks as `alamino project list --json`, `alamino project show --json` and `alamino task list --json` print them, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, `alamino task done` and `alamino task drop`, and `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`.
-  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task disables.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks and the plans as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json` and `alamino plan show --json` print them, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, and `alamino plan list`, which stores what it read.
+  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task or of an item of a plan disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
+  Reading the plans opens the plan files of your checkouts, as `alamino plan list` does, and runs no program.
   Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
   The program tells the page when its database changed, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
@@ -551,10 +553,11 @@ What is true today:
 - **Text that comes from outside is printed as text.**
   A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
+  The window shows a task and the text of a plan as plain text, and never as markup: a plan's Markdown is shown as it is written, not drawn.
   A task is kept exactly as it was typed, and nothing in it is ever run.
 - **alamino reads the plan files of your checkouts and keeps their text.**
-  `alamino plan list` opens the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
-  It does not follow a link out of the checkout, it writes nothing there, and it asks nothing of git.
+  `alamino plan list`, and Plans in the app, open the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
+  Neither follows a link out of the checkout, writes anything there, or asks anything of git.
   The text of each file goes into the database, so that a task can point at the item it came from.
 - **alamino reads where and when your agents worked, and nothing of what was said.**
   `alamino session capture` opens the session files of Claude Code (`~/.claude/projects`, or `CLAUDE_CONFIG_DIR`), the index of Codex (`~/.codex/state_*.sqlite`, or `CODEX_HOME`) and the session files of Copilot (`~/.copilot/session-state`), and writes to none of them.

@@ -4,6 +4,8 @@ import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
+import { PlanItemPanel } from "./PlanItemPanel";
+import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
 import { TaskPanel } from "./TaskPanel";
@@ -14,13 +16,14 @@ const sourceAddress = "https://github.com/mika-rafie/alamino";
 const screens = [
   { id: "board", label: "Board" },
   { id: "backlog", label: "Backlog" },
+  { id: "plans", label: "Plans" },
   { id: "projects", label: "Projects" },
 ] as const;
 
 type Screen = (typeof screens)[number]["id"];
 
-/** What the panel beside the screen shows: a task, a project, or nothing. */
-type Opened = { kind: "task"; id: number } | { kind: "project"; name: string } | null;
+/** What the panel beside the screen shows: a task, a project, an item of a plan, or nothing. */
+type Opened = { kind: "task"; id: number } | { kind: "project"; name: string } | { kind: "item"; id: number } | null;
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("board");
@@ -41,6 +44,9 @@ export function App() {
   };
   const openProject = (name: string) => {
     open({ kind: "project", name });
+  };
+  const openItem = (id: number) => {
+    open({ kind: "item", id });
   };
   const toProjects = () => {
     setScreen("projects");
@@ -100,11 +106,27 @@ export function App() {
               onAddProject={toProjects}
             />
           )}
+          {screen === "plans" && (
+            <Plans
+              project={project}
+              onProject={setProject}
+              opened={opened?.kind === "item" ? opened.id : null}
+              onOpen={openItem}
+              onOpenTask={openTask}
+              onOpenProject={openProject}
+              onAddProject={toProjects}
+            />
+          )}
           {screen === "projects" && (
             <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />
           )}
         </main>
-        {opened?.kind === "task" && <TaskPanel key={`task ${String(opened.id)}`} id={opened.id} onClose={close} />}
+        {opened?.kind === "task" && (
+          <TaskPanel key={`task ${String(opened.id)}`} id={opened.id} onClose={close} onOpenItem={openItem} />
+        )}
+        {opened?.kind === "item" && (
+          <PlanItemPanel key={`item ${String(opened.id)}`} id={opened.id} onClose={close} onOpenTask={openTask} />
+        )}
         {opened?.kind === "project" && <ProjectPanel key={`project ${opened.name}`} name={opened.name} onClose={close} />}
       </div>
       <footer className="app-footer">
