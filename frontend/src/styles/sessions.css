@@ -1,0 +1,94 @@
+/* The sessions screen: what the last look at the agents found, then the sessions. */
+
+/* What the last look found, as facts on one line that wraps. */
+.capture-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* The dot ends a fact, so a line that wraps never starts with one. */
+.capture-facts > span:not(:last-child)::after {
+  content: "·";
+  margin-left: var(--space-2);
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sessions-table th.sessions-project {
+  width: 16%;
+}
+
+.sessions-table th.sessions-agent {
+  width: 80px;
+}
+
+.sessions-table th.sessions-started,
+.sessions-table th.sessions-active {
+  width: 136px;
+}
+
+.sessions-table th.sessions-file {
+  width: 32%;
+}
+
+/* The branch and the file are in another face, so each row lines up on its text. */
+.sessions-table td {
+  vertical-align: baseline;
+}
+
+.sessions-branch,
+.sessions-file {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+}
+
+/* One line each: the whole path is on hover. */
+.sessions-file {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions-started,
+.sessions-active {
+  color: var(--color-text-muted);
+}
+
+.sessions-none {
+  color: var(--color-text-muted);
+  font-family: var(--font-family);
+  font-style: italic;
+}
+
+.list-more {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* A branch needs the room more than the moment a session started. */
+@container (width < 900px) {
+  .sessions-table .sessions-started {
+    display: none;
+  }
+}
+
+@container (width < 640px) {
+  .sessions-table .sessions-project {
+    display: none;
+  }
+}
+
+/* Cut short, the name of a file tells nothing. */
+@container (width < 760px) {
+  .sessions-table .sessions-file {
+    display: none;
+  }
+}

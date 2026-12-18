@@ -19,6 +19,8 @@ interface BoardProps {
   onAddTask: (project: string) => void;
   /** Goes to where a project is added. */
   onAddProject: () => void;
+  /** Goes to the sessions of a project. */
+  onSessions: (project: string) => void;
 }
 
 /**
@@ -26,7 +28,7 @@ interface BoardProps {
  * it outside alamino. It shows what the Go side returns, which is what
  * alamino status prints, and reads it again whenever the data changes.
  */
-export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProject }: BoardProps) {
+export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProject, onSessions }: BoardProps) {
   const { value: board, error, again } = useRead(readBoard);
 
   if (board === null) {
@@ -74,7 +76,14 @@ export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProj
         </div>
       )}
       {bands.map((band) => (
-        <Band key={band.name} band={band} opened={opened} onOpen={onOpen} onAddTask={onAddTask} />
+        <Band
+          key={band.name}
+          band={band}
+          opened={opened}
+          onOpen={onOpen}
+          onAddTask={onAddTask}
+          onSessions={onSessions}
+        />
       ))}
     </div>
   );
@@ -85,7 +94,13 @@ interface TaskOpening {
   onOpen: (task: number) => void;
 }
 
-function Band({ band, opened, onOpen, onAddTask }: { band: ProjectBoard; onAddTask: (project: string) => void } & TaskOpening) {
+interface BandProps extends TaskOpening {
+  band: ProjectBoard;
+  onAddTask: (project: string) => void;
+  onSessions: (project: string) => void;
+}
+
+function Band({ band, opened, onOpen, onAddTask, onSessions }: BandProps) {
   const titleId = useId();
   const listed = band.lanes.reduce((count, lane) => count + lane.tasks.length + lane.more, 0);
 
@@ -118,7 +133,7 @@ function Band({ band, opened, onOpen, onAddTask }: { band: ProjectBoard; onAddTa
           ))}
         </div>
       )}
-      <Captured band={band} />
+      <Captured band={band} onSessions={onSessions} />
     </section>
   );
 }
@@ -187,7 +202,7 @@ function TaskCard({ task, lane, open, onOpen }: TaskCardProps) {
   );
 }
 
-function Captured({ band }: { band: ProjectBoard }) {
+function Captured({ band, onSessions }: { band: ProjectBoard; onSessions: (project: string) => void }) {
   const titleId = useId();
 
   return (
@@ -197,7 +212,8 @@ function Captured({ band }: { band: ProjectBoard }) {
       </h4>
       {band.captured.length === 0 ? (
         <p className="captured-empty">
-          None captured. <code className="command">alamino session capture</code> looks at what the agents kept.
+          None captured. alamino looks at the sessions of Claude Code, Codex and Copilot when the window opens and
+          every five minutes.
         </p>
       ) : (
         <table className="captured-table">
@@ -219,7 +235,18 @@ function Captured({ band }: { band: ProjectBoard }) {
         </table>
       )}
       {band.capturedMore > 0 && (
-        <p className="captured-more">{counted(band.capturedMore, "older branch", "older branches")} not shown</p>
+        <p className="captured-more">
+          {counted(band.capturedMore, "older branch", "older branches")} not shown.{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              onSessions(band.name);
+            }}
+          >
+            See the sessions
+          </button>
+        </p>
       )}
     </section>
   );

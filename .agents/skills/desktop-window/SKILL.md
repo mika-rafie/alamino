@@ -36,9 +36,11 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   Paused, it reads nothing and keeps its last answer: the project panel pauses while a removal is on its way, because the watch of the database can tell of the removal before its answer comes, and a read then would ask for a project that is gone.
 - A bridge method passes on what a function of `internal/core` returns, and decides nothing.
   The bindings type a Go slice as "or null" and a Go string constant as an enum; `Listed` in `core.ts` types them as what arrives, which `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver` pins on the Go side.
-- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one, and `TestTheWindowGetsThePlansTheCommandPrints` for `RefreshPlans`, `Plans` and `PlanItem`.
+- `TestTheWindowGetsTheBoardTheCommandPrints` compares `Board` with `alamino status --json` on one database, `TestTheWindowGetsTheTasksTheCommandPrints` does the same for `Tasks`, `Task` and `Projects`, `TestTheWindowGetsAndChangesTheProjectTheCommandShows` for `Project` and each change to one, `TestTheWindowGetsThePlansTheCommandPrints` for `RefreshPlans`, `Plans` and `PlanItem`, and `TestTheWindowCapturesAndListsTheSessionsTheCommandDoes` for `CaptureSessions` and `Sessions`.
 - A call that writes each time it is made must not be what a screen reads on a change, or the change it causes wakes it again every half second.
   Reading the plan files is one: `RefreshPlans` stores what it read, so the plans screen calls it when it opens and when asked, and on a change asks `Plans`, which reads only what was stored (`usePlanFiles` in `frontend/src/Plans.tsx`).
+  A look at the sessions is another: `CaptureSessions` stores what it found each time.
+  `useCapture` in `frontend/src/capture.ts` calls it when the window opens, `captureEvery` after each look ends, and when asked, one look at a time, from `App` whichever screen is shown, and never on a change; the screens read `Board` and `Sessions` again when a look has stored.
 - A project's lists are never null, those of its survey included, even a survey stored with null in their place (`TestAProjectIsWrittenAsJSONTheWindowCanLoopOver`, `survey.Stored`), so `core.ts` types the whole project.
 - The bindings type a Go string constant that the page sends, such as a title kind, as an enum of the bindings.
   `core.ts` maps each text to its enum value (`titleKinds`) instead of casting, which the lint refuses.
@@ -59,7 +61,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 
 - The methods of `bridge.Service` are everything the page can ask of the Go side, and `TestTheWindowCanCallOnlyTheListedMethods` pins the list.
   Add a method only for a screen that needs it, and update the README's "Security notes" in the same change.
-- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject`, `RemoveProject`, `RefreshPlans` and `AddTaskFromPlanItem`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`, `TestATaskIsMadeInTheWindowFromAnItemOfAPlan`).
+- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject`, `RemoveProject`, `RefreshPlans`, `AddTaskFromPlanItem` and `CaptureSessions`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`, `TestATaskIsMadeInTheWindowFromAnItemOfAPlan`).
 - `AddProject` takes no path.
   `internal/desktop` gives the bridge `Options.ChooseFolder`, the system's folder dialog over the window, and only a folder chosen there is registered.
   A dialog closed without a choice answers null, and one dialog is open at a time (`TestOneFolderDialogIsOpenAtATime`).

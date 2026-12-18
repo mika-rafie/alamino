@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import type { About, Core, ProjectBoard, Task } from "./core";
@@ -187,6 +187,44 @@ Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
     const form = await screen.findByRole("form", { name: "Add a task" });
     expect(within(form).getByRole<HTMLSelectElement>("combobox", { name: "For" }).value).toBe("blog");
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("blog");
+  });
+
+  it("looks at the sessions of the agents when it opens, and the board shows what was stored", async () => {
+    let shop = band("shop");
+    const captureSessions = vi.fn(() => {
+      shop = {
+        ...band("shop"),
+        captured: [
+          { branch: "cart", agents: ["claude"], sessions: 1, startedAt: null, lastActivity: "2026-12-16T11:00:00Z", file: "" },
+        ],
+      };
+      return Promise.resolve({ since: "2026-12-09T12:00:00Z", found: 1, kept: 1, new: 1, problems: [] });
+    });
+    renderApp(standIn({ board: () => Promise.resolve({ projects: [shop] }), captureSessions }).core);
+
+    const work = await screen.findByRole("region", { name: "Agent work outside alamino" });
+    expect(await within(work).findByText("cart")).toBeTruthy();
+    expect(captureSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes from the older work of the agents on the board to the sessions of its project", async () => {
+    const shop = { ...band("shop"), capturedMore: 3 };
+    const sessions = vi.fn(() => Promise.resolve({ sessions: [], more: 0 }));
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [shop, band("blog")] }),
+        projects: () => Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
+        sessions,
+      }).core,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "See the sessions" }));
+
+    expect(await screen.findByRole("heading", { name: "Sessions" })).toBeTruthy();
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("shop");
+    expect(sessions).toHaveBeenCalledWith("shop", false);
+    const screens = screen.getByRole("navigation", { name: "Screens" });
+    expect(within(screens).getByRole("button", { name: "Sessions" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("refuses to work without a core", () => {

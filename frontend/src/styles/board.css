@@ -178,6 +178,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The branch is in another face, so each row lines up on its text. */
+.captured-table td {
+  vertical-align: baseline;
+}
+
 .captured-table th:first-child,
 .captured-table td:first-child {
   padding-left: 0;

@@ -66,20 +66,37 @@ func openCore(t *testing.T) *core.Core {
 // branch an hour ago.
 func claudeSession(t *testing.T, agents, folder, branch string) {
 	t.Helper()
+	claudeSessionNamed(t, agents, "0a1b", folder, branch, time.Hour)
+}
+
+// said is what a person said in a session, which never reaches the window.
+const said = "said: the secret plan of the shop"
+
+// claudeSessionNamed writes the session of Claude Code with a name, that
+// worked in a folder on a branch some time ago, and returns its file. The
+// session holds what was said in it, as a real one does.
+func claudeSessionNamed(t *testing.T, agents, name, folder, branch string, ago time.Duration) string {
+	t.Helper()
+	at := time.Now().Add(-ago)
 	line, err := json.Marshal(map[string]any{
-		"type": "user", "cwd": folder, "gitBranch": branch,
-		"timestamp": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		"type": "user", "cwd": folder, "gitBranch": branch, "timestamp": at.UTC().Format(time.RFC3339),
+		"message": map[string]any{"role": "user", "content": said},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(agents, ".claude", "projects", "-a-place", "0a1b.jsonl")
+	file := filepath.Join(agents, ".claude", "projects", "-a-place", name+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(file, append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A capture looks at the files changed since the moment it looks back to.
+	if err := os.Chtimes(file, at, at); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 // asData reads a JSON text into plain values, so two texts that differ only
@@ -169,6 +186,11 @@ func TestWithoutItsDataTheWindowIsToldWhy(t *testing.T) {
 			"RefreshPlans":  func() error { _, err := service.RefreshPlans(ctx, ""); return err },
 			"Plans":         func() error { _, err := service.Plans(ctx, ""); return err },
 			"PlanItem":      func() error { _, err := service.PlanItem(ctx, 1); return err },
+			"CaptureSessions": func() error {
+				_, err := service.CaptureSessions(ctx)
+				return err
+			},
+			"Sessions": func() error { _, err := service.Sessions(ctx, "", true); return err },
 			"AddTaskFromPlanItem": func() error {
 				_, err := service.AddTaskFromPlanItem(ctx, 1)
 				return err
