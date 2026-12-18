@@ -446,3 +446,68 @@
   flex-direction: column;
   gap: var(--space-3);
 }
+
+/* A check running now, and the outcome of a command that runs. */
+.recipe-state-checking {
+  gap: 6px;
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.recipe-checking {
+  color: var(--color-accent);
+}
+
+.recipe-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.recipe-run-stopped {
+  border-color: var(--color-border-strong);
+}
+
+.recipe-run-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.recipe-run-error {
+  color: var(--color-text-muted);
+}
+
+/* A light that says a check runs: it breathes, unless motion is reduced. */
+.recipe-run-light {
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  animation: recipe-run-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes recipe-run-breathe {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recipe-run-light {
+    animation: none;
+  }
+}
+
+.recipe-outcome-running {
+  color: var(--color-accent);
+  font-weight: 500;
+}

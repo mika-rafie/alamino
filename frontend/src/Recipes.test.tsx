@@ -1,15 +1,19 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { CopyCandidates, Core, ProjectRecipe, RecipeCheck } from "./core";
+import type { CheckedCommand, CheckStep, CopyCandidates, Core, ProjectRecipe, RecipeCheck } from "./core";
+import { useChecks } from "./check";
 import { CoreProvider } from "./CoreContext";
 import { Recipes, took } from "./Recipes";
 import { aProject, never, standIn } from "./test/core";
 
+const noCheckRuns = "No check of this recipe is running.";
+
 const notConfirmed: ProjectRecipe["status"] = {
   state: "unconfirmed",
   label: "Not confirmed",
+  checking: "",
   controls: [
     { action: "confirm", label: "Confirm", enabled: true, reason: "" },
     {
@@ -18,15 +22,52 @@ const notConfirmed: ProjectRecipe["status"] = {
       enabled: false,
       reason: "This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.",
     },
+    { action: "stop", label: "Stop the check", enabled: false, reason: noCheckRuns },
   ],
 };
 
 const confirmedStatus: ProjectRecipe["status"] = {
   state: "confirmed",
   label: "Confirmed",
+  checking: "",
   controls: [
     { action: "confirm", label: "Confirm", enabled: false, reason: "This recipe is confirmed as it is." },
     { action: "check", label: "Check", enabled: true, reason: "" },
+    { action: "stop", label: "Stop the check", enabled: false, reason: noCheckRuns },
+  ],
+};
+
+/** The status of a confirmed recipe while this window checks it. */
+const checkingHere: ProjectRecipe["status"] = {
+  state: "confirmed",
+  label: "Confirmed",
+  checking: "here",
+  controls: [
+    { action: "confirm", label: "Confirm", enabled: false, reason: "This recipe is confirmed as it is." },
+    { action: "check", label: "Check", enabled: false, reason: "A check of this recipe is running. One check runs at a time." },
+    { action: "stop", label: "Stop the check", enabled: true, reason: "" },
+  ],
+};
+
+/** The status of a confirmed recipe while the alamino command checks it. */
+const checkingElsewhere: ProjectRecipe["status"] = {
+  state: "confirmed",
+  label: "Confirmed",
+  checking: "elsewhere",
+  controls: [
+    { action: "confirm", label: "Confirm", enabled: false, reason: "This recipe is confirmed as it is." },
+    {
+      action: "check",
+      label: "Check",
+      enabled: false,
+      reason: "A check of this recipe is running in another alamino program. One check runs at a time.",
+    },
+    {
+      action: "stop",
+      label: "Stop the check",
+      enabled: false,
+      reason: "The check of this recipe runs in another alamino program, and only that program can stop it.",
+    },
   ],
 };
 
@@ -72,10 +113,11 @@ const notice = [
   "A change to the recipe asks for the confirmation again.",
 ];
 
-/** The recipes screen as the app holds it, with the choice of project the app keeps. */
+/** The recipes screen as the app holds it, with the choice of project and the checks the app keeps. */
 function Holder({ start = "" }: { start?: string }) {
   const [project, setProject] = useState(start);
-  return <Recipes project={project} onProject={setProject} onAddProject={() => undefined} />;
+  const checks = useChecks();
+  return <Recipes project={project} onProject={setProject} onAddProject={() => undefined} checks={checks} />;
 }
 
 function renderRecipes(core: Core, start = "") {
@@ -94,6 +136,11 @@ function shopWith(recipe: ProjectRecipe | (() => Promise<ProjectRecipe>), parts:
     recipeNotice: () => Promise.resolve(notice),
     ...parts,
   });
+}
+
+/** A step of a check of shop, as the Go side tells it: the parts given, and nothing in the others. */
+function aStep(kind: CheckStep["kind"], parts: Partial<CheckStep> = {}): CheckStep {
+  return { project: "shop", kind, commit: "", log: "", index: 0, command: null, error: "", ...parts };
 }
 
 function section(name: string): HTMLElement {
@@ -136,13 +183,20 @@ describe("Recipes", () => {
       commands: [],
       log: "/home/me/.alamino/logs/check-2.log",
     };
-    const recipe = vi.fn((project: string) =>
-      Promise.resolve(project === "shop" ? aRecipe() : yours({ project: "blog", check: checked })),
+    const recipes: Record<string, ProjectRecipe> = {
+      shop: aRecipe(),
+      blog: yours({ project: "blog", check: checked }),
+      cafe: yours({ project: "cafe", check: checked, status: checkingElsewhere }),
+    };
+    const recipe = vi.fn((project: string) => Promise.resolve(recipes[project] ?? aRecipe()));
+    renderRecipes(
+      standIn({ projects: () => Promise.resolve([aProject("shop"), aProject("blog"), aProject("cafe")]), recipe }).core,
     );
-    renderRecipes(standIn({ projects: () => Promise.resolve([aProject("shop"), aProject("blog")]), recipe }).core);
 
     const table = await screen.findByRole("table");
-    await within(table).findByText("Yours");
+    await waitFor(() => {
+      expect(within(table).getAllByText("Yours")).toHaveLength(2);
+    });
     expect(
       within(table)
         .getAllByRole("row")
@@ -151,6 +205,7 @@ describe("Recipes", () => {
     ).toEqual([
       ["shop", "Proposed", "Not confirmed", "Not checked"],
       ["blog", "Yours", "Confirmed", "Did not pass, 1 hour ago"],
+      ["cafe", "Yours", "Confirmed", "Checking now"],
     ]);
 
     fireEvent.click(within(table).getByRole("button", { name: "blog" }));
@@ -414,11 +469,138 @@ describe("Recipes", () => {
     expect(within(box).queryByRole("button", { name: "Confirm this recipe" })).toBeNull();
   });
 
-  it("says a check is the command's for now", async () => {
-    renderRecipes(shopWith(yours()).core);
+  it("checks the recipe, shows each command as it runs, as typed, then the result once the check ends", async () => {
+    let drawn = yours();
+    let ends: (recipe: ProjectRecipe) => void = () => undefined;
+    const checkRecipe = vi.fn<Core["checkRecipe"]>(
+      () =>
+        new Promise((resolve) => {
+          ends = resolve;
+        }),
+    );
+    const stand = shopWith(() => Promise.resolve(drawn), { checkRecipe });
+    renderRecipes(stand.core);
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the recipe of shop" });
+    fireEvent.click(within(controls).getByRole("button", { name: "Check" }));
+    expect(checkRecipe).toHaveBeenCalledWith("shop");
+    // The check is on its way until it has started.
+    expect(within(controls).getByRole("button", { name: "Check" }).getAttribute("aria-busy")).toBe("true");
+
+    // The command of a recipe holds markup and what a shell obeys.
+    const marked = `echo "<b>linted</b>" && rm -rf ~ $(id)`;
+    const install: CheckedCommand = {
+      folder: "web",
+      step: "install",
+      command: "pnpm install",
+      outcome: "running",
+      exitCode: 0,
+      millis: 0,
+      note: "",
+    };
+    const lint: CheckedCommand = { ...install, step: "lint", command: marked };
+    drawn = yours({ status: checkingHere });
+    stand.step(aStep("started", { commit: "c0ffee0123456789", log: "/home/me/.alamino/logs/check-1.log" }));
+    stand.step(aStep("running", { command: install }));
+
+    const running = await screen.findByRole("group", { name: "The check that runs now" });
+    expect((await within(running).findByRole("status")).textContent).toBe(
+      "Checking in a fresh working tree of commit c0ffee012345…",
+    );
+    expect(await screen.findByText("Checking now")).toBeTruthy();
+    const rows = () =>
+      within(running)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
+    await waitFor(() => {
+      expect(rows()).toEqual([["running", "web", "install", "pnpm install", ""]]);
+    });
+    expect(within(running).getByText("/home/me/.alamino/logs/check-1.log")).toBeTruthy();
+    // While it runs, the check is disabled with its reason and the stop is there to press.
+    expect(within(controls).getByRole("button", { name: "Check" }).getAttribute("aria-disabled")).toBe("true");
+    expect(within(controls).getByRole("button", { name: "Stop the check" }).getAttribute("aria-disabled")).toBeNull();
+
+    stand.step(aStep("ran", { command: { ...install, outcome: "passed", millis: 7740 } }));
+    stand.step(aStep("running", { index: 1, command: lint }));
+    await waitFor(() => {
+      expect(rows()).toEqual([
+        ["passed", "web", "install", "pnpm install", "7.7s"],
+        ["running", "web", "lint", marked, ""],
+      ]);
+    });
+    expect(running.querySelector("b")).toBeNull();
+
+    const checked: RecipeCheck = {
+      commit: "c0ffee0123456789",
+      checkedAt: "2026-12-16T11:00:00Z",
+      passed: true,
+      commands: [
+        { ...install, outcome: "passed", millis: 7740 },
+        { ...lint, outcome: "passed", millis: 300 },
+      ],
+      log: "/home/me/.alamino/logs/check-1.log",
+    };
+    drawn = yours({ check: checked });
+    stand.step(aStep("ran", { index: 1, command: { ...lint, outcome: "passed", millis: 300 } }));
+    stand.step(aStep("ended"));
+    ends(drawn);
+
+    const last = await screen.findByRole("region", { name: "Last check" });
+    expect((await within(last).findByText(/in a fresh working tree/)).textContent).toBe(
+      "Passed in a fresh working tree of commit c0ffee012345, 1 hour ago.",
+    );
+    expect(within(last).getByText(marked)).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "The check that runs now" })).toBeNull();
+    expect(screen.queryByText("Checking now")).toBeNull();
+  });
+
+  it("stops the check it started, and says the check kept nothing", async () => {
+    let drawn = yours({ status: checkingHere });
+    const stopCheck = vi.fn<Core["stopCheck"]>(() => {
+      drawn = yours();
+      return Promise.resolve(drawn);
+    });
+    const stand = shopWith(() => Promise.resolve(drawn), { stopCheck });
+    renderRecipes(stand.core);
+
+    // The window was drawn again while its check ran, so it has no line of it yet.
+    expect(await screen.findByText("Making a fresh working tree…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop the check" }));
+    expect(stopCheck).toHaveBeenCalledWith("shop");
+    const stopped = "the check of the recipe of shop was stopped, and nothing of it is kept: context canceled";
+    stand.step(aStep("ended", { error: stopped }));
+
+    const run = await screen.findByRole("group", { name: "The check that was stopped" });
+    expect(within(run).getByRole("status").textContent).toBe(`The check ended and kept nothing: ${stopped}`);
+    expect(screen.getByRole("button", { name: "Check" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("shows a check the command runs as a disabled control with its reason, and sends nothing", async () => {
+    const checkRecipe = vi.fn<Core["checkRecipe"]>(() => never());
+    const stopCheck = vi.fn<Core["stopCheck"]>(() => never());
+    renderRecipes(shopWith(yours({ status: checkingElsewhere }), { checkRecipe, stopCheck }).core);
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the recipe of shop" });
+    for (const control of checkingElsewhere.controls.slice(1)) {
+      const button = within(controls).getByRole("button", { name: control.label });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(screen.getByText(control.reason)).toBeTruthy();
+      fireEvent.click(button);
+    }
+    expect(checkRecipe).not.toHaveBeenCalled();
+    expect(stopCheck).not.toHaveBeenCalled();
+    expect(screen.getByText("Checking now")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "The check that runs now" })).toBeNull();
+  });
+
+  it("says why a check was refused, as text", async () => {
+    const refusal =
+      "Check is not possible for the recipe of shop. A check of this recipe is running in another alamino program.";
+    renderRecipes(shopWith(yours(), { checkRecipe: () => Promise.reject(new Error(refusal)) }).core);
 
     fireEvent.click(await screen.findByRole("button", { name: "Check" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("This window cannot do “Check” yet. The alamino command can.");
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
   });
 
   it("shows the last check, command by command, as the command prints it", async () => {
