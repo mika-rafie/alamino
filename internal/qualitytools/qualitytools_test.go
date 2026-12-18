@@ -239,8 +239,8 @@ func fakePython(t *testing.T, dir, name, version string) string {
 func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 	toolstest.Python(t)
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
-	// The cache folders of the person are a folder of the test, which must
-	// stay empty.
+	// The home of the person is a folder of the test, where nothing of the
+	// tools may be written: no cache, no configuration, no grammar.
 	person := t.TempDir()
 	t.Setenv("HOME", person)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(person, ".cache"))
@@ -276,8 +276,8 @@ func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 			t.Errorf("the grammar %s is not in the home: %q, %v", g, content, err)
 		}
 	}
-	if left := filesUnder(t, person); len(left) > 0 {
-		t.Errorf("a setup wrote outside the home: %q", left)
+	if left := toolFilesUnder(t, person); len(left) > 0 {
+		t.Errorf("a setup wrote in the home of the person: %q\n%s", left, log.String())
 	}
 
 	// The tools run from what was written out.
@@ -389,6 +389,30 @@ func runTool(home *paths.Paths, tool string, args ...string) (string, error) {
 	cmd := exec.Command(python, append([]string{"-I", filepath.Join(home.ToolsSource(), "run.py"), tool}, args...)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// personalPlaces are where a program keeps its caches and its settings in
+// the home of a person, on each system.
+var personalPlaces = []string{".cache", ".config", ".local", ".pip", "Library", "AppData"}
+
+// toolFilesUnder lists what is under the places of a home where a cache or
+// a setting of pip, Python or tree-sitter would go, and anywhere in it that
+// names one of them. A CI runner can have programs of its own that write
+// elsewhere under a home they are started in, such as the proxies of
+// rustup, and those are not the tools'.
+func toolFilesUnder(t *testing.T, home string) []string {
+	t.Helper()
+	var found []string
+	for _, name := range filesUnder(t, home) {
+		rel, _ := filepath.Rel(home, name)
+		top, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		lower := strings.ToLower(rel)
+		if slices.Contains(personalPlaces, top) || strings.Contains(lower, "pip") || strings.Contains(lower, "python") ||
+			strings.Contains(lower, "tree-sitter") || strings.Contains(lower, "tree_sitter") {
+			found = append(found, name)
+		}
+	}
+	return found
 }
 
 func filesUnder(t *testing.T, dir string) []string {
