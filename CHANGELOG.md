@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.3.0](https://github.com/mika-rafie/alamino/compare/v2.2.0...v2.3.0) (2026-12-18)
+
+
+### Features
+
+* **bridge:** let the window capture the sessions of agents and list them ([74be423](https://github.com/mika-rafie/alamino/commit/74be423475e1434d0a2fb52e2799d66683e3266e))
+* **frontend:** look at the sessions of agents and add the sessions screen ([48de9fa](https://github.com/mika-rafie/alamino/commit/48de9faded9776e60da40264244f158b7c39844f))
+* look at the sessions of agents and list them in the window ([13fb474](https://github.com/mika-rafie/alamino/commit/13fb4742dc9187e5bfe22062d198da73d510fba3))
+
+
+### Bug Fixes
+
+* **frontend:** line up each row of the agents' work on its text ([ed557f3](https://github.com/mika-rafie/alamino/commit/ed557f3c5036d736aeb422274546d17fd11fcabd))
+
 ## [2.2.0](https://github.com/mika-rafie/alamino/compare/v2.1.0...v2.2.0) (2026-12-18)
 
 
