@@ -41,6 +41,9 @@ const (
 	// Skipped is a command that was not run: an install of its folder failed,
 	// or the check was stopped before it.
 	Skipped Outcome = "skipped"
+	// Running is a command that has started and not ended. A command is told
+	// so while a check runs, and is never kept so.
+	Running Outcome = "running"
 )
 
 // Command is one command of a recipe as it ran. What it printed is in the
@@ -72,6 +75,9 @@ type Options struct {
 	// Log receives what the commands print, each after a line that names
 	// it. It is where their output goes, and nowhere else.
 	Log io.Writer
+	// Running, when it is set, is told each command just before it starts,
+	// with the outcome Running. A command that is not run is not told.
+	Running func(Command)
 	// Ran, when it is set, is told each command once it has run, or once it
 	// is known that it will not, in the order they are returned.
 	Ran func(Command)
@@ -185,6 +191,11 @@ func Run(ctx context.Context, tree string, r recipe.Recipe, opts Options) ([]Com
 		case at.installFailed:
 			done.Note = "an install of this folder did not pass"
 		default:
+			if opts.Running != nil {
+				starting := done
+				starting.Outcome = Running
+				opts.Running(starting)
+			}
 			done = run(ctx, at.dir, done, opts)
 			if step == lang.StepInstall && done.Outcome != Passed {
 				at.installFailed = true

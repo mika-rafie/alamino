@@ -30,6 +30,11 @@ const instanceID = "io.github.mika-rafie.alamino.app"
 // for this name.
 const ChangedEvent = "alamino:changed"
 
+// CheckEvent is the event the page is sent for each step of a check of a
+// recipe the window started, carrying a bridge.CheckStep, so the page shows
+// each command as it runs. frontend/src/core.ts listens for this name.
+const CheckEvent = "alamino:check"
+
 // Options are what a program gives to get the window.
 type Options struct {
 	// Assets is the built frontend, with index.html at its root.
@@ -103,7 +108,8 @@ func (a *App) watch() {
 }
 
 // shutDown stops the watch of the database and closes the core, once, when
-// the app is about to end.
+// the app is about to end. Closing the core stops a check the window started
+// and waits until its working tree is gone, as stopping the command does.
 func (a *App) shutDown() {
 	a.closeOnce.Do(func() {
 		if a.stopWatching != nil {
@@ -221,6 +227,7 @@ func New(opts Options) (*App, error) {
 	}
 	service := bridge.New(bridge.Options{
 		OpenURL: openURL, ChooseFolder: desktop.chooseFolder, Log: log, Core: desktop.core, Unavailable: unavailable,
+		Checking: func(step bridge.CheckStep) { desktop.app.Event.Emit(CheckEvent, step) },
 	})
 	desktop.app.RegisterService(application.NewService(service))
 

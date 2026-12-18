@@ -433,6 +433,11 @@ func printRecipeAndControls(out io.Writer, r core.ProjectRecipe) error {
 		fmt.Fprintf(out, "What the commands printed is in %s, until the next check.\n", printable(check.Log))
 	}
 	return printControls(out, r.Status.Controls, func(action status.Action) string {
+		// A check is stopped by the program that runs it, and Ctrl-C stops
+		// the one this command runs.
+		if action == status.StopCheck {
+			return "Ctrl-C where alamino recipe check runs"
+		}
 		return fmt.Sprintf("alamino recipe %s --project %s", action, r.Project)
 	})
 }

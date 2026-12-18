@@ -2,6 +2,8 @@ package filelock
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,15 +85,107 @@ func TestALockEndsWithTheProgramThatHeldIt(t *testing.T) {
 	if _, taken, err := TryLock(path); err != nil || taken {
 		t.Fatalf("a lock another program holds: %v, %v, want it not taken", taken, err)
 	}
+	if held, err := Held(path); err != nil || !held {
+		t.Fatalf("Held of a lock another program holds: %v, %v, want it held", held, err)
+	}
 
 	if err := holder.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	holder.Wait()
 	killed = true
+	if held, err := Held(path); err != nil || held {
+		t.Fatalf("Held of a lock whose holder was killed: %v, %v, want it free", held, err)
+	}
 	lock, taken, err := TryLock(path)
 	if err != nil || !taken {
 		t.Fatalf("a lock whose holder was killed: %v, %v, want it taken", taken, err)
 	}
 	lock.Unlock()
+}
+
+// A look at a lock takes it from nobody: it sees the holder, and two looks
+// do not see each other.
+func TestALockIsSeenHeldWithoutBeingTaken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "check.running")
+	if held, err := Held(path); err != nil || held {
+		t.Fatalf("Held of a lock that was never made: %v, %v, want it free", held, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a look made the file of the lock: %v", err)
+	}
+
+	lock, taken, err := TryLock(path)
+	if err != nil || !taken {
+		t.Fatalf("TryLock: %v, %v", taken, err)
+	}
+	for range 2 {
+		if held, err := Held(path); err != nil || !held {
+			t.Fatalf("Held of a lock that is held: %v, %v, want it held", held, err)
+		}
+	}
+	// The looks left the holder its lock.
+	if _, taken, err := TryLock(path); err != nil || taken {
+		t.Fatalf("a second lock after the looks: %v, %v, want it not taken", taken, err)
+	}
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := Held(path); err != nil || held {
+		t.Fatalf("Held of a lock that was given back: %v, %v, want it free", held, err)
+	}
+	// A look gives back what it took, so the lock is there to take.
+	again, taken, err := TryLock(path)
+	if err != nil || !taken {
+		t.Fatalf("a lock after a look: %v, %v, want it taken", taken, err)
+	}
+	again.Unlock()
+}
+
+func TestAWaitTakesTheLockOnceItIsGivenBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "check.running")
+	first, taken, err := TryLock(path)
+	if err != nil || !taken {
+		t.Fatalf("TryLock: %v, %v", taken, err)
+	}
+
+	got := make(chan error, 1)
+	go func() {
+		lock, err := Wait(context.Background(), path)
+		if err == nil {
+			err = lock.Unlock()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("Wait ended with %v while the lock was held", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := first.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait did not take a lock that was given back")
+	}
+}
+
+func TestAWaitEndsWithItsContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "check.running")
+	held, taken, err := TryLock(path)
+	if err != nil || !taken {
+		t.Fatalf("TryLock: %v, %v", taken, err)
+	}
+	defer held.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if lock, err := Wait(ctx, path); !errors.Is(err, context.DeadlineExceeded) || lock != nil {
+		t.Fatalf("Wait for a lock that stays held gave %v, %v, want the end of its context", lock, err)
+	}
 }

@@ -74,8 +74,17 @@ func (p *Paths) CheckDir(projectID string) string {
 }
 
 // CheckLock is the file a check of one project holds a lock on while it runs.
+// Only a check takes it, so a check that finds it held knows that another one
+// runs.
 func (p *Paths) CheckLock(projectID string) string {
 	return filepath.Join(p.root, "checks", projectID+".lock")
+}
+
+// CheckRunning is the file a check of one project also holds a lock on while
+// it runs, for a program to look at. A look holds a share of it for a moment,
+// which would turn a check away from CheckLock, so the two are apart.
+func (p *Paths) CheckRunning(projectID string) string {
+	return filepath.Join(p.root, "checks", projectID+".running")
 }
 
 // CheckLog is what the commands of the last check of one project's recipe

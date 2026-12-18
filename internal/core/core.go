@@ -7,7 +7,9 @@ package core
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agentsession"
@@ -26,6 +28,16 @@ type Core struct {
 	// agents keep them.
 	readers  []agentsession.Reader
 	sessions agentsession.Options
+
+	// checking guards checks and closing.
+	checking sync.Mutex
+	// checks is the checks of a recipe this program runs, by the id of the
+	// project.
+	checks map[int64]*runningCheck
+	// closing says the core is closing, so no check starts.
+	closing bool
+	// checksRunning counts the checks of this program that have not ended.
+	checksRunning sync.WaitGroup
 }
 
 // Open makes the folders of the app's home, opens the database and brings
@@ -44,6 +56,7 @@ func Open(home *paths.Paths) (*Core, error) {
 		// Where the agents keep their sessions is settled once, here, from
 		// the environment the program was started in.
 		sessions: agentsession.Options{Homes: runenv.CaptureTranscriptHomes()},
+		checks:   map[int64]*runningCheck{},
 	}, nil
 }
 
@@ -52,15 +65,56 @@ func Open(home *paths.Paths) (*Core, error) {
 const changeCheck = 500 * time.Millisecond
 
 // WatchChanges calls changed soon after anything is written to the database,
-// by this program or by the other one, and returns when ctx ends. The window
-// reads again what it shows when it is told, so a task added on the command
-// line appears there without a restart.
+// by this program or by the other one, and soon after a check of a recipe
+// starts or ends in either, and returns when ctx ends. The window reads again
+// what it shows when it is told, so a task added on the command line appears
+// there without a restart, and so does a check started there. changed is
+// called once at a time.
 func (c *Core) WatchChanges(ctx context.Context, changed func()) error {
-	return c.db.Watch(ctx, changeCheck, changed)
+	var once sync.Mutex
+	tell := func() {
+		once.Lock()
+		defer once.Unlock()
+		changed()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	checks := make(chan struct{})
+	go func() {
+		defer close(checks)
+		c.watchChecks(ctx, changeCheck, tell)
+	}()
+	err := c.db.Watch(ctx, changeCheck, tell)
+	cancel()
+	<-checks
+	return err
 }
 
-// Close closes the database.
+// watchChecks calls changed soon after a check of a recipe starts or ends,
+// in this program or the other one, until ctx ends. A check writes nothing
+// before it ends, and a stopped one nothing at all, so the lock it holds
+// while it runs is what tells of it.
+func (c *Core) watchChecks(ctx context.Context, every time.Duration, changed func()) {
+	last := c.checksRunningNow()
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if now := c.checksRunningNow(); !maps.Equal(now, last) {
+			last = now
+			changed()
+		}
+	}
+}
+
+// Close stops the checks this program runs, waits until their working trees
+// are gone, and closes the database.
 func (c *Core) Close() error {
+	c.stopChecks()
 	return c.db.Close()
 }
 

@@ -56,7 +56,8 @@ You can
   Confirm  alamino recipe confirm --project shop
 
 You cannot
-  Check  This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+  Check           This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+  Stop the check  No check of this recipe is running.
 `
 
 // shopFolders is the proposed recipe of the shop, under its first lines.
@@ -436,7 +437,8 @@ You can
   Check  alamino recipe check --project shop
 
 You cannot
-  Confirm  This recipe is confirmed as it is.
+  Confirm         This recipe is confirmed as it is.
+  Stop the check  No check of this recipe is running.
 `
 	want = "Confirmed the recipe of shop.\n\nshop: your recipe, last changed WHEN.\nConfirmed WHEN.\n" + recipeText + confirmedControls
 	if got := checkSettled(ok(t, "recipe", "confirm", "--project", "shop", found[1])); got != want {

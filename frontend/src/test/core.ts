@@ -3,6 +3,7 @@ import type {
   About,
   Board,
   Capture,
+  CheckStep,
   CopyCandidates,
   Core,
   Plan,
@@ -23,6 +24,8 @@ export interface StandIn {
   core: Core;
   /** Sends the event the Go side sends when the data changed. */
   change(): void;
+  /** Sends a step of a check, as the Go side does while a check this window started runs, and a change as it starts and ends. */
+  step(step: CheckStep): void;
   /** How many listeners of that event are there now. */
   listeners(): number;
 }
@@ -34,8 +37,9 @@ export interface StandIn {
  * As the real one does, a write that succeeds tells the listeners of a change
  * at once.
  */
-export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
+export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {}): StandIn {
   const listening = new Set<() => void>();
+  const following = new Set<(step: CheckStep) => void>();
   const change = () => {
     for (const listener of listening) {
       listener();
@@ -48,7 +52,7 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
         change();
         return value;
       });
-  const given: Omit<Core, "onChange"> = {
+  const given: Omit<Core, "onChange" | "onCheck"> = {
     about: () => never<About>(),
     board: () => never<Board>(),
     projects: () => never<Project[]>(),
@@ -79,6 +83,8 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     resetRecipe: () => never<ProjectRecipe>(),
     copyCandidates: () => never<CopyCandidates>(),
     confirmRecipe: () => never<ProjectRecipe>(),
+    checkRecipe: () => never<ProjectRecipe>(),
+    stopCheck: () => never<ProjectRecipe>(),
     openExternal: () => Promise.resolve(),
     reportViolation: () => Promise.resolve(),
     ...parts,
@@ -102,6 +108,12 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     setRecipeCopy: written(given.setRecipeCopy),
     resetRecipe: written(given.resetRecipe),
     confirmRecipe: written(given.confirmRecipe),
+    checkRecipe: written(given.checkRecipe),
+    stopCheck: written(given.stopCheck),
+    onCheck: (listener) => {
+      following.add(listener);
+      return () => following.delete(listener);
+    },
     onChange: (listener) => {
       const own = () => {
         listener();
@@ -110,7 +122,16 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
       return () => listening.delete(own);
     },
   };
-  return { core, change, listeners: () => listening.size };
+  // As the real one does, a check that starts or ends is a change too.
+  const step = (told: CheckStep) => {
+    for (const listener of following) {
+      listener(told);
+    }
+    if (told.kind === "started" || told.kind === "ended") {
+      change();
+    }
+  };
+  return { core, change, step, listeners: () => listening.size };
 }
 
 /**

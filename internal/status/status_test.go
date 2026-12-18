@@ -150,28 +150,50 @@ func TestARecipeIsCheckedOnlyAsAPersonConfirmedIt(t *testing.T) {
 		unconfirmed = "This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."
 		confirmed   = "This recipe is confirmed as it is."
 		empty       = "This recipe has no command to run and no file to copy."
+		running     = "A check of this recipe is running. One check runs at a time."
+		elsewhere   = "A check of this recipe is running in another alamino program. One check runs at a time."
+		none        = "No check of this recipe is running."
+		notHere     = "The check of this recipe runs in another alamino program, and only that program can stop it."
 	)
 	for name, tc := range map[string]struct {
-		facts          RecipeFacts
-		state          RecipeState
-		label          string
-		confirm, check string
+		facts                RecipeFacts
+		state                RecipeState
+		label                string
+		confirm, check, stop string
 	}{
-		"a recipe nobody confirmed":        {RecipeFacts{}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed},
-		"an empty recipe nobody confirmed": {RecipeFacts{Empty: true}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed},
-		"a confirmed recipe":               {RecipeFacts{Confirmed: true}, RecipeConfirmed, "Confirmed", confirmed, ""},
-		"a confirmed recipe with nothing":  {RecipeFacts{Confirmed: true, Empty: true}, RecipeConfirmed, "Confirmed", confirmed, empty},
+		"a recipe nobody confirmed":        {RecipeFacts{}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed, none},
+		"an empty recipe nobody confirmed": {RecipeFacts{Empty: true}, RecipeUnconfirmed, "Not confirmed", "", unconfirmed, none},
+		"a confirmed recipe":               {RecipeFacts{Confirmed: true}, RecipeConfirmed, "Confirmed", confirmed, "", none},
+		"a confirmed recipe with nothing":  {RecipeFacts{Confirmed: true, Empty: true}, RecipeConfirmed, "Confirmed", confirmed, empty, none},
+		"a recipe this program checks": {
+			RecipeFacts{Confirmed: true, Checking: CheckingHere}, RecipeConfirmed, "Confirmed", confirmed, running, "",
+		},
+		"a recipe another program checks": {
+			RecipeFacts{Confirmed: true, Checking: CheckingElsewhere}, RecipeConfirmed, "Confirmed", confirmed, elsewhere, notHere,
+		},
+		// A recipe changed while it is checked asks for the confirmation
+		// again, and the check that runs is still the one to wait for.
+		"a recipe changed while this program checks it": {
+			RecipeFacts{Checking: CheckingHere}, RecipeUnconfirmed, "Not confirmed", "", running, "",
+		},
+		"a recipe changed while another program checks it": {
+			RecipeFacts{Checking: CheckingElsewhere}, RecipeUnconfirmed, "Not confirmed", "", elsewhere, notHere,
+		},
 	} {
 		got := OfRecipe(tc.facts)
-		if got.State != tc.state || got.Label != tc.label {
-			t.Errorf("%s: %+v, want the state %q called %q", name, got, tc.state, tc.label)
+		if got.State != tc.state || got.Label != tc.label || got.Checking != tc.facts.Checking {
+			t.Errorf("%s: %+v, want the state %q called %q, checking %q", name, got, tc.state, tc.label, tc.facts.Checking)
 		}
 		// The same controls in the same order for every recipe, so a screen
 		// that draws them never moves one.
-		if len(got.Controls) != 2 || got.Controls[0].Action != ConfirmRecipe || got.Controls[1].Action != CheckRecipe {
-			t.Fatalf("%s: the controls are %+v, want confirm then check", name, got.Controls)
+		var actions []Action
+		for _, c := range got.Controls {
+			actions = append(actions, c.Action)
 		}
-		for action, reason := range map[Action]string{ConfirmRecipe: tc.confirm, CheckRecipe: tc.check} {
+		if !slices.Equal(actions, []Action{ConfirmRecipe, CheckRecipe, StopCheck}) {
+			t.Fatalf("%s: the controls are %+v, want confirm, check then stop", name, got.Controls)
+		}
+		for action, reason := range map[Action]string{ConfirmRecipe: tc.confirm, CheckRecipe: tc.check, StopCheck: tc.stop} {
 			c, known := got.Control(action)
 			if !known || c.Label == "" || c.Reason != reason || c.Enabled != (reason == "") {
 				t.Errorf("%s: %s is %+v, want enabled=%v because %q", name, action, c, reason == "", reason)
@@ -182,8 +204,9 @@ func TestARecipeIsCheckedOnlyAsAPersonConfirmedIt(t *testing.T) {
 		}
 	}
 	if text, err := json.Marshal(OfRecipe(RecipeFacts{})); err != nil || string(text) !=
-		`{"state":"unconfirmed","label":"Not confirmed","controls":[{"action":"confirm","label":"Confirm","enabled":true,"reason":""},`+
-			`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."}]}` {
+		`{"state":"unconfirmed","label":"Not confirmed","checking":"","controls":[{"action":"confirm","label":"Confirm","enabled":true,"reason":""},`+
+			`{"action":"check","label":"Check","enabled":false,"reason":"This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."},`+
+			`{"action":"stop","label":"Stop the check","enabled":false,"reason":"No check of this recipe is running."}]}` {
 		t.Errorf("a status is written as %s (err %v)", text, err)
 	}
 }
