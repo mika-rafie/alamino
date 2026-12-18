@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import { useCapture } from "./capture";
+import { useChecks } from "./check";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
 import { PlanItemPanel } from "./PlanItemPanel";
@@ -39,6 +40,8 @@ export function App() {
   const opener = useRef<HTMLElement | null>(null);
   // The window looks at the sessions of the agents on its own, whichever screen is shown.
   const capturing = useCapture();
+  // The checks the window starts are followed whichever screen is shown.
+  const checks = useChecks();
 
   const open = (what: NonNullable<Opened>) => {
     if (opened === null && document.activeElement instanceof HTMLElement) {
@@ -131,7 +134,9 @@ export function App() {
           {screen === "sessions" && (
             <Sessions project={project} onProject={setProject} capturing={capturing} onAddProject={toProjects} />
           )}
-          {screen === "recipes" && <Recipes project={project} onProject={setProject} onAddProject={toProjects} />}
+          {screen === "recipes" && (
+            <Recipes project={project} onProject={setProject} onAddProject={toProjects} checks={checks} />
+          )}
           {screen === "projects" && (
             <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />
           )}

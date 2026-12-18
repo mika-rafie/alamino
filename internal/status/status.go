@@ -193,6 +193,8 @@ const (
 	ConfirmRecipe Action = "confirm"
 	// CheckRecipe tries the recipe in a fresh working tree.
 	CheckRecipe Action = "check"
+	// StopCheck stops the check of the recipe that this program runs.
+	StopCheck Action = "stop"
 )
 
 // RecipeState is where the setup recipe of a project stands.
@@ -207,12 +209,32 @@ const (
 	RecipeConfirmed RecipeState = "confirmed"
 )
 
-// RecipeFacts is what the app has recorded about the recipe of a project.
+// Checking says whether a check of the recipe of a project is running now,
+// and which program runs it. One check of a project runs at a time, in
+// either program.
+type Checking string
+
+const (
+	// NotChecking is a recipe no program is checking.
+	NotChecking Checking = ""
+	// CheckingHere is a recipe this program is checking, so this program can
+	// stop the check.
+	CheckingHere Checking = "here"
+	// CheckingElsewhere is a recipe another program is checking: the alamino
+	// command in a terminal, or the app.
+	CheckingElsewhere Checking = "elsewhere"
+)
+
+// RecipeFacts is what the app has recorded about the recipe of a project,
+// and whether a check of it runs now.
 type RecipeFacts struct {
 	// Confirmed says a person confirmed the recipe as it is now.
 	Confirmed bool
 	// Empty says the recipe has no command and no file to copy.
 	Empty bool
+	// Checking says whether a check of the recipe runs now, and where. It is
+	// seen from the lock a running check holds, and never stored.
+	Checking Checking
 }
 
 // RecipeStatus is where a recipe stands and what can be done with it.
@@ -220,6 +242,8 @@ type RecipeStatus struct {
 	State RecipeState `json:"state"`
 	// Label is what the state is called.
 	Label string `json:"label"`
+	// Checking says whether a check of the recipe runs now, and where.
+	Checking Checking `json:"checking"`
 	// Controls is every action there is, in the same order for every
 	// recipe, each enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
@@ -230,21 +254,36 @@ type RecipeStatus struct {
 // The commands of a recipe are run by a shell, and its files can hold
 // secrets. So a recipe is run only as a person confirmed it, and a change
 // to it asks for the confirmation again.
+//
+// One check of a project runs at a time, because each makes its working
+// tree in the same place. A check is stopped by the program that runs it,
+// the only one that holds what it started.
 func OfRecipe(f RecipeFacts) RecipeStatus {
 	confirm := Control{Action: ConfirmRecipe, Label: "Confirm", Enabled: true}
 	check := Control{Action: CheckRecipe, Label: "Check", Enabled: true}
-	status := RecipeStatus{State: RecipeUnconfirmed, Label: "Not confirmed"}
+	stop := Control{Action: StopCheck, Label: "Stop the check", Enabled: true}
+	status := RecipeStatus{State: RecipeUnconfirmed, Label: "Not confirmed", Checking: f.Checking}
 	switch {
+	case f.Checking == CheckingHere:
+		check.Enabled, check.Reason = false, "A check of this recipe is running. One check runs at a time."
+	case f.Checking == CheckingElsewhere:
+		check.Enabled, check.Reason = false, "A check of this recipe is running in another alamino program. One check runs at a time."
 	case !f.Confirmed:
 		check.Enabled, check.Reason = false, "This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first."
 	case f.Empty:
 		check.Enabled, check.Reason = false, "This recipe has no command to run and no file to copy."
 	}
+	switch f.Checking {
+	case NotChecking:
+		stop.Enabled, stop.Reason = false, "No check of this recipe is running."
+	case CheckingElsewhere:
+		stop.Enabled, stop.Reason = false, "The check of this recipe runs in another alamino program, and only that program can stop it."
+	}
 	if f.Confirmed {
 		status.State, status.Label = RecipeConfirmed, "Confirmed"
 		confirm.Enabled, confirm.Reason = false, "This recipe is confirmed as it is."
 	}
-	status.Controls = []Control{confirm, check}
+	status.Controls = []Control{confirm, check, stop}
 	return status
 }
 

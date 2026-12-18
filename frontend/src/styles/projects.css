@@ -274,6 +274,14 @@
   font-size: var(--font-size-small);
 }
 
+/* The unit "." is the top of the repository, which a dot alone does not say. */
+.survey-path-note {
+  margin-left: var(--space-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-family);
+  font-size: var(--font-size-small);
+}
+
 .survey-item-row .survey-detail {
   flex: none;
 }

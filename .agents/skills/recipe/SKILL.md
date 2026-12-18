@@ -20,14 +20,14 @@ A person confirms it as it was shown, and only then can it be checked: tried in 
 - `internal/recipe/propose.go`: `Propose`, from a survey and the files of the commit it was read from.
 - `internal/recipe/workflow.go`: `runLines`, the plain commands the workflows run and the folder each runs in.
 - `internal/core/recipe.go`: `Recipe`, `ProposedRecipe`, `SetRecipe`, `EditRecipe`, `ResetRecipe`, `ConfirmRecipe`, `RecipeNotice`, `CopyCandidates` and `ReadRecipe`.
-- `internal/core/check.go`: `CheckRecipe`, which takes the lock, makes the tree, copies, runs and keeps what came of it.
-- `internal/status/status.go`: `OfRecipe`, whether a recipe can be confirmed or checked, and why not.
+- `internal/core/check.go`: `CheckRecipe`, which takes the locks, makes the tree, copies, runs and keeps what came of it, `StopCheck`, and `checkingOf`, whether a check runs now and in which program.
+- `internal/status/status.go`: `OfRecipe`, whether a recipe can be confirmed, checked or its check stopped, and why not.
 - `internal/setup`: `Copy` and `Run`, the one package that runs a line with a shell (`shell_unix.go`, `shell_windows.go`).
 - `internal/clone/worktree.go`: `Head`, `AddWorktree`, `RemoveWorktree` and `SetExcluded`.
-- `internal/filelock`: the lock that lets one check of a project run at a time, across the two programs.
+- `internal/filelock`: the lock that lets one check of a project run at a time, across the two programs, and `Held`, a look at a lock that takes it from nobody.
 - `internal/db/setup.go`: the `project_setup` table, one row for a project whose recipe a person changed or confirmed, with when it was confirmed and its last check.
 - `internal/cli/recipe.go`: `alamino recipe show`, `set`, `reset`, `files`, `confirm` and `check`.
-- `internal/bridge/bridge.go` and `frontend/src/Recipes.tsx`: the Recipes screen of the window, which reads and changes a recipe through the same functions of `internal/core`, one change at a time, and confirms it by the fingerprint of the recipe it drew.
+- `internal/bridge/bridge.go` and `frontend/src/Recipes.tsx`: the Recipes screen of the window, which reads and changes a recipe through the same functions of `internal/core`, one change at a time, confirms it by the fingerprint of the recipe it drew, and checks it with one line per command as it runs (`frontend/src/check.ts`).
 
 ## Invariants
 
@@ -45,13 +45,18 @@ A person confirms it as it was shown, and only then can it be checked: tried in 
   A tree a killed check left is removed by the next check, once the lock is held.
   The tree is removed however the check ends, with a context that is not cancelled.
   Regression: `TestACheckTriesTheConfirmedRecipeInAFreshTreeAndLeavesNothing`, `TestOneCheckOfAProjectRunsAtATime`, `TestACheckLeftBehindIsClearedByTheNext`, `TestAStoppedCheckKeepsNothingAndLeavesNothing`.
+- Whether a check runs is a fact of the status (`RecipeFacts.Checking`), derived each time and never stored: here, from the checks this core runs, or elsewhere, from a second lock a check holds (`paths.CheckRunning`), looked at with `filelock.Held`.
+  A look holds a share of that lock for a moment, which would turn a check's `TryLock` away, so a check takes `CheckLock` first, refusing when it is held, and then `CheckRunning` with `filelock.Wait`; nothing ever looks at `CheckLock`.
+  While a check runs the check control is disabled with its reason, and the stop control is enabled only in the program that runs it, because only that program holds what the check started; a check that loses the race for `CheckLock` is refused with the reason the status gives then.
+  `Close` stops every check of the core and waits until its tree is gone, so the app quitting mid-check leaves nothing, and `WatchChanges` tells of a check that starts or ends in either program, which writes nothing until it ends.
+  Regression: `TestACheckOfTheOtherProgramIsSeenAndNotStoppedHere`, `TestACheckIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsItsCheckAndLeavesNothing`, `TestTheWatchTellsWhenACheckStartsAndEnds`, `TestACheckOfTheCommandShowsInTheWindow`, `TestALockIsSeenHeldWithoutBeingTaken`.
 - The files to copy are listed in the clone's exclude file before they are copied (`SetExcluded`), so no working tree of the clone sees them as new.
   `setup.Copy` reads each through a link to its file, writes it through `os.Root` so a link in the tree cannot lead the copy out, readable by its owner only, and refuses a path the tree holds already, which is a file git tracks.
   Their contents never reach the database.
   Regression: `TestCopiedFilesAreTheCheckoutsReadableByTheirOwnerOnly`, `TestACopyInThePlaceOfAFileOfTheTreeIsRefused`, `TestACopyThatLeadsOutOfTheTreeIsRefused`, `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
 - `setup.Run` runs the installs of every folder, then the tests and lints of each folder whose installs passed, each command with `shellenv.ConfigureShellCommand` and `RunShellCommand`, so its whole process tree goes with it, under a time limit (`DefaultTimeout`), with nothing on its input.
   A folder that is missing, not a folder, or led out of the tree by a link runs nothing.
-  What a command prints goes to the log the core opens (`paths.CheckLog`, owner-only, written anew by each check) and nowhere else; the stored check holds per command its outcome, exit code, time and a note in the program's own words.
+  What a command prints goes to the log the core opens (`paths.CheckLog`, owner-only, written anew by each check) and nowhere else; the stored check holds per command its outcome, exit code, time and a note in the program's own words, and the window is told the same of each command as it starts and ends (`TestTheWindowChecksTheRecipeAndIsToldEachCommand`).
   A check that was stopped, or whose recipe changed while it ran, keeps nothing (`SetProjectCheck` stores only for the confirmed recipe it ran).
   Regression: `TestTheInstallsRunFirstThenTheTestsAndLintsOfEachFolder`, `TestAFolderWhoseInstallDidNotPassIsNotTested`, `TestAFolderThatIsNotOneOfTheTreeRunsNothing`, `TestACommandThatRunsTooLongIsStopped`, `TestARecipeChangedDuringItsCheckKeepsNoCheck`.
 - A project whose recipe nobody changed has no row.

@@ -196,6 +196,12 @@ func (c *Core) ConfirmRecipe(ctx context.Context, project, shown string) (Projec
 	return c.recipeOf(ctx, row)
 }
 
+// recipeStatus is the status of a recipe from what is recorded of it and
+// whether a check of it runs now.
+func recipeStatus(r recipe.Recipe, confirmed bool, checking status.Checking) status.RecipeStatus {
+	return status.OfRecipe(status.RecipeFacts{Confirmed: confirmed, Empty: r.Empty(), Checking: checking})
+}
+
 // recipeAllows returns the refusal of an action on a recipe whose control is
 // disabled, and nil for one that can be done.
 func recipeAllows(r ProjectRecipe, action status.Action) error {
@@ -348,7 +354,7 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	if !ok {
 		return nil, nil
 	}
-	view := recipeView(row, read, !setup.ConfirmedAt.IsZero())
+	view := c.recipeView(row, read, !setup.ConfirmedAt.IsZero())
 	view.UpdatedAt = moment(setup.UpdatedAt)
 	view.ConfirmedAt = moment(setup.ConfirmedAt)
 	view.Check = c.checkOf(row.ID, setup.Check, setup.CheckedAt)
@@ -373,7 +379,7 @@ func (c *Core) proposedRecipe(ctx context.Context, row db.Project) (ProjectRecip
 	if err != nil {
 		return ProjectRecipe{}, fmt.Errorf("the recipe proposed for %s: %w", row.Name, err)
 	}
-	view := recipeView(row, proposed, false)
+	view := c.recipeView(row, proposed, false)
 	view.Proposed = true
 	view.Commit = read.Commit
 	return view, nil
@@ -403,10 +409,10 @@ func (c *Core) storeRecipe(ctx context.Context, row db.Project, r recipe.Recipe)
 	return *stored, nil
 }
 
-func recipeView(row db.Project, r recipe.Recipe, confirmed bool) ProjectRecipe {
+func (c *Core) recipeView(row db.Project, r recipe.Recipe, confirmed bool) ProjectRecipe {
 	view := ProjectRecipe{
 		Project: row.Name, Recipe: r, NotInCheckout: []string{}, Fingerprint: recipe.Fingerprint(r),
-		Status: status.OfRecipe(status.RecipeFacts{Confirmed: confirmed, Empty: r.Empty()}),
+		Status: recipeStatus(r, confirmed, c.checkingOf(row.ID)),
 	}
 	for _, file := range r.Copy {
 		if !isFile(row.Checkout, file) {

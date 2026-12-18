@@ -23,6 +23,7 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"ChecksDir":        p.ChecksDir(),
 		"CheckDir":         p.CheckDir("project1"),
 		"CheckLock":        p.CheckLock("project1"),
+		"CheckRunning":     p.CheckRunning("project1"),
 		"CheckLog":         p.CheckLog("project1"),
 		"ToolsDir":         p.ToolsDir(),
 		"ToolsEnvironment": p.ToolsEnvironment(),

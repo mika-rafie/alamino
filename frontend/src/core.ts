@@ -96,6 +96,29 @@ export type RecipeFolder = Listed<recipeModels.Folder>;
 export type RecipeCheck = Listed<models.RecipeCheck>;
 /** One command of a check as it ran. What it printed is in the log only. */
 export type CheckedCommand = Listed<setupModels.Command>;
+/**
+ * One step of a check of a recipe that this window started, told by the Go
+ * side as it happens: the check started, a command started or ended, or the
+ * check ended, with why nothing was kept when nothing was. Nothing a command
+ * printed is in it. It is bridge.CheckStep, whose shape
+ * TestACheckStepIsWrittenAsThePageReadsIt pins, typed here by hand because
+ * the bindings do not see an event.
+ */
+export interface CheckStep {
+  /** The project whose recipe is checked. */
+  project: string;
+  kind: "started" | "running" | "ran" | "ended";
+  /** The commit the working tree holds, told when the check started. */
+  commit: string;
+  /** The file the commands print to, told when the check started. */
+  log: string;
+  /** The place of the command in the order the commands run, from 0. */
+  index: number;
+  /** The command that started or ended, with the outcome "running" while it runs, and null for the other steps. */
+  command: CheckedCommand | null;
+  /** Why the check kept nothing, told when it ended, and "" when its outcome was kept. */
+  error: string;
+}
 /** The files git ignores in the checkout of a project, which a recipe could copy. */
 export type CopyCandidates = Listed<models.CopyCandidates>;
 export type CopyCandidate = Listed<models.CopyCandidate>;
@@ -143,6 +166,12 @@ const titleKinds: Record<TitleConvention["kind"], TitleKind> = {
  * test of internal/desktop keeps the two the same.
  */
 const changedEvent = "alamino:changed";
+
+/**
+ * The event the Go side sends for each step of a check this window started.
+ * It is desktop.CheckEvent, kept the same by the same test.
+ */
+const checkEvent = "alamino:check";
 
 export interface Core {
   /** The version of the running program. */
@@ -238,9 +267,26 @@ export interface Core {
    */
   confirmRecipe(project: string, fingerprint: string): Promise<ProjectRecipe>;
   /**
+   * Tries the confirmed recipe in a fresh working tree that is removed
+   * afterwards, as alamino recipe check does, and answers once the check has
+   * ended, with the check it kept. Each step is told to onCheck as it
+   * happens. Refused while a check of the project runs, here or in the
+   * command, and for a recipe that is not confirmed as it is.
+   */
+  checkRecipe(project: string): Promise<ProjectRecipe>;
+  /**
+   * Stops the check this window started, and answers once it has ended and
+   * its working tree is gone. A stopped check keeps nothing. Refused for a
+   * check the command runs, which only the command stops.
+   */
+  stopCheck(project: string): Promise<ProjectRecipe>;
+  /** Calls listener with each step of a check this window started, and returns the function that stops it. */
+  onCheck(listener: (step: CheckStep) => void): () => void;
+  /**
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
-   * stops it. A write made in this window calls it as soon as it succeeds.
+   * stops it. A write made in this window calls it as soon as it succeeds,
+   * and so does a check this window started as it starts and as it ends.
    */
   onChange(listener: () => void): () => void;
   /** Opens an https address in the system browser. Any other address is refused. */
@@ -305,15 +351,31 @@ export const core: Core = {
   copyCandidates: (project) => Service.CopyCandidates(project) as Promise<CopyCandidates>,
   confirmRecipe: (project, fingerprint) =>
     written(Service.ConfirmRecipe(project, fingerprint) as Promise<ProjectRecipe>),
+  // A check keeps what came of it, so the screens hear of it.
+  checkRecipe: (project) => written(Service.CheckRecipe(project) as Promise<ProjectRecipe>),
+  stopCheck: (project) => written(Service.StopCheck(project) as Promise<ProjectRecipe>),
+  onCheck: (listener) =>
+    Events.On(checkEvent, (event) => {
+      listener(event.data as CheckStep);
+    }),
   onChange: (listener) => {
     const own = () => {
       listener();
     };
     changedHere.add(own);
     const stop = Events.On(changedEvent, own);
+    // A check this window started that starts or ends changes its status at
+    // once, and the Go side's look at the locks would tell of it only later.
+    const stopChecks = Events.On(checkEvent, (event) => {
+      const step = event.data as CheckStep;
+      if (step.kind === "started" || step.kind === "ended") {
+        own();
+      }
+    });
     return () => {
       changedHere.delete(own);
       stop();
+      stopChecks();
     };
   },
   openExternal: (address) => Service.OpenExternal(address),

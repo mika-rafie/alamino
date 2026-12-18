@@ -27,6 +27,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/title"
 )
 
@@ -64,10 +65,53 @@ type Options struct {
 	// Unavailable is why the core could not be opened. Every call that needs
 	// the core returns it, so the window shows it in place of a screen.
 	Unavailable error
+	// Checking is told each step of a check the window started, as it
+	// happens, and sends it on to the page. A nil Checking drops them.
+	Checking func(CheckStep)
+}
+
+// What a step of a check is.
+const (
+	// CheckStarted is told once the working tree is ready, before the first
+	// command, with the commit it holds and the log the commands print to.
+	CheckStarted = "started"
+	// CheckRunning is told as a command starts.
+	CheckRunning = "running"
+	// CheckRan is told as a command ends, or as it is known that it will not
+	// run.
+	CheckRan = "ran"
+	// CheckEnded is told once a check that started has ended and its working
+	// tree is gone, with why nothing was kept when nothing was.
+	CheckEnded = "ended"
+)
+
+// CheckStep is one step of a check the window started, told to the page as
+// it happens, so the page shows each command as it runs. Nothing a command
+// printed is in it: that stays in the log of the check.
+type CheckStep struct {
+	// Project is the project whose recipe is checked, as the page named it.
+	Project string `json:"project"`
+	// Kind is CheckStarted, CheckRunning, CheckRan or CheckEnded.
+	Kind string `json:"kind"`
+	// Commit is the commit the working tree holds, told when the check
+	// started.
+	Commit string `json:"commit"`
+	// Log is the file the commands print to, told when the check started.
+	Log string `json:"log"`
+	// Index is the place of the command in the order the commands run,
+	// counted from 0. A command is told running, then ran, at one index.
+	Index int `json:"index"`
+	// Command is the command that is running or ran, and nil for the other
+	// steps.
+	Command *setup.Command `json:"command"`
+	// Error is why the check kept nothing, told when it ended, and empty
+	// when its outcome was kept.
+	Error string `json:"error"`
 }
 
 // Service is the set of calls bound to the window.
 type Service struct {
+	checking     func(CheckStep)
 	openURL      func(address string) error
 	chooseFolder func() (string, error)
 	// choosing is held while the folder dialog is open, so the page cannot
@@ -88,7 +132,13 @@ func New(opts Options) *Service {
 	if opts.Core == nil && unavailable == nil {
 		unavailable = errors.New("this window was opened without the data of alamino")
 	}
-	return &Service{openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable}
+	checking := opts.Checking
+	if checking == nil {
+		checking = func(CheckStep) {}
+	}
+	return &Service{
+		checking: checking, openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable,
+	}
 }
 
 // opened is the core, or why there is none.
@@ -447,6 +497,61 @@ func (s *Service) ConfirmRecipe(ctx context.Context, project, shown string) (cor
 		return core.ProjectRecipe{}, err
 	}
 	return c.ConfirmRecipe(ctx, project, shown)
+}
+
+// CheckRecipe tries the confirmed recipe of a project in a fresh working tree
+// that is removed afterwards, as alamino recipe check does, and returns the
+// recipe with the check it kept. It returns when the check ends, and the page
+// is told each step as it happens. The core refuses it when the status
+// disables the check: while a check of the project runs in either program,
+// and for a recipe not confirmed as it is.
+//
+// What the commands print goes to the log of the check only, and never to
+// the page. The check is stopped by StopCheck or by quitting the app, and
+// not by the page going away: the page can be drawn again meanwhile and still
+// stop it.
+func (s *Service) CheckRecipe(ctx context.Context, project string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	started := false
+	next := 0
+	checked, err := c.CheckRecipe(context.WithoutCancel(ctx), project, core.CheckProgress{
+		Started: func(commit, log string) {
+			started = true
+			s.checking(CheckStep{Project: project, Kind: CheckStarted, Commit: commit, Log: log})
+		},
+		Running: func(command setup.Command) {
+			s.checking(CheckStep{Project: project, Kind: CheckRunning, Index: next, Command: &command})
+		},
+		Ran: func(command setup.Command) {
+			s.checking(CheckStep{Project: project, Kind: CheckRan, Index: next, Command: &command})
+			next++
+		},
+	})
+	// A check refused before it started is the refusal of the call alone.
+	if started {
+		ended := CheckStep{Project: project, Kind: CheckEnded}
+		if err != nil {
+			ended.Error = err.Error()
+		}
+		s.checking(ended)
+	}
+	return checked, err
+}
+
+// StopCheck stops the check of the recipe of a project that the window
+// started, and returns once it has ended and its working tree is gone. A
+// stopped check keeps nothing. The core refuses it when the status disables
+// it: when no check runs, and for a check of the alamino command, which
+// only the command stops.
+func (s *Service) StopCheck(ctx context.Context, project string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.StopCheck(ctx, project)
 }
 
 // About returns the version of the running program.

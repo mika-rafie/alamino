@@ -29,7 +29,8 @@ What works today:
 - In Plans you read the plan files of your projects, as `alamino plan list` reads them, each cut into its items, and you open an item to read it and to add it to the backlog as a task.
 - The app looks at the sessions of your agents when it opens and every five minutes, as `alamino session capture` does, and in Sessions you list them, as `alamino session list` does, and look again.
 - In Recipes you read the setup recipe of a project, as `alamino recipe show` prints it, change the commands of its folders and the files it copies, compare it with the proposal and go back to it, and confirm it after reading what that allows.
-  Checking a recipe is still done with the command.
+  You check it there as `alamino recipe check` does, see each command as it runs, and stop the check.
+  A check that `alamino recipe check` runs shows there too, and the window offers no second one until it ends.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -311,7 +312,8 @@ You can
   Confirm  alamino recipe confirm --project shop
 
 You cannot
-  Check  This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+  Check           This recipe is not confirmed. A shell runs its commands, so you read them and confirm them first.
+  Stop the check  No check of this recipe is running.
 ```
 
 While you change nothing, the proposal is made again from the repository as it was last read, so it follows the lockfiles and the workflows.
@@ -362,7 +364,8 @@ A command may run for 30 minutes, and Ctrl-C stops the check.
 What each command came to is kept until the recipe changes, and `alamino recipe show` prints it.
 What the commands print is only in the log, which the next check of the project writes anew.
 `alamino recipe check` exits with 1 when a command did not pass.
-One check of a project runs at a time.
+One check of a project runs at a time, from the command or from the app, and each shows that the other is checking.
+A check is stopped where it runs: Ctrl-C stops the command's, and the app's own stop control, or quitting the app, stops the app's.
 
 | Command | What it does |
 | --- | --- |
@@ -379,7 +382,9 @@ Each of them prints JSON with `--json`, apart from `confirm` without a fingerpri
 
 Recipes in the app shows the same recipe and makes the same changes, one at a time: a folder's commands are edited one per line, and a file to copy is picked from those git ignores in your checkout or typed by its exact path.
 It confirms a recipe after showing what confirming allows, by the fingerprint of the recipe it showed, so a recipe changed in the meantime by the command is not confirmed in its place.
-A whole recipe from JSON, `--from`, stays with the command, and so does `alamino recipe check`.
+It checks a confirmed recipe as `alamino recipe check` does, with one line per command as it starts and ends, and a stop that ends the check and removes its tree; what the commands print stays in the log and is not shown.
+While a check runs, from the command or from the app, the other one shows it and its Check says why it is not offered.
+A whole recipe from JSON, `--from`, stays with the command.
 
 alamino knows the commands of pnpm, yarn, bun, npm, uv, Poetry and Go.
 A tool is one entry of the same table as the languages, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-tool) says how to add one.
@@ -634,16 +639,18 @@ What is true today:
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
   What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions and the setup recipes as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json` and `alamino recipe files --json` print them, what confirming a recipe allows, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, and `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, and `alamino recipe check`, which it can also stop.
   Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan or of a recipe disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
   Reading the plans opens the plan files of your checkouts, as `alamino plan list` does, and runs no program.
   Looking at the sessions opens the files your agents keep and asks `git` which repository a folder belongs to, as `alamino session capture` does, and the page asks for it on its own when the window opens and every five minutes.
   Listing the files a recipe could copy asks `git` which files it ignores in your checkout, as `alamino recipe files` does, and reads only their names.
-  The page confirms a recipe by the fingerprint of the one it drew, so a recipe changed behind it is refused, and it cannot run one: a check stays with `alamino recipe check`.
+  The page confirms a recipe by the fingerprint of the one it drew, so a recipe changed behind it is refused.
+  Checking a recipe runs its commands with a shell, as `alamino recipe check` does, only for a recipe you confirmed as it is, in a working tree under the data folder that is removed when the check ends, is stopped, or the app quits.
+  The page is told each command as it starts and ends, and never what a command printed, which stays in the check's log, readable by your user only.
   Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
-  The program tells the page when its database changed, and the page then reads again what it shows; the message carries nothing else.
+  The program tells the page when its database changed, or when a check started or ended, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
@@ -688,7 +695,7 @@ What is true today:
   Once you change it or confirm it, it is stored in the database, outside the repository, and no commit changes it.
   A command is printed in its written form like any other text from outside.
 - **A confirmed recipe runs its commands with a shell, as you.**
-  `alamino recipe check` runs each one with `/bin/sh -c`, or `cmd.exe /d /s /c` on Windows, in a working tree under the data folder, with your environment and nothing to read on its input.
+  `alamino recipe check`, and Check in the app, run each one with `/bin/sh -c`, or `cmd.exe /d /s /c` on Windows, in a working tree under the data folder, with your environment and nothing to read on its input.
   The working tree is where a command starts, not a wall: a command can do whatever your user can.
   This is the one place alamino runs a line for a shell, and the reason you read a recipe and confirm it by its fingerprint.
   A change to the recipe takes the confirmation away.
@@ -700,7 +707,7 @@ What is true today:
   Each file is copied by its exact path from your checkout, through a link to the file it points to, and written readable by your user only.
   The clone is told to ignore those paths, so nothing done in the tree takes them for new files.
   Their contents never enter the database.
-  The tree, with the copies, is removed when the check ends, however it ends; if alamino itself is killed during a check, the tree stays under `checks/` until the next check of the project removes it.
+  The tree, with the copies, is removed when the check ends, however it ends, and quitting the app during its check waits for the tree to go; if alamino itself is killed during a check, the tree stays under `checks/` until the next check of the project removes it.
   What the commands print goes to `logs/check-<project>.log`, readable by your user only, and it holds whatever a command prints, a copied file included; the database keeps only what each command came to, its exit code and how long it ran.
 - **alamino asks git which files it ignores in your checkout, and reads none of them.**
   `alamino recipe files` runs `git ls-files` in the checkout of a project, which takes no lock and writes nothing there.

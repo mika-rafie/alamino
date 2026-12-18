@@ -17,11 +17,11 @@ import (
 // surface, so a new binding is a deliberate change to this test.
 func TestTheWindowCanCallOnlyTheListedMethods(t *testing.T) {
 	want := []string{
-		"About", "AddProject", "AddTask", "AddTaskFromPlanItem", "Board", "CaptureSessions", "ConfirmRecipe", "CopyCandidates",
-		"DropRecipeFolder", "DropTask", "MarkTaskDone", "OpenExternal", "PlanItem", "Plans", "Project", "Projects",
-		"ProposedRecipe", "Recipe", "RecipeNotice", "RefreshPlans", "RefreshProject", "RemoveProject", "ReportViolation",
-		"ResetRecipe", "Sessions", "SetProjectMission", "SetProjectPlanPatterns", "SetProjectTitle", "SetRecipeCopy",
-		"SetRecipeFolder", "Task", "Tasks",
+		"About", "AddProject", "AddTask", "AddTaskFromPlanItem", "Board", "CaptureSessions", "CheckRecipe", "ConfirmRecipe",
+		"CopyCandidates", "DropRecipeFolder", "DropTask", "MarkTaskDone", "OpenExternal", "PlanItem", "Plans", "Project",
+		"Projects", "ProposedRecipe", "Recipe", "RecipeNotice", "RefreshPlans", "RefreshProject", "RemoveProject",
+		"ReportViolation", "ResetRecipe", "Sessions", "SetProjectMission", "SetProjectPlanPatterns", "SetProjectTitle",
+		"SetRecipeCopy", "SetRecipeFolder", "StopCheck", "Task", "Tasks",
 	}
 
 	serviceType := reflect.TypeFor[*Service]()

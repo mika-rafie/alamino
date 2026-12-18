@@ -6,6 +6,7 @@ import { useCore } from "./CoreContext";
 import { Moment } from "./Moment";
 import { Panel } from "./Panel";
 import { useRead } from "./read";
+import { PanelFailed, PanelLoading, ReadFailed } from "./States";
 
 interface PlanItemPanelProps {
   id: number;
@@ -37,19 +38,9 @@ export function PlanItemPanel({ id, onClose, onOpenTask }: PlanItemPanelProps) {
     >
       {plan === null ? (
         error === null ? (
-          <p id={titleId} className="panel-loading" aria-busy="true">
-            Reading the plan item…
-          </p>
+          <PanelLoading titleId={titleId}>Reading the plan item…</PanelLoading>
         ) : (
-          <div className="panel-failed" role="alert">
-            <h2 id={titleId} className="panel-title">
-              The plan item could not be read
-            </h2>
-            <p className="panel-text">{error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <PanelFailed titleId={titleId} title="The plan item could not be read" error={error} again={again} />
         )
       ) : (
         <ItemDetails plan={plan} titleId={titleId} error={error} again={again} onOpenTask={onOpenTask} />
@@ -80,12 +71,11 @@ function ItemDetails({ plan, titleId, error, again, onOpenTask }: ItemDetailsPro
   return (
     <div className="panel-content">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The plan item could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The plan item could not be read again, so it may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       <h2 id={titleId} className="panel-title">
         {item.title}

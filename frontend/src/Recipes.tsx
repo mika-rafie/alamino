@@ -1,6 +1,7 @@
 // The recipes screen: how a fresh working tree of each project is made ready.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import type { CheckRun, Checks } from "./check";
 import { Controls } from "./Controls";
 import type {
   CheckedCommand,
@@ -17,6 +18,7 @@ import { cancelOnEscape, EditActions, short } from "./Edit";
 import { counted, Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { useRead } from "./read";
+import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import { useWrite } from "./write";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
@@ -33,6 +35,8 @@ interface RecipesProps {
   onProject: (project: string) => void;
   /** Goes to where a project is added. */
   onAddProject: () => void;
+  /** The checks this window started, and the way to start one. */
+  checks: Checks;
 }
 
 /**
@@ -41,27 +45,14 @@ interface RecipesProps {
  * project chosen and more than one registered, it lists where the recipe of
  * each stands.
  */
-export function Recipes({ project, onProject, onAddProject }: RecipesProps) {
+export function Recipes({ project, onProject, onAddProject, checks }: RecipesProps) {
   const { value: projects, error, again } = useRead(readProjects);
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="recipes-error-title">
-          <h2 id="recipes-error-title" className="empty-state-title">
-            The projects could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the projects…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the recipes…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The recipes could not be read" error={error} again={again} />
     );
   }
 
@@ -84,14 +75,13 @@ export function Recipes({ project, onProject, onAddProject }: RecipesProps) {
         </div>
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
-      {shown === "" ? <RecipeList names={names} onOpen={onProject} /> : <ProjectRecipeView key={shown} project={shown} />}
+      {shown === "" ? <RecipeList names={names} onOpen={onProject} /> : <ProjectRecipeView key={shown} project={shown} checks={checks} />}
     </div>
   );
 }
@@ -156,7 +146,12 @@ function RecipeRow({ project, onOpen }: { project: string; onOpen: (project: str
           <td className="recipes-kind">{recipe.proposed ? "Proposed" : "Yours"}</td>
           <td className="recipes-state">{recipe.status.label}</td>
           <td className="recipes-check">
-            {recipe.check === null ? (
+            {recipe.status.checking !== "" ? (
+              <span className="recipe-checking">
+                <span className="recipe-run-light" aria-hidden="true" />
+                Checking now
+              </span>
+            ) : recipe.check === null ? (
               <span className="recipe-none">Not checked</span>
             ) : (
               <>
@@ -176,42 +171,27 @@ function RecipeRow({ project, onOpen }: { project: string; onOpen: (project: str
 }
 
 /** The recipe of one project, read again whenever the data changes. */
-function ProjectRecipeView({ project }: { project: string }) {
+function ProjectRecipeView({ project, checks }: { project: string; checks: Checks }) {
   const read = useCallback((core: Core) => core.recipe(project), [project]);
   const { value: recipe, error, again } = useRead(read);
 
   if (recipe === null) {
-    if (error !== null) {
-      return (
-        <div className="notice notice-error" role="alert">
-          <p>The recipe of {project} could not be read: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
-      );
-    }
-    return (
-      <p className="list-loading" aria-busy="true">
-        Reading the recipe of {project}…
-      </p>
+    return error === null ? (
+      <ListLoading>Reading the recipe of {project}…</ListLoading>
+    ) : (
+      <ReadFailed what={<>The recipe of {project} could not be read</>} error={error} again={again} />
     );
   }
 
   return (
     <article className="recipe" aria-labelledby="recipe-title">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The recipe could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The recipe could not be read again, so it may be out of date" error={error} again={again} />
       )}
       <RecipeHead recipe={recipe} />
       <Folders recipe={recipe} />
       <Copies recipe={recipe} />
-      <Run recipe={recipe} />
+      <Run recipe={recipe} checks={checks} />
       <LastCheck recipe={recipe} />
       {!recipe.proposed && <Proposal recipe={recipe} />}
     </article>
@@ -227,6 +207,12 @@ function RecipeHead({ recipe }: { recipe: ProjectRecipe }) {
           The recipe of {recipe.project}
         </h3>
         <span className={`recipe-state recipe-state-${recipe.status.state}`}>{recipe.status.label}</span>
+        {recipe.status.checking !== "" && (
+          <span className="recipe-state recipe-state-checking">
+            <span className="recipe-run-light" aria-hidden="true" />
+            Checking now
+          </span>
+        )}
       </div>
       <p className="recipe-facts">
         {recipe.proposed ? (
@@ -705,16 +691,9 @@ function CopyPicker({ recipe, onDone }: { recipe: ProjectRecipe; onDone: () => v
       </form>
       {candidates === null ? (
         error === null ? (
-          <p className="list-loading" aria-busy="true">
-            Reading the files git ignores…
-          </p>
+          <ListLoading>Reading the files git ignores…</ListLoading>
         ) : (
-          <div className="notice notice-error" role="alert">
-            <p>The files git ignores in the checkout could not be listed: {error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <ReadFailed what="The files git ignores in the checkout could not be listed" error={error} again={again} />
         )
       ) : offered.length === 0 ? (
         <p className="recipe-empty">
@@ -762,10 +741,13 @@ function CopyPicker({ recipe, onDone }: { recipe: ProjectRecipe; onDone: () => v
 
 /**
  * What can be done with the recipe, as its status says: confirm it, behind
- * the notice the command prints, and check it.
+ * the notice the command prints, check it, and stop the check this window
+ * started.
  */
-function Run({ recipe }: { recipe: ProjectRecipe }) {
+function Run({ recipe, checks }: { recipe: ProjectRecipe; checks: Checks }) {
+  const core = useCore();
   const [confirming, setConfirming] = useState(false);
+  const run = checks.runs[recipe.project];
 
   return (
     <RecipeSection title="Confirm and check">
@@ -777,6 +759,8 @@ function Run({ recipe }: { recipe: ProjectRecipe }) {
             setConfirming(true);
             return Promise.resolve();
           },
+          check: () => checks.start(recipe.project),
+          stop: () => core.stopCheck(recipe.project),
         }}
       />
       {confirming && (
@@ -787,8 +771,68 @@ function Run({ recipe }: { recipe: ProjectRecipe }) {
           }}
         />
       )}
+      <CheckProgress recipe={recipe} run={run} />
     </RecipeSection>
   );
+}
+
+/**
+ * The check this window runs, one line per command as it starts and ends,
+ * or how the last one it started ended when it kept nothing. A check that
+ * kept its outcome is the last check, shown below. What the commands print
+ * is never shown here: it stays in the log.
+ */
+function CheckProgress({ recipe, run }: { recipe: ProjectRecipe; run: CheckRun | undefined }) {
+  const runningHere = recipe.status.checking === "here";
+  // A check that kept its outcome is shown as the last check.
+  const stopped = !runningHere && run !== undefined && run.ended && run.error !== "";
+  if (!runningHere && !stopped) {
+    return null;
+  }
+  // The steps of the check that runs now, once it told the first one.
+  const shown = run !== undefined && (stopped || !run.ended) ? run : undefined;
+  return (
+    <div
+      className={stopped ? "recipe-run recipe-run-stopped" : "recipe-run"}
+      role="group"
+      aria-label={stopped ? "The check that kept nothing" : "The check that runs now"}
+    >
+      {stopped ? (
+        <p className="recipe-run-title" role="status">
+          {sentence(run.error)}
+        </p>
+      ) : (
+        <p className="recipe-run-title" role="status" aria-live="polite">
+          <span className="recipe-run-light" aria-hidden="true" />
+          {shown === undefined || shown.commit === "" ? (
+            "Making a fresh working tree…"
+          ) : (
+            <>
+              Checking in a fresh working tree of commit <code className="recipe-commit">{short(shown.commit)}</code>…
+            </>
+          )}
+        </p>
+      )}
+      {shown !== undefined && shown.commands.length > 0 && <CommandTable commands={shown.commands} />}
+      {shown !== undefined &&
+        shown.log !== "" &&
+        (stopped ? (
+          <p className="form-text">
+            What the commands printed is in <span className="fact-path">{shown.log}</span>, until the next check.
+          </p>
+        ) : (
+          <p className="form-text">
+            What the commands print goes to <span className="fact-path">{shown.log}</span>, and is not shown here.
+          </p>
+        ))}
+    </div>
+  );
+}
+
+/** An error of the core as a sentence: its first letter up and a full stop. */
+function sentence(error: string): string {
+  const said = error.charAt(0).toUpperCase() + error.slice(1);
+  return /[.!?]$/.test(said) ? said : `${said}.`;
 }
 
 /**
@@ -825,16 +869,13 @@ function ConfirmRecipe({ recipe, onDone }: { recipe: ProjectRecipe; onDone: () =
       </h5>
       {notice === null ? (
         error === null ? (
-          <p className="list-loading" aria-busy="true">
-            Reading what confirming allows…
-          </p>
+          <ListLoading>Reading what confirming allows…</ListLoading>
         ) : (
-          <div className="notice notice-error" role="alert">
-            <p>What confirming allows could not be read, so the recipe cannot be confirmed here: {error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <ReadFailed
+            what="What confirming allows could not be read, so the recipe cannot be confirmed here"
+            error={error}
+            again={again}
+          />
         )
       ) : (
         notice.map((sentence) => (
@@ -921,32 +962,7 @@ function CheckResult({ check }: { check: RecipeCheck }) {
         )}
         .
       </p>
-      {check.commands.length > 0 && (
-        <table className="tasks-table recipe-check-table">
-          <thead>
-            <tr>
-              <th scope="col" className="recipe-check-outcome">
-                Outcome
-              </th>
-              <th scope="col" className="recipe-check-folder">
-                Folder
-              </th>
-              <th scope="col" className="recipe-check-step">
-                Step
-              </th>
-              <th scope="col">Command</th>
-              <th scope="col" className="recipe-check-took">
-                Took
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {check.commands.map((command, index) => (
-              <CommandRow key={`${String(index)} ${command.folder} ${command.command}`} command={command} />
-            ))}
-          </tbody>
-        </table>
-      )}
+      {check.commands.length > 0 && <CommandTable commands={check.commands} />}
       <p className="form-text">
         What the commands printed is in <span className="fact-path">{check.log}</span>, until the next check.
       </p>
@@ -954,10 +970,46 @@ function CheckResult({ check }: { check: RecipeCheck }) {
   );
 }
 
+/** The commands of a check, one per line, as alamino recipe check prints them. */
+function CommandTable({ commands }: { commands: CheckedCommand[] }) {
+  return (
+    <table className="tasks-table recipe-check-table">
+      <thead>
+        <tr>
+          <th scope="col" className="recipe-check-outcome">
+            Outcome
+          </th>
+          <th scope="col" className="recipe-check-folder">
+            Folder
+          </th>
+          <th scope="col" className="recipe-check-step">
+            Step
+          </th>
+          <th scope="col">Command</th>
+          <th scope="col" className="recipe-check-took">
+            Took
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {commands.map((command, index) => (
+          <CommandRow key={`${String(index)} ${command.folder} ${command.command}`} command={command} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** How each outcome looks. */
+const outcomeLooks: Record<string, string> = { passed: "passed", skipped: "skipped", running: "running" };
+
 function CommandRow({ command }: { command: CheckedCommand }) {
-  // A command that could not be run, such as one of a folder that is not there, has no time.
-  const ran = command.outcome !== "skipped" && !(command.outcome === "failed" && command.exitCode === 0);
-  const look = command.outcome === "passed" || command.outcome === "skipped" ? command.outcome : "failed";
+  // A command that could not be run, such as one of a folder that is not there, has no time, and one that runs has none yet.
+  const ran =
+    command.outcome !== "skipped" &&
+    command.outcome !== "running" &&
+    !(command.outcome === "failed" && command.exitCode === 0);
+  const look = outcomeLooks[command.outcome] ?? "failed";
   return (
     <tr>
       <td className={`recipe-check-outcome recipe-outcome-${look}`}>{command.outcome}</td>
@@ -1075,16 +1127,9 @@ function ProposedRecipe({ project }: { project: string }) {
 
   if (proposed === null) {
     return error === null ? (
-      <p className="list-loading" aria-busy="true">
-        Reading the proposal…
-      </p>
+      <ListLoading>Reading the proposal…</ListLoading>
     ) : (
-      <div className="notice notice-error" role="alert">
-        <p>The proposal could not be read: {error}</p>
-        <button type="button" className="button" onClick={again}>
-          Try again
-        </button>
-      </div>
+      <ReadFailed what="The proposal could not be read" error={error} again={again} />
     );
   }
   return (
