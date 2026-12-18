@@ -91,6 +91,9 @@ func TestACheckTriesTheConfirmedRecipeInAFreshTreeAndLeavesNothing(t *testing.T)
 	if check == nil || !check.Passed {
 		t.Fatalf("the check is %+v, want one that passed", check)
 	}
+	if got.Status.Checking != status.NotChecking {
+		t.Errorf("a check that ended returns its recipe checking %q, want none running", got.Status.Checking)
+	}
 	head := repo.Git("rev-parse", "HEAD")
 	if check.Commit != head || check.Log != home.CheckLog("1") || check.CheckedAt == nil {
 		t.Errorf("the check is of %s with the log %s at %v, want %s and %s", check.Commit, check.Log, check.CheckedAt, head, home.CheckLog("1"))

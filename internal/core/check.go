@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
@@ -74,7 +75,7 @@ type storedCheck struct {
 // It is refused for a recipe that is not confirmed as it is, and while
 // another check of the project runs, from this program or the other one.
 // StopCheck stops it, and so does closing the core.
-func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckProgress) (checked ProjectRecipe, err error) {
+func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckProgress) (ProjectRecipe, error) {
 	row, err := c.find(ctx, project)
 	if err != nil {
 		return ProjectRecipe{}, err
@@ -86,30 +87,40 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	if err := recipeAllows(current, status.CheckRecipe); err != nil {
 		return ProjectRecipe{}, err
 	}
+	if err := c.check(ctx, row, current, progress); err != nil {
+		return ProjectRecipe{}, err
+	}
+	// The check has ended, so the recipe is read with none running.
+	return c.recipeOf(ctx, row)
+}
+
+// check runs a check of a recipe the status allows to be checked, and keeps
+// what came of it.
+func (c *Core) check(ctx context.Context, row db.Project, current ProjectRecipe, progress CheckProgress) (err error) {
 	confirmed, err := json.Marshal(current.Recipe)
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("check the recipe: %w", err)
+		return fmt.Errorf("check the recipe: %w", err)
 	}
 
 	id := strconv.FormatInt(row.ID, 10)
 	if err := os.MkdirAll(c.home.ChecksDir(), 0o700); err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	lock, held, err := filelock.TryLock(c.home.CheckLock(id))
 	if err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	if !held {
 		// A check started between the look of the status and the lock, so
 		// the refusal is the one the status gives now.
 		current.Status = recipeStatus(current.Recipe, current.ConfirmedAt != nil, status.CheckingElsewhere)
-		return ProjectRecipe{}, recipeAllows(current, status.CheckRecipe)
+		return recipeAllows(current, status.CheckRecipe)
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
 
 	ctx, ended, err := c.startCheck(ctx, row.ID)
 	if err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	// The check is told ended last of all, once its tree is gone, so a core
 	// that is closing waits for the tree to go.
@@ -118,7 +129,7 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	// moment each, because this check holds the other one.
 	running, err := filelock.Wait(ctx, c.home.CheckRunning(id))
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("the check of the recipe of %s was stopped before it began: %w", row.Name, err)
+		return fmt.Errorf("the check of the recipe of %s was stopped before it began: %w", row.Name, err)
 	}
 	defer func() { err = errors.Join(err, running.Unlock()) }()
 
@@ -127,14 +138,14 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	// A check that was cut short, by a crash or a machine turned off, can
 	// have left its tree. The lock says no check is using it now.
 	if err := repo.RemoveWorktree(ctx, tree); err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	commit, err := repo.Head(ctx, row.DefaultBranch)
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
+		return fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
 	}
 	if err := repo.AddWorktree(ctx, tree, commit); err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	// The tree goes, with the copied files in it, however the check ends.
 	defer func() {
@@ -146,25 +157,25 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	// Git is told to pass over the copied files before they are there, so
 	// that nothing done in the tree sees them as new files to commit.
 	if err := repo.SetExcluded(current.Recipe.Copy); err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	if err := setup.Copy(row.Checkout, tree, current.Recipe.Copy); err != nil {
-		return ProjectRecipe{}, fmt.Errorf("the files of the recipe of %s cannot be copied from %s: %w", row.Name, row.Checkout, err)
+		return fmt.Errorf("the files of the recipe of %s cannot be copied from %s: %w", row.Name, row.Checkout, err)
 	}
 
 	logFile := c.home.CheckLog(id)
 	if err := os.MkdirAll(c.home.LogsDir(), 0o700); err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	log, err := os.OpenFile(logFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("open the log of the check: %w", err)
+		return fmt.Errorf("open the log of the check: %w", err)
 	}
 	defer log.Close()
 	// A log left readable by others narrows to its owner: what a command
 	// prints can quote a copied file.
 	if err := log.Chmod(0o600); err != nil {
-		return ProjectRecipe{}, fmt.Errorf("open the log of the check: %w", err)
+		return fmt.Errorf("open the log of the check: %w", err)
 	}
 
 	if progress.Started != nil {
@@ -172,7 +183,7 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	}
 	commands, err := setup.Run(ctx, tree, current.Recipe, setup.Options{Log: log, Running: progress.Running, Ran: progress.Ran})
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("the check of the recipe of %s was stopped, and nothing of it is kept: %w", row.Name, err)
+		return fmt.Errorf("the check of the recipe of %s was stopped, and nothing of it is kept: %w", row.Name, err)
 	}
 
 	result := storedCheck{Version: checkVersion, Commit: commit, Passed: true, Commands: commands}
@@ -183,16 +194,16 @@ func (c *Core) CheckRecipe(ctx context.Context, project string, progress CheckPr
 	}
 	text, err := json.Marshal(result)
 	if err != nil {
-		return ProjectRecipe{}, fmt.Errorf("keep the check: %w", err)
+		return fmt.Errorf("keep the check: %w", err)
 	}
 	kept, err := c.db.SetProjectCheck(ctx, row.ID, confirmed, text, c.now())
 	if err != nil {
-		return ProjectRecipe{}, err
+		return err
 	}
 	if !kept {
-		return ProjectRecipe{}, fmt.Errorf("the recipe of %s changed while it was being checked, so the check is not kept", row.Name)
+		return fmt.Errorf("the recipe of %s changed while it was being checked, so the check is not kept", row.Name)
 	}
-	return c.recipeOf(ctx, row)
+	return nil
 }
 
 // StopCheck stops the check of the recipe of a project that this program
