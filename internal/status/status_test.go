@@ -236,3 +236,31 @@ func TestTheToolsAreSetUpOnlyWhereThereIsAPythonAndOnlyWhenSomethingIsMissing(t 
 		t.Errorf("a status of the tools is written as %s (err %v)", text, err)
 	}
 }
+
+func TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe(t *testing.T) {
+	ready := MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true, Measurable: true}
+	for name, tc := range map[string]struct {
+		facts  MeasurementFacts
+		reason string
+	}{
+		"everything":         {ready, ""},
+		"no tools":           {MeasurementFacts{RecipeConfirmed: true, Surveyed: true, Measurable: true}, "The quality tools are not set up: set them up first."},
+		"not read":           {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true}, "The structure of this project was not read: refresh the project first."},
+		"nothing to measure": {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true}, "No part of this project is written in a language the quality tools read."},
+		"not confirmed": {MeasurementFacts{ToolsReady: true, Surveyed: true, Measurable: true},
+			"The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them."},
+		"while one runs": {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true, Measurable: true, Busy: true}, "A setup of the tools or a measurement is running."},
+		// What is missing is said before what is running, which ends on its own.
+		"no tools, while one runs": {MeasurementFacts{Busy: true, RecipeConfirmed: true, Surveyed: true, Measurable: true}, "The quality tools are not set up: set them up first."},
+	} {
+		got := OfMeasurement(tc.facts)
+		c, known := got.Control(Measure)
+		if len(got.Controls) != 1 || !known || c.Label != "Measure" || c.Reason != tc.reason || c.Enabled != (tc.reason == "") {
+			t.Errorf("%s: measure is %+v, want enabled=%v because %q", name, c, tc.reason == "", tc.reason)
+		}
+	}
+	if text, err := json.Marshal(OfMeasurement(ready)); err != nil || string(text) !=
+		`{"controls":[{"action":"measure","label":"Measure","enabled":true,"reason":""}]}` {
+		t.Errorf("a measurement status is written as %s (err %v)", text, err)
+	}
+}
