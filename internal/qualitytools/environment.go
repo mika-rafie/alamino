@@ -36,6 +36,9 @@ type Sources struct {
 	// Requirements, when it is set, is installed in the place of the pinned
 	// requirements of the program.
 	Requirements []byte
+	// Tools, when it is set, is written out in the place of the tools the
+	// program carries: a package for each tool, at its top.
+	Tools fs.FS
 }
 
 // Environment is the tools and their Python environment under the app's
@@ -112,7 +115,7 @@ func (e Environment) Inspect(ctx context.Context) (Facts, error) {
 		at := s.SetUpAt
 		facts.SetUpAt = &at
 		facts.Environment = s.Requirements == digestOf(e.requirements()) && isFile(e.python())
-		facts.Tools = s.Tools == Digest() && isFile(filepath.Join(e.home.ToolsSource(), "run.py"))
+		facts.Tools = s.Tools == e.Digest() && isFile(filepath.Join(e.home.ToolsSource(), "run.py"))
 		if isDir(e.home.ToolsGrammars()) {
 			facts.Grammars = s.Grammars
 		}
@@ -239,14 +242,18 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 
 	// The tools are written out before the grammars are fetched, because
 	// the script that fetches them is one of the files.
-	if err := step("write out the tools", next.Tools != Digest() || !isDir(e.home.ToolsSource()), func(context.Context) error {
+	if err := step("write out the tools", next.Tools != e.Digest() || !isDir(e.home.ToolsSource()), func(context.Context) error {
 		if err := os.RemoveAll(e.home.ToolsSource()); err != nil {
 			return err
 		}
-		if err := writeSources(e.home.ToolsSource()); err != nil {
+		files, err := e.toolFiles()
+		if err != nil {
 			return err
 		}
-		next.Tools = Digest()
+		if err := writeSources(e.home.ToolsSource(), files); err != nil {
+			return err
+		}
+		next.Tools = digestFiles(files)
 		return nil
 	}); err != nil {
 		return err
@@ -295,6 +302,25 @@ func (e Environment) grammarEnv(manifest string) []string {
 		"TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=" + e.home.ToolsGrammars(),
 		"TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL=" + manifest,
 	}
+}
+
+// toolFiles are the files written out: the tools the program carries, or
+// the ones the sources name.
+func (e Environment) toolFiles() ([]sourceFile, error) {
+	if e.sources.Tools != nil {
+		return treeFiles(e.sources.Tools)
+	}
+	return carriedFiles(), nil
+}
+
+// Digest names the tools that are written out: the ones the program
+// carries, or the ones the sources name.
+func (e Environment) Digest() string {
+	files, err := e.toolFiles()
+	if err != nil {
+		return ""
+	}
+	return digestFiles(files)
 }
 
 // requirements is what is installed.
