@@ -5,6 +5,7 @@ import { useCore } from "./CoreContext";
 import { Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { messageOf, useRead } from "./read";
+import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
 
@@ -30,23 +31,10 @@ export function Backlog({ project, onProject, opened, onOpen, onAddProject }: Ba
   const closedId = useId();
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="backlog-error-title">
-          <h2 id="backlog-error-title" className="empty-state-title">
-            The backlog could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the backlog…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the backlog…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The backlog could not be read" error={error} again={again} />
     );
   }
 
@@ -78,12 +66,11 @@ export function Backlog({ project, onProject, opened, onOpen, onAddProject }: Ba
         </div>
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       <AddTask names={names} chosen={chosen} onOpen={onOpen} />
       <TaskList project={chosen} closed={closed} opened={opened} onOpen={onOpen} />
@@ -249,32 +236,17 @@ function TaskList({ project, closed, opened, onOpen }: TaskListProps) {
   const { value: tasks, error, again } = useRead(read);
 
   if (tasks === null) {
-    if (error !== null) {
-      return (
-        <div className="notice notice-error" role="alert">
-          <p>The tasks could not be read: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
-      );
-    }
-    return (
-      <p className="list-loading" aria-busy="true">
-        Reading the tasks…
-      </p>
+    return error === null ? (
+      <ListLoading>Reading the tasks…</ListLoading>
+    ) : (
+      <ReadFailed what="The tasks could not be read" error={error} again={again} />
     );
   }
 
   return (
     <section className="task-list" aria-label={closed ? "Tasks" : "Open tasks"}>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The tasks could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The tasks could not be read again, so they may be out of date" error={error} again={again} />
       )}
       {tasks.length === 0 ? (
         <p className="list-empty">{closed ? "No task yet." : "No open task. Add one above."}</p>

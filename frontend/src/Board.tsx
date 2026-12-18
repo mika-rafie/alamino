@@ -4,6 +4,7 @@ import type { Board as BoardData, CapturedWork, Core, Lane, ProjectBoard, Task }
 import { counted, Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { useRead } from "./read";
+import { ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import { TaskControls } from "./TaskControls";
 
 const readBoard = (core: Core): Promise<BoardData> => core.board();
@@ -32,23 +33,10 @@ export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProj
   const { value: board, error, again } = useRead(readBoard);
 
   if (board === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="board-error-title">
-          <h2 id="board-error-title" className="empty-state-title">
-            The board could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the board…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the board…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The board could not be read" error={error} again={again} />
     );
   }
 
@@ -68,12 +56,7 @@ export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProj
         <ProjectChoice names={names} chosen={chosen} onChoose={onProject} />
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The board could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The board could not be read again, so it may be out of date" error={error} again={again} />
       )}
       {bands.map((band) => (
         <Band

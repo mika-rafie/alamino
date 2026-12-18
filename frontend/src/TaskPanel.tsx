@@ -4,6 +4,7 @@ import type { Core, Task } from "./core";
 import { Moment } from "./Moment";
 import { Panel } from "./Panel";
 import { useRead } from "./read";
+import { PanelFailed, PanelLoading, ReadFailed } from "./States";
 import { TaskControls } from "./TaskControls";
 
 interface TaskPanelProps {
@@ -36,19 +37,9 @@ export function TaskPanel({ id, onClose, onOpenItem }: TaskPanelProps) {
     >
       {task === null ? (
         error === null ? (
-          <p id={titleId} className="panel-loading" aria-busy="true">
-            Reading the task…
-          </p>
+          <PanelLoading titleId={titleId}>Reading the task…</PanelLoading>
         ) : (
-          <div className="panel-failed" role="alert">
-            <h2 id={titleId} className="panel-title">
-              The task could not be read
-            </h2>
-            <p className="panel-text">{error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <PanelFailed titleId={titleId} title="The task could not be read" error={error} again={again} />
         )
       ) : (
         <TaskDetails task={task} titleId={titleId} error={error} again={again} onOpenItem={onOpenItem} />
@@ -69,12 +60,7 @@ function TaskDetails({ task, titleId, error, again, onOpenItem }: TaskDetailsPro
   return (
     <div className="panel-content">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The task could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The task could not be read again, so it may be out of date" error={error} again={again} />
       )}
       <h2 id={titleId} className="panel-title">
         {task.title}

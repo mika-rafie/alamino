@@ -513,7 +513,7 @@ describe("Recipes", () => {
   it("says it is reading until the projects arrive", () => {
     renderRecipes(standIn({ projects: never }).core);
 
-    expect(screen.getByText("Reading the projects…").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText("Reading the recipes…").getAttribute("aria-busy")).toBe("true");
   });
 
   it("writes how long a command ran as the command does", () => {

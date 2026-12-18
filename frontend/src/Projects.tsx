@@ -4,6 +4,7 @@ import { useId, useState, type SyntheticEvent } from "react";
 import type { Core, Project, Survey } from "./core";
 import { useCore } from "./CoreContext";
 import { useRead } from "./read";
+import { ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import { useWrite } from "./write";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
@@ -90,23 +91,10 @@ export function Projects({ opened, onOpen }: ProjectsProps) {
   const { value: projects, error, again } = useRead(readProjects);
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="projects-error-title">
-          <h2 id="projects-error-title" className="empty-state-title">
-            The projects could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the projects…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the projects…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The projects could not be read" error={error} again={again} />
     );
   }
 
@@ -116,12 +104,11 @@ export function Projects({ opened, onOpen }: ProjectsProps) {
         <h2 className="screen-title">Projects</h2>
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       <AddProject onOpen={onOpen} />
       <section className="project-list" aria-label="Registered projects">
