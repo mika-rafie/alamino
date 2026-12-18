@@ -316,6 +316,38 @@ func (s *Service) AddTaskFromPlanItem(ctx context.Context, id int64) (core.Task,
 	return c.AddTaskFromPlanItem(ctx, id)
 }
 
+// CaptureSessions looks at the sessions Claude Code, Codex and Copilot kept in
+// the last seven days, and stores the ones that worked in a registered
+// project, as alamino session capture does. Of a session, only where it ran,
+// when, and the path of its file are stored, never what was said.
+//
+// The sessions of an agent that cannot be read are a problem of the capture,
+// told in its answer, and not an error, so those of the others still count.
+func (s *Service) CaptureSessions(ctx context.Context) (core.Capture, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Capture{}, err
+	}
+	return c.CaptureSessions(ctx, 0)
+}
+
+// Sessions returns the stored sessions of every project, or of the one named,
+// the last active first: as many as alamino session list prints, or every one
+// when all is true, as with --all. It is what alamino session list --json
+// prints, with --project. It reads no session file, so the window can ask it
+// each time the data changes.
+func (s *Service) Sessions(ctx context.Context, project string, all bool) (core.SessionList, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.SessionList{}, err
+	}
+	query := core.SessionQuery{Project: project, Limit: core.SessionsListed}
+	if all {
+		query.Limit = 0
+	}
+	return c.Sessions(ctx, query)
+}
+
 // About returns the version of the running program.
 func (s *Service) About() About {
 	return About{

@@ -196,7 +196,7 @@ func TestAListOfSessionsLeavesOutTheOlderOnesUnlessAskedForAll(t *testing.T) {
 	checkout := registered(t)
 	// More sessions than a list prints, on more branches than the status
 	// prints.
-	for i := range sessionsListed + 2 {
+	for i := range core.SessionsListed + 2 {
 		claudeSession(t, fmt.Sprintf("s%02d", i), checkout.Dir, fmt.Sprintf("branch-%02d", i%12), time.Duration(i+1)*time.Minute)
 	}
 	ok(t, "session", "capture")
@@ -205,13 +205,13 @@ func TestAListOfSessionsLeavesOutTheOlderOnesUnlessAskedForAll(t *testing.T) {
 		return strings.Split(strings.TrimSuffix(printed, "\n"), "\n")
 	}
 	listed := lines(ok(t, "session", "list"))
-	if len(listed) != 1+sessionsListed+1 || !strings.Contains(listed[1], " branch-00 ") {
+	if len(listed) != 1+core.SessionsListed+1 || !strings.Contains(listed[1], " branch-00 ") {
 		t.Fatalf("session list prints %d lines, the first session being %q", len(listed), listed[1])
 	}
 	same(t, "the last line of the list", listed[len(listed)-1], "2 older sessions not listed: alamino session list --all")
 	ofProject := lines(ok(t, "session", "list", "--project", "shop"))
 	same(t, "the last line of the list of a project", ofProject[len(ofProject)-1], "2 older sessions not listed: alamino session list --all --project shop")
-	if all := lines(ok(t, "session", "list", "--all")); len(all) != 1+sessionsListed+2 || !strings.Contains(all[len(all)-1], " branch-03 ") {
+	if all := lines(ok(t, "session", "list", "--all")); len(all) != 1+core.SessionsListed+2 || !strings.Contains(all[len(all)-1], " branch-03 ") {
 		t.Errorf("session list --all prints %d lines, the last being %q", len(all), all[len(all)-1])
 	}
 

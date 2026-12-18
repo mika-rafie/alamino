@@ -31,10 +31,6 @@ func newSession() *cobra.Command {
 	return session
 }
 
-// sessionsListed is how many sessions alamino session list prints unless it
-// is asked for every one.
-const sessionsListed = 50
-
 const day = 24 * time.Hour
 
 func newSessionCapture() *cobra.Command {
@@ -141,11 +137,11 @@ func newSessionList() *cobra.Command {
 			"ones, or every one with --all.\n\n"+
 			"A line is a session on one branch. BRANCH is the branch the agent recorded, and a dash\n"+
 			"when it recorded none or when the session was started in another place. FILE is the\n"+
-			"file the agent keeps the session in.", sessionsListed),
+			"file the agent keeps the session in.", core.SessionsListed),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
-				query := core.SessionQuery{Project: project, Limit: sessionsListed}
+				query := core.SessionQuery{Project: project, Limit: core.SessionsListed}
 				if all {
 					query.Limit = 0
 				}

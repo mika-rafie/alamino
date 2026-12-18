@@ -86,6 +86,10 @@ type SessionList struct {
 	More int `json:"more"`
 }
 
+// SessionsListed is how many sessions a list holds, the last active first,
+// unless it is asked for every one. The command and the window list as many.
+const SessionsListed = 50
+
 // SessionWindow is how far back a capture looks when it is not told.
 const SessionWindow = 7 * 24 * time.Hour
 
