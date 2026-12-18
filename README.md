@@ -14,7 +14,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
-| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | In progress: the tools that measure are carried and set up from the command, and measuring with them comes next |
+| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | In progress: the tools are set up and a project is measured from the command, and the Quality screen of the app comes next |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
 
@@ -38,6 +38,7 @@ What works today:
 - `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
 - `alamino tools setup` sets up the three tools alamino measures quality with, and `alamino tools status` says what they still miss.
+- `alamino quality measure` measures a project at the head of its default branch, and `alamino quality show` shows its scores commit by commit.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -237,8 +238,8 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
-It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check while it runs, under `checks/`, the quality tools with their Python environment and their grammars, under `tools/`, and the logs.
-The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check or a measurement while it runs, under `checks/` and `measures/`, what mutator keeps from one measurement to the next, under `quality/`, the quality tools with their Python environment and their grammars, under `tools/`, and the logs.
+The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, the scores of each measurement, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
 ### Uninstall
@@ -570,6 +571,55 @@ Both print JSON with `--json`.
 The language pack has wheels for macOS 15 or later, for Linux with glibc 2.34 or later, and for Windows, on x86-64 and arm64.
 On an older system the setup stops at the install, says so, and the tools stay unset.
 
+### Measure quality
+
+A measurement scores a project at the commit alamino last fetched of its default branch.
+It needs the tools set up, the structure of the project read, and its recipe confirmed, because it runs the recipe's commands first.
+
+```sh
+alamino quality measure
+```
+
+```text
+Measuring shop at commit 4f0c2d9a1b3e in a fresh working tree.
+What the commands and the tools print goes to /Users/you/.alamino/logs/measure-1.log.
+
+  passed     api  install  uv sync --locked  2.1s
+  passed     api  test     uv run pytest  4.0s
+  passed     api  lint     uv run ruff check .  0.2s
+  passed          tool     crapper  9.8s
+  passed          tool     dryer  1.3s
+  passed          tool     mutator  exit 3  41.7s
+
+commit 4f0c2d9a1b3e, measured 2026-05-08 09:30.
+  Files       38 measured
+  CRAP        worst 42.0, 3 of 211 functions above 10
+  Duplicates  2 pairs
+  Mutation    57 killed, 4 lived, 6 places no test runs, in 2 files
+  Coverage    81.4% (1907 of 2343 statements and lines)
+  Tests       1 passed, 0 did not, of the test commands of the recipe
+```
+
+It makes a fresh working tree of that commit under the data folder, copies the files of the recipe into it, and runs the recipe's installs, tests and lints there.
+Then it runs the three tools, one after the other, from the top of the tree:
+
+- crapper runs the tests of each part with coverage, and scores each function.
+- dryer compares the functions of each language.
+- mutator changes the functions of the files the commit changed, one place at a time, and runs the tests against each change, at most four at once: for Go those of the file's package, and for the other languages the tests of its part, as `pytest` or `npm test` runs them.
+  The next measurement tries again only what changed or lived, from the record mutator kept.
+
+The tools are given the source files of the parts the survey found, and not the tests, the minified files, the files a program wrote (a first line such as `Code generated ... DO NOT EDIT`), or what is under `node_modules`, `vendor`, `docs` and the like.
+They fetch nothing: the tests they run use what the recipe installed, and a coverage tool the project does not install is not fetched, so that language scores no coverage.
+The tree is removed when the measurement ends, and a measurement that was stopped keeps nothing.
+
+| Command | What it does |
+| --- | --- |
+| `alamino quality measure` | Measures the project. `--mutate` names the files for mutator to change in place of the ones the commit changed, and `--no-mutation` runs none. |
+| `alamino quality show` | Shows the last measurement with the worst functions, the most alike and where a mutant lived, the scores of the ones before, and whether the project can be measured now. |
+
+Both print JSON with `--json`.
+One setup or measurement runs at a time, in either program.
+
 ## Security notes
 
 These are the risks that stay with you when you run alamino.
@@ -612,6 +662,7 @@ What is true today:
   Nothing is pushed, and your checkout is only read.
   `alamino tools setup` installs `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
   Nothing else reaches those places, and the setup runs only when you ask for it.
+  When the tools measure, they are told to fetch nothing: the grammars are read from the data folder, and pip, uv, npm, yarn and Go are told to work offline.
   There is no telemetry and no update check.
   The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
 - **Text that comes from outside is printed as text.**
@@ -641,6 +692,10 @@ What is true today:
   The working tree is where a command starts, not a wall: a command can do whatever your user can.
   This is the one place alamino runs a line for a shell, and the reason you read a recipe and confirm it by its fingerprint.
   A change to the recipe takes the confirmation away.
+- **A measurement runs your recipe and your tests, as you.**
+  `alamino quality measure` runs the commands of the confirmed recipe as a check does, then the quality tools, which run the tests of the project again: with coverage, and once for each change mutator makes in a function.
+  Like the recipe's commands, a test can do whatever your user can.
+  What the commands and the tools print goes to `logs/measure-<project>.log`, readable by your user only; the database keeps the scores, the names of the worst functions and files, and what each command and tool came to.
 - **A check copies the files you name into its working tree, and removes them with it.**
   Each file is copied by its exact path from your checkout, through a link to the file it points to, and written readable by your user only.
   The clone is told to ignore those paths, so nothing done in the tree takes them for new files.
