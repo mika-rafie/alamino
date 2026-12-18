@@ -250,3 +250,25 @@ func (m Manifest) Scripts(content []byte) ([]string, error) {
 	slices.Sort(names)
 	return names, nil
 }
+
+// offline are the variables that tell the tools of each ecosystem to fetch
+// nothing: what they need must be installed already. The quality tools run
+// the tests of a project with them, and may try to install what they miss.
+var offline = []struct {
+	ecosystem Ecosystem
+	variables []string
+}{
+	{PyPI, []string{"PIP_NO_INDEX=1", "UV_OFFLINE=1"}},
+	{NPM, []string{"npm_config_offline=true", "YARN_ENABLE_NETWORK=0"}},
+	{Go, []string{"GOPROXY=off", "GOTOOLCHAIN=local"}},
+}
+
+// Offline returns the variables that keep the tools of every ecosystem from
+// fetching anything, as NAME=value.
+func Offline() []string {
+	var all []string
+	for _, of := range offline {
+		all = append(all, of.variables...)
+	}
+	return all
+}

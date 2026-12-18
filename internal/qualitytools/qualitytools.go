@@ -97,22 +97,31 @@ func Requirements() []byte {
 // sources and the two scripts. A setup made by a program that carried other
 // tools wrote out other files.
 func Digest() string {
+	return digestFiles(carriedFiles())
+}
+
+// sourceFile is one file written out, by its place under the folder of the
+// sources, with slashes.
+type sourceFile struct {
+	target  string
+	content []byte
+}
+
+func digestFiles(files []sourceFile) string {
 	h := sha256.New()
-	for _, file := range sourceList() {
-		content, err := carried.ReadFile(file)
-		if err != nil {
-			panic(err)
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", file, len(content))
-		h.Write(content)
+	for _, file := range files {
+		fmt.Fprintf(h, "%s\x00%d\x00", file.target, len(file.content))
+		h.Write(file.content)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// sourceList is every file written out, in a fixed order: the scripts, then
-// for each tool its package under src.
-func sourceList() []string {
-	files := []string{"run.py", "grammars.py"}
+// carriedFiles is every file of the tools this program carries that is
+// written out, in a fixed order: the two scripts, then for each tool its
+// licence and its package.
+func carriedFiles() []sourceFile {
+	files := scripts()
+	var names []string
 	err := fs.WalkDir(carried, "vendored", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -122,52 +131,83 @@ func sourceList() []string {
 			// What Python compiled in a checkout is not a source.
 			return fs.SkipDir
 		case entry.Type().IsRegular():
-			files = append(files, name)
+			names = append(names, name)
 		}
 		return nil
 	})
 	if err != nil {
-		panic(err)
+		panic(err) // built into the program
 	}
-	slices.Sort(files[2:])
-	return files
-}
-
-// writeSources writes the tools out into a folder that does not exist yet:
-// the two scripts at its top, and the package of each tool next to them, so
-// that run.py finds them. Each tool's licence goes with it.
-func writeSources(dir string) error {
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
-	}
-	for _, file := range sourceList() {
-		target, ok := sourceTarget(file)
+	slices.Sort(names)
+	for _, name := range names {
+		target, ok := sourceTarget(name)
 		if !ok {
 			continue
 		}
-		content, err := carried.ReadFile(file)
+		content, err := carried.ReadFile(name)
+		if err != nil {
+			panic(err)
+		}
+		files = append(files, sourceFile{target: target, content: content})
+	}
+	return files
+}
+
+// scripts are the two scripts of alamino's own that go at the top of the
+// sources: the one that starts a tool, and the one that fetches grammars.
+func scripts() []sourceFile {
+	var files []sourceFile
+	for _, name := range []string{"run.py", "grammars.py"} {
+		content, err := carried.ReadFile(name)
+		if err != nil {
+			panic(err)
+		}
+		files = append(files, sourceFile{target: name, content: content})
+	}
+	return files
+}
+
+// treeFiles is the two scripts and every file of a tree of tools laid out
+// as they are written out, one package per tool.
+func treeFiles(tools fs.FS) ([]sourceFile, error) {
+	files := scripts()
+	err := fs.WalkDir(tools, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := fs.ReadFile(tools, name)
 		if err != nil {
 			return err
 		}
-		full := filepath.Join(dir, filepath.FromSlash(target))
+		files = append(files, sourceFile{target: name, content: content})
+		return nil
+	})
+	return files, err
+}
+
+// writeSources writes the tools out into a folder that does not exist yet,
+// readable by their owner only.
+func writeSources(dir string, files []sourceFile) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	for _, file := range files {
+		full := filepath.Join(dir, filepath.FromSlash(file.target))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(full, content, 0o600); err != nil {
+		if err := os.WriteFile(full, file.content, 0o600); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// sourceTarget is where a carried file is written out, from the top of the
+// sourceTarget is where a vendored file is written out, from the top of the
 // folder of the sources: vendored/<tool>/src/<tool>/... goes to <tool>/...,
 // and vendored/<tool>/LICENSE to <tool>/LICENSE. The other vendored files
 // stay in the program.
 func sourceTarget(file string) (string, bool) {
-	if file == "run.py" || file == "grammars.py" {
-		return file, true
-	}
 	for _, tool := range Tools {
 		root := path.Join("vendored", tool.Name)
 		if file == path.Join(root, "LICENSE") {

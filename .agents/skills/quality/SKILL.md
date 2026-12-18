@@ -1,6 +1,6 @@
 ---
 name: quality
-description: Use when changing the quality tools alamino carries (crapper, dryer, mutator), their vendoring and patches, the setup of their Python environment and grammars, the status of the tools, or the alamino tools commands.
+description: Use when changing the quality tools alamino carries (crapper, dryer, mutator), their vendoring and patches, the setup of their Python environment and grammars, the status of the tools, a measurement of a project and its quality samples, the reading of what the tools write, or the alamino tools and alamino quality commands.
 user-invocable: false
 metadata:
   internal: true
@@ -11,6 +11,7 @@ metadata:
 alamino measures the quality of a project with three Python tools by Uncle Bob: crapper (CRAP score per function), dryer (functions shaped like another) and mutator (mutation testing).
 They are vendored into this repository at a pinned commit and carried inside both programs.
 They need Python 3.11 or later on the machine, two packages from PyPI and the tree-sitter grammars, which a person sets up once with `alamino tools setup`.
+A measurement (`alamino quality measure`) runs them on a project at the head of its default branch and keeps a quality sample.
 
 ## Owners
 
@@ -28,6 +29,15 @@ They need Python 3.11 or later on the machine, two packages from PyPI and the tr
 - `internal/lang/lang.go`: `Grammars`, the grammar names of each language.
 - `internal/clone/worktree.go`: `SetExcluded`, which also excludes what the tools write in a working tree.
 - `internal/cli/tools.go`: `alamino tools status` and `alamino tools setup`.
+- `internal/qualitytools/run.go`: `Environment.Run`, one run of a tool in a working tree, and `Offline`, what every run has in its environment.
+- `internal/quality`: reads `crap.edn`, `dry.edn`, the records of mutator (a small EDN reader), Go cover profiles and LCOV, and works out `Scores`. It runs nothing.
+- `internal/survey/scope.go`: `Survey.Measured` and `Generated`, which files the tools are given.
+- `internal/lang/tool.go`: `Offline`, the variables that keep the tools of each ecosystem from fetching.
+- `internal/clone/clone.go`: `Changed`, the files a commit changed against its first parent, which mutator changes by default.
+- `internal/status/status.go`: `OfMeasurement`, whether a project can be measured.
+- `internal/core/measure.go`: `Quality`, `MeasureQuality`, `Sample`, and the order of a measurement.
+- `internal/db/quality.go` and step 7 of `internal/db/migrate.go`: the `quality_sample` table.
+- `internal/cli/quality.go`: `alamino quality measure` and `alamino quality show`.
 - `build/vendor.go`: the `vendortools` step.
 
 ## Invariants
@@ -57,9 +67,36 @@ They need Python 3.11 or later on the machine, two packages from PyPI and the tr
 - What the tools write in a working tree (`.metrics/`, `target/`) is in the exclude file of the app's clone, so no working tree sees it as new, and the person's checkout is never touched.
   Regression: `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
 
+- A measurement is refused when `OfMeasurement` disables it: tools not ready, structure not read, nothing in a language the tools read, recipe not confirmed as it is, or a setup or measurement running.
+  It holds `paths.ToolsLock` for its whole run.
+  Regression: `TestTheCoreDoesExactlyWhatTheMeasurementStatusEnables`, `TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe`, `TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe`.
+- A measurement runs in `paths.MeasureDir`, a detached worktree of the clone at the fetched head of the default branch, removed however it ends; it copies the recipe's files there as a check does, runs the recipe (installs, then tests and lints), and stops with nothing kept when an install failed or it was stopped.
+  Then crapper, dryer and mutator run one at a time, from the top of the tree, on the files of `measuredFiles` written to a list under `paths.QualityDir`, never on the command line and never through a shell.
+  Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`.
+- Every run of a tool has `Environment.Offline` in its environment: the grammar folder under the home, an unreachable grammar list, and `lang.Offline`.
+  Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores` reads the environment each stand-in tool saw.
+- mutator changes the measured files the commit changed, or the measured files `--mutate` names (any other is refused), with `--use-existing-coverage` and at most `mutationWorkers` at once.
+  Its record (`.metrics/mutate`) is brought in from `paths.QualityDir` before the run and kept back after it, so the next run tries only what changed or lived.
+  Exit 3, a mutant lived, is a run that passed.
+  Regression: `TestMutationTriesTheNamedFilesAndKeepsItsRecordForTheNextTime`.
+- What the commands and the tools print goes to `paths.MeasureLog`, owner-only, and the sample holds scores, names of functions and files, and outcomes, never output.
+  Two measurements of one commit give the same scores.
+  Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`, `TestASecondMeasurementOfACommitGivesTheSameScores`.
+- `quality_sample` is append-only per measurement; a score that could not be taken is NULL, not 0.
+  Regression: `TestAQualitySampleIsStoredAndReadBackTheLastFirst`.
+- What the command prints of a sample (a function, a file, a note) goes through `printable`.
+  Regression: `TestASampleIsPrintedAsText`.
+
+## Not done, on purpose
+
+- A narrower test command per changed file for Python and JavaScript: mutator runs the whole suite of the unit there (`pytest`, `npm test`), because naming a file would mean splicing a path into `--test-command`, which mutator runs with a shell.
+  Go is already narrow: mutator runs `go test` on the package of the file.
+- Fetching a coverage tool a project does not install: crapper tries to install `coverage`, `pytest` or `@vitest/coverage-v8`, and the offline variables make that fail, so the language scores no coverage.
+
 ## Tests
 
 A test that sets the tools up uses `toolstest.Sources`, which builds wheels of the two packages with a fake `tree_sitter_language_pack` that copies grammar files from a local manifest, so no test reaches the network.
+A test that measures sets `Sources.Tools` to `toolstest.FakeTools`: stand-in crapper, dryer and mutator that write what the real ones write from the files they are given, and record their arguments, folder and environment under `toolstest.RecordVariable`.
 `toolstest.Python` skips a test when Python 3.11 or later is not on the machine.
 CI installs Python 3.11 in the toolchain action, so these tests run there on every system.
 

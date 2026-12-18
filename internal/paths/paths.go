@@ -113,6 +113,28 @@ func (p *Paths) ToolsLock() string { return filepath.Join(p.root, "tools", "busy
 // anew.
 func (p *Paths) ToolsLog() string { return filepath.Join(p.root, "logs", "tools.log") }
 
+// MeasuresDir holds the working trees of the measurements that run.
+func (p *Paths) MeasuresDir() string { return filepath.Join(p.root, "measures") }
+
+// MeasureDir is the working tree in which the quality of one project is
+// measured. It exists only while a measurement runs.
+func (p *Paths) MeasureDir(projectID string) string {
+	return filepath.Join(p.root, "measures", projectID)
+}
+
+// MeasureLog holds what the commands and the tools of the last measurement
+// of one project printed.
+func (p *Paths) MeasureLog(projectID string) string {
+	return filepath.Join(p.root, "logs", "measure-"+projectID+".log")
+}
+
+// QualityDir holds what the measurements of one project keep from one to
+// the next outside its working tree: the record mutator compares a run with,
+// and the list of the files a tool is given.
+func (p *Paths) QualityDir(projectID string) string {
+	return filepath.Join(p.root, "quality", projectID)
+}
+
 // LogsDir holds the logs of the two programs and of the role runs.
 func (p *Paths) LogsDir() string { return filepath.Join(p.root, "logs") }
 

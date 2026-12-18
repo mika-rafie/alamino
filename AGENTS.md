@@ -57,6 +57,7 @@ Safest local verification sequence after non-trivial changes:
   The README's "Security notes" say so, and a change that adds another place updates them.
 - The quality tools (crapper, dryer, mutator) are vendored at a pinned commit under `internal/qualitytools/vendored` by `go run ./build vendortools`, with their licences and the patches of `internal/qualitytools/patches`, and are never edited by hand.
   Their environment, sources and grammars live under the home, and what they write in a working tree (`.metrics/`, `target/`) is excluded in the app's clone, never in the person's checkout.
+  A measurement runs in a working tree of the clone that goes when it ends, only for a confirmed recipe, with the tools one at a time and the offline variables of `internal/lang`, and stores scores in `quality_sample`, never what a tool printed.
   Owner: `quality` skill.
 - The person's checkout is only read: its origin address, the folder it is in, its plan files, which are opened as files with no git command, the names of the files git ignores in it, and the files a confirmed recipe copies.
   Never fetch into it, write to it, or run a git command there that takes a lock or starts a program the checkout names (`ignoredFiles` in `internal/core/recipe.go` shows how one is kept from it).

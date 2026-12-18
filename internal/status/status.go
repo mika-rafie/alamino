@@ -1,10 +1,12 @@
 // Package status derives where a task stands and what can be done with it,
 // what can be done with an item of a plan, where the setup recipe of a
-// project stands, and where the quality tools stand.
+// project stands, where the quality tools stand, and whether a project can be
+// measured.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The window and the alamino command both show
-// what Of, OfPlanItem, OfRecipe and OfTools return, and the core refuses an action
+// what Of, OfPlanItem, OfRecipe, OfTools and OfMeasurement return, and the core
+// refuses an action
 // whose control they disabled, so the screen, the command and the guard all
 // follow one rule.
 package status
@@ -347,6 +349,63 @@ func OfTools(f ToolsFacts) ToolsStatus {
 // Control returns the control of an action on the tools. The second result
 // is false for an action the tools do not have.
 func (s ToolsStatus) Control(action Action) (Control, bool) {
+	for _, c := range s.Controls {
+		if c.Action == action {
+			return c, true
+		}
+	}
+	return Control{}, false
+}
+
+// Measure measures the quality of a project at the head of its default
+// branch.
+const Measure Action = "measure"
+
+// MeasurementFacts is what a measurement of a project needs, as it is now.
+type MeasurementFacts struct {
+	// ToolsReady says the quality tools are set up with nothing missing.
+	ToolsReady bool
+	// RecipeConfirmed says a person confirmed the recipe of the project as
+	// it is, so its commands may run.
+	RecipeConfirmed bool
+	// Surveyed says the structure of the project was read at a commit the
+	// app's clone holds, and Measurable that some of it is in a language
+	// the tools read.
+	Surveyed   bool
+	Measurable bool
+	// Busy says a setup of the tools or a measurement is running.
+	Busy bool
+}
+
+// MeasurementStatus is whether the quality of a project can be measured now.
+type MeasurementStatus struct {
+	Controls []Control `json:"controls"`
+}
+
+// OfMeasurement derives whether the quality of a project can be measured.
+//
+// A measurement runs the commands of the recipe in a working tree before
+// the tools, so it needs the same confirmation as a check.
+func OfMeasurement(f MeasurementFacts) MeasurementStatus {
+	measure := Control{Action: Measure, Label: "Measure", Enabled: true}
+	switch {
+	case !f.ToolsReady:
+		measure.Enabled, measure.Reason = false, "The quality tools are not set up: set them up first."
+	case !f.Surveyed:
+		measure.Enabled, measure.Reason = false, "The structure of this project was not read: refresh the project first."
+	case !f.Measurable:
+		measure.Enabled, measure.Reason = false, "No part of this project is written in a language the quality tools read."
+	case !f.RecipeConfirmed:
+		measure.Enabled, measure.Reason = false, "The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them."
+	case f.Busy:
+		measure.Enabled, measure.Reason = false, "A setup of the tools or a measurement is running."
+	}
+	return MeasurementStatus{Controls: []Control{measure}}
+}
+
+// Control returns the control of an action on a measurement. The second
+// result is false for an action there is not.
+func (s MeasurementStatus) Control(action Action) (Control, bool) {
 	for _, c := range s.Controls {
 		if c.Action == action {
 			return c, true
