@@ -85,6 +85,9 @@ func (b *builder) format() error {
 	return b.run(command{name: "gofmt", args: append([]string{"-w"}, files...)})
 }
 
+// testTimeout is how long the tests of one package may run.
+const testTimeout = "25m"
+
 // test runs every test: the Go tests under the race detector, once as a plain
 // `go test ./...` and once for what only exists in the app as it ships, and
 // the interface's own tests.
@@ -93,9 +96,14 @@ func (b *builder) test() error {
 	if err := b.frontend(); err != nil {
 		return err
 	}
+	// Go stops a package's tests after ten minutes unless told otherwise.
+	// On a Windows runner under the race detector, internal/core takes three
+	// to six minutes and has taken more than ten on a slow runner, with no
+	// test stuck, so the limit is raised here; the job's own timeout in the
+	// CI workflow still ends a run that hangs.
 	for _, args := range [][]string{
-		{"test", "-race", "./..."},
-		{"test", "-race", "-tags", "production", "./frontend"},
+		{"test", "-race", "-timeout", testTimeout, "./..."},
+		{"test", "-race", "-timeout", testTimeout, "-tags", "production", "./frontend"},
 	} {
 		if err := b.run(command{env: b.deploymentEnv(), name: "go", args: args}); err != nil {
 			return err
