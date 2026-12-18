@@ -662,7 +662,10 @@ function Structure({ survey }: { survey: Survey | null }) {
           <ul className="survey-list">
             {survey.units.map((unit) => (
               <li key={`${unit.path} ${unit.language}`} className="survey-item">
-                <span className="fact-path">{unit.path}</span>
+                <span className="fact-path">
+                  {unit.path}
+                  {unit.path === "." && <span className="survey-path-note">the top of the repository</span>}
+                </span>
                 <span className="survey-detail">{unitLine(unit, names.get(unit.language) ?? unit.language)}</span>
                 {frameworkLines(unit).map((line) => (
                   <span key={line} className="survey-detail">
