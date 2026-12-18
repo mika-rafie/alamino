@@ -1,6 +1,6 @@
 ---
 name: release-workflow
-description: Use when changing the build tool in build/, what a release archive holds, the CI or release workflows, or the checks a release must pass.
+description: Use when changing the build tool in build/, what a release archive holds, the CI workflow, the parked release workflow, or the checks a release must pass.
 user-invocable: false
 metadata:
   internal: true
@@ -8,7 +8,7 @@ metadata:
 
 # Build, release and workflows
 
-Owners: `build/` (the Go program that builds, packages and checks), `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/actions/toolchain`, `.github/actions/install-linux`.
+Owners: `build/` (the Go program that builds, packages and checks), `.github/workflows/ci.yml`, `.github/actions/toolchain`, `.github/actions/install-linux`.
 
 ## One set of steps
 
@@ -47,7 +47,7 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
   It is a folder only root can write to, because the profile lets whatever program sits there set up a user namespace.
 - `.github/actions/install-linux` installs the archive with the README's own `sudo` lines, and `TestCIInstallsOnLinuxWithTheReadmesCommands` keeps the two lists equal.
   Change an install command in both places, or the test fails.
-- `ci.yml` and the `verify` job of `release.yml` then run `try -installed /opt/alamino`, which is the only thing that shows the shipped profile works where Ubuntu restricts user namespaces.
+- `ci.yml` then runs `try -installed /opt/alamino`, which is the only thing that shows the shipped profile works where Ubuntu restricts user namespaces.
 - `go run ./build apparmor` prints the profile for the programs built in a checkout (`devProfileFor`).
   The toolchain action loads it on Linux, so the window check and a plain `try` run under the same rule a person's system applies.
   Do not turn the restriction off in a workflow instead: that would hide exactly the failure a person on Ubuntu would meet.
@@ -63,9 +63,9 @@ Owners: `build/` (the Go program that builds, packages and checks), `.github/wor
   It also fetches every Go module once, with retries, so a network error fails that step and never a test.
 - A step that opens a window runs under `dbus-run-session -- xvfb-run` on Linux, through the `display` value of the job's matrix.
   The session bus is not optional: without one the window opens after three waits of 25 seconds, which is most of the 90 seconds a step gives it.
-- `release.yml`: release-please makes a draft release and its tag, `build` makes one archive per target on its own system, `upload` refuses to upload a set that `check` does not accept, and `verify` downloads the release's files and runs `check` and `try` on each system.
-  On Linux `verify` installs only the runtime libraries the README names and installs the archive with the README's commands, so it also checks that part of the README.
-- The release stays a draft, and no job publishes it.
-  A draft can only be read with a token that may write, which is why `verify` has `contents: write`, and that token is given to the download step alone.
-- The rows of the `build` and `verify` jobs must be the targets of `build/targets.go` (`TestTheReleaseWorkflowBuildsAndVerifiesEveryTarget`), and the README must name every archive (`TestTheReadmeNamesEveryArchive`).
-- `CHANGELOG.md` and `.release-please-manifest.json` belong to release-please, and CI ignores a pull request that only touches them.
+- Releases are paused.
+  `release.yml`, `release-please-config.json` and `.release-please-manifest.json` are kept on the branch `release-parked`, and `main` makes no release.
+  There, release-please makes a draft release and its tag, `build` makes one archive per target on its own system, `upload` refuses to upload a set that `check` does not accept, and `verify` downloads the release's files and runs `check` and `try` on each system; no job publishes a release.
+  Bringing it back brings back `TestTheReleaseWorkflowBuildsAndVerifiesEveryTarget` and `release.yml` in the loop of `TestCIInstallsOnLinuxWithTheReadmesCommands`, both on that branch.
+- The README must name every archive (`TestTheReadmeNamesEveryArchive`).
+- `CHANGELOG.md` was written by release-please and is not edited by hand.

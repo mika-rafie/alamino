@@ -29,7 +29,9 @@ Safest local verification sequence after non-trivial changes:
 - Per-area implementation maps (owning functions, invariants, regression lists): `.agents/skills/<area>/SKILL.md` (`.claude/skills` is a symlink to it).
   Read the matching skill before changing that area.
 - What a release archive holds: `build/targets.go`.
-- Never hand-edit `CHANGELOG.md` or `.release-please-manifest.json`, which release-please writes, or `frontend/bindings/` and `frontend/dist/`, which the build writes.
+- Never hand-edit `CHANGELOG.md`, which release-please wrote, or `frontend/bindings/` and `frontend/dist/`, which the build writes.
+- Releases are paused: the release workflow and the release-please files live on the branch `release-parked`, and `main` makes no release.
+  Do not bring them back unless asked.
 
 ## Invariants every change must keep
 
@@ -78,10 +80,9 @@ Safest local verification sequence after non-trivial changes:
 - `internal/db` is the one SQLite database of both programs.
   Its migration chain is append-only: a step that has shipped is never edited, and a database newer than the program is refused.
 - `build/targets.go` is the one definition of a release.
-  The package step, the check step, the release workflow and the README's install section all follow it, and tests fail when they disagree.
+  The package step, the check step and the README's install section all follow it, and tests fail when they disagree.
   Owner: `release-workflow` skill.
 - In a workflow, every action is pinned to a full commit, every job names its own permissions, and nothing but a `matrix` value is pasted into a script (`build/workflows_test.go`).
-- A release stays a draft until a person publishes it, and no job publishes one.
 
 ## Test and CI conventions
 
