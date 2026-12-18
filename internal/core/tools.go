@@ -36,7 +36,7 @@ var ToolsNotice = []string{
 	"Setting up the tools makes a Python environment under alamino's own folder, from the Python on this machine.",
 	"It installs two packages into it from PyPI, tree-sitter 0.27.0 and tree-sitter-language-pack 1.29.0, each checked against the hashes alamino carries.",
 	"It fetches the grammars the tools parse with from the releases of tree-sitter-language-pack on GitHub, and keeps them in alamino's folder.",
-	"It is the only time alamino reaches PyPI or that host. A measurement fetches nothing.",
+	"It is the only time alamino reaches PyPI or that host, and the tools fetch nothing when they measure.",
 }
 
 // Tools says where the quality tools stand.

@@ -23,7 +23,7 @@ func newTools() *cobra.Command {
 			"find what the tests do not notice.\n\n" +
 			"They are Python programs, and need Python " + strings.TrimPrefix(qualitytools.MinimumPython, "Python ") + " or later on this machine. Setting them\n" +
 			"up makes their environment under alamino's own folder, and it is the one time\n" +
-			"anything is fetched for them. A measurement fetches nothing.",
+			"anything is fetched for them: they fetch nothing when they measure.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
