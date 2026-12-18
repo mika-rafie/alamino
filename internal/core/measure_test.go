@@ -95,6 +95,10 @@ func TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores(t *testing.T) 
 	c, checkout, record := measurable(t)
 	home := c.home
 	before := snapshot(t, checkout.Dir)
+	// A module the person keeps private is not fetched from its repository
+	// past the proxy that is off.
+	t.Setenv("GOPRIVATE", "example.com/private")
+	t.Setenv("GONOPROXY", "example.com/private")
 
 	var order []string
 	sample, err := c.MeasureQuality(ctx, "shop", MeasureOptions{
@@ -134,10 +138,16 @@ func TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores(t *testing.T) 
 		}
 		for name, want := range map[string]string{
 			"PIP_NO_INDEX": "1", "UV_OFFLINE": "1", "npm_config_offline": "true", "GOPROXY": "off",
+			"GOSUMDB": "off", "GOVCS": "*:off",
 			"TREE_SITTER_LANGUAGE_PACK_CACHE_DIR": home.ToolsGrammars(),
 		} {
 			if run.Env[name] != want {
 				t.Errorf("a tool ran with %s=%q, want %q", name, run.Env[name], want)
+			}
+		}
+		for _, name := range []string{"GOPRIVATE", "GONOPROXY", "GONOSUMDB"} {
+			if value := run.Env[name]; value == "" || strings.Contains(value, "example.com/private") {
+				t.Errorf("a tool ran with %s=%q, which go reads as the person's private modules", name, value)
 			}
 		}
 		if url := run.Env["TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL"]; !strings.HasPrefix(url, "http://127.0.0.1:9/") {

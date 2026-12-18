@@ -76,7 +76,8 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   Then crapper, dryer and mutator run one at a time, from the top of the tree, on the files of `measuredFiles` written to a list under `paths.QualityDir`, never on the command line and never through a shell.
   Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`.
 - Every run of a tool has `Environment.Offline` in its environment: the grammar folder under the home, an unreachable grammar list, and `lang.Offline`.
-  Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores` reads the environment each stand-in tool saw.
+  For Go, `GOPROXY=off` alone lets a module `GOPRIVATE` or `GONOPROXY` names be fetched from its repository, so those and `GONOSUMDB` get a pattern that names no module (an empty value would let go read the file `go env -w` writes), and `GOSUMDB` and `GOVCS` are off.
+  Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores` reads the environment each stand-in tool saw, and `TestGoReachesNoNetworkWhateverThePersonSet` asks go itself.
 - mutator changes the measured files the commit changed, or the measured files `--mutate` names (any other is refused), with `--use-existing-coverage` and at most `mutationWorkers` at once.
   Its record (`.metrics/mutate`) is brought in from `paths.QualityDir` before the run and kept back after it, so the next run tries only what changed or lived.
   Exit 3, a mutant lived, is a run that passed.

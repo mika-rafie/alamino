@@ -1,6 +1,10 @@
 package lang
 
 import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -234,5 +238,43 @@ func TestEveryEcosystemIsToldToFetchNothing(t *testing.T) {
 	}
 	if got := Offline(); !slices.Contains(got, "PIP_NO_INDEX=1") || !slices.Contains(got, "GOPROXY=off") {
 		t.Errorf("Offline() = %q", got)
+	}
+}
+
+// A person's GOPRIVATE, GONOPROXY or GONOSUMDB, from the environment or from
+// the file go env -w writes, would have go fetch the modules they name
+// straight from their repositories, and look their sums up, past GOPROXY=off.
+// With the offline variables, go reads none of them and nothing is fetched.
+func TestGoReachesNoNetworkWhateverThePersonSet(t *testing.T) {
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("this test runs go")
+	}
+	private := "example.com/private"
+	settings := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(settings, []byte("GOPRIVATE="+private+"\nGONOPROXY="+private+"\nGOVCS=*:all\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(goTool, "env", "-json", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOVCS", "GOTOOLCHAIN")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "GOENV="+settings, "GOPRIVATE="+private, "GONOSUMDB="+private, "GOFLAGS=-mod=mod")
+	cmd.Env = append(cmd.Env, Offline()...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go env: %v", err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"GOPRIVATE", "GONOPROXY", "GONOSUMDB"} {
+		if strings.Contains(got[name], private) {
+			t.Errorf("go reads %s=%q, which has it fetch %s from its repository", name, got[name], private)
+		}
+	}
+	for name, want := range map[string]string{"GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off", "GOTOOLCHAIN": "local"} {
+		if got[name] != want {
+			t.Errorf("go reads %s=%q, want %q", name, got[name], want)
+		}
 	}
 }

@@ -670,6 +670,7 @@ What is true today:
   `alamino tools setup` installs `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
   Nothing else reaches those places, and the setup runs only when you ask for it.
   When the tools measure, they are told to fetch nothing: the grammars are read from the data folder, and pip, uv, npm, yarn and Go are told to work offline.
+  For Go that also covers the modules your `GOPRIVATE` or `GONOPROXY` names and the checksum database, which Go would otherwise reach past its proxy.
   There is no telemetry and no update check.
   The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
 - **Text that comes from outside is printed as text.**

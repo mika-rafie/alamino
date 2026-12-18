@@ -17,6 +17,7 @@ TOOL = os.path.basename(os.path.dirname(os.path.abspath(__file__)))
 ARGS = sys.argv[1:]
 FILES = [a for a in ARGS if not a.startswith("-") and os.path.isfile(a)]
 WATCHED = ("PIP_NO_INDEX", "UV_OFFLINE", "npm_config_offline", "GOPROXY", "GOTOOLCHAIN",
+           "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOVCS",
            "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR", "TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL")
 
 
