@@ -250,3 +250,41 @@ func (m Manifest) Scripts(content []byte) ([]string, error) {
 	slices.Sort(names)
 	return names, nil
 }
+
+// offline are the variables that tell the tools of each ecosystem to fetch
+// nothing: what they need must be installed already. The quality tools run
+// the tests of a project with them, and may try to install what they miss.
+//
+// For Go, GOPROXY=off is not enough: a module GOPRIVATE or GONOPROXY names
+// is fetched straight from its repository, past the proxy, and a sum is
+// looked up in the checksum database. go reads an empty variable as unset
+// and then takes the value of the file go env -w writes, so each of them is
+// given a pattern that names no module, the checksum database and every
+// version control system are turned off, and git is told not to ask for a
+// password.
+var offline = []struct {
+	ecosystem Ecosystem
+	variables []string
+}{
+	{PyPI, []string{"PIP_NO_INDEX=1", "UV_OFFLINE=1"}},
+	{NPM, []string{"npm_config_offline=true", "YARN_ENABLE_NETWORK=0"}},
+	{Go, []string{
+		"GOPROXY=off", "GOTOOLCHAIN=local",
+		"GOPRIVATE=" + noModule, "GONOPROXY=" + noModule, "GONOSUMDB=" + noModule,
+		"GOSUMDB=off", "GOVCS=*:off", "GIT_TERMINAL_PROMPT=0",
+	}},
+}
+
+// noModule is a pattern of module paths that names no module: .invalid is a
+// name no host has.
+const noModule = "alamino.invalid/no-module"
+
+// Offline returns the variables that keep the tools of every ecosystem from
+// fetching anything, as NAME=value.
+func Offline() []string {
+	var all []string
+	for _, of := range offline {
+		all = append(all, of.variables...)
+	}
+	return all
+}

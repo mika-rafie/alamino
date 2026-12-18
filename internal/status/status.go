@@ -1,15 +1,20 @@
 // Package status derives where a task stands and what can be done with it,
-// what can be done with an item of a plan, and where the setup recipe of a
-// project stands.
+// what can be done with an item of a plan, where the setup recipe of a
+// project stands, where the quality tools stand, and whether a project can be
+// measured.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The window and the alamino command both show
-// what Of, OfPlanItem and OfRecipe return, and the core refuses an action
+// what Of, OfPlanItem, OfRecipe, OfTools and OfMeasurement return, and the core
+// refuses an action
 // whose control they disabled, so the screen, the command and the guard all
 // follow one rule.
 package status
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // State is where a task stands.
 type State string
@@ -285,6 +290,161 @@ func OfRecipe(f RecipeFacts) RecipeStatus {
 // Control returns the control of an action on a recipe. The second result is
 // false for an action a recipe does not have.
 func (s RecipeStatus) Control(action Action) (Control, bool) {
+	for _, c := range s.Controls {
+		if c.Action == action {
+			return c, true
+		}
+	}
+	return Control{}, false
+}
+
+// SetUpTools makes what the quality tools need: their Python environment,
+// their packages and their grammars.
+const SetUpTools Action = "setup"
+
+// ToolsState is where the quality tools stand.
+type ToolsState string
+
+const (
+	// ToolsReady is a setup with nothing missing: a measurement can run.
+	ToolsReady ToolsState = "ready"
+	// ToolsIncomplete is a setup that was not made, or that lacks a part.
+	ToolsIncomplete ToolsState = "incomplete"
+	// ToolsNoPython is a machine with no Python the tools run on, and no
+	// environment made from one.
+	ToolsNoPython ToolsState = "no-python"
+)
+
+// ToolsFacts is what is on the machine and under the home about the quality
+// tools.
+type ToolsFacts struct {
+	// PythonFound says the environment was made from an interpreter, or that
+	// one recent enough is on the machine. PythonProblem says what was found
+	// when none is, such as "Python 3.11 or later was not found (python3 is
+	// Python 3.7.13)".
+	PythonFound   bool
+	PythonProblem string
+	// Environment says the Python environment is there with the pinned
+	// packages, and Tools that the tools written out are the program's.
+	Environment bool
+	Tools       bool
+	// MissingGrammars are the grammars the languages need that are not
+	// there.
+	MissingGrammars []string
+	// Busy says a setup of the tools or a measurement is running.
+	Busy bool
+}
+
+// ToolsStatus is where the quality tools stand and what can be done.
+type ToolsStatus struct {
+	State ToolsState `json:"state"`
+	// Label is what the state is called.
+	Label string `json:"label"`
+	// Missing says what a measurement needs that is not there, a sentence
+	// each, and is empty when nothing is.
+	Missing []string `json:"missing"`
+	// Controls is every action there is, each enabled or disabled with its
+	// reason.
+	Controls []Control `json:"controls"`
+}
+
+// OfTools derives where the quality tools stand.
+//
+// A setup is what fetches the tools' packages and grammars, and a
+// measurement never does, so a measurement needs a setup with nothing
+// missing.
+func OfTools(f ToolsFacts) ToolsStatus {
+	s := ToolsStatus{State: ToolsReady, Label: "Set up", Missing: []string{}}
+	if !f.PythonFound {
+		s.Missing = append(s.Missing, f.PythonProblem+": install it, then set up the tools.")
+	}
+	if !f.Environment {
+		s.Missing = append(s.Missing, "The Python environment of the tools is not made with the packages they need.")
+	}
+	if !f.Tools {
+		s.Missing = append(s.Missing, "The tools are not written out as this program carries them.")
+	}
+	if len(f.MissingGrammars) > 0 {
+		s.Missing = append(s.Missing, fmt.Sprintf("The grammars of %s are not fetched.", strings.Join(f.MissingGrammars, ", ")))
+	}
+
+	setup := Control{Action: SetUpTools, Label: "Set up the tools", Enabled: true}
+	switch {
+	case !f.PythonFound:
+		s.State, s.Label = ToolsNoPython, "No Python"
+		setup.Enabled, setup.Reason = false, f.PythonProblem+": install it first."
+	case len(s.Missing) > 0:
+		s.State, s.Label = ToolsIncomplete, "Not set up"
+	default:
+		setup.Enabled, setup.Reason = false, "The tools are set up, and nothing is missing."
+	}
+	if f.Busy && setup.Enabled {
+		setup.Enabled, setup.Reason = false, "A setup of the tools or a measurement is running."
+	}
+	s.Controls = []Control{setup}
+	return s
+}
+
+// Control returns the control of an action on the tools. The second result
+// is false for an action the tools do not have.
+func (s ToolsStatus) Control(action Action) (Control, bool) {
+	for _, c := range s.Controls {
+		if c.Action == action {
+			return c, true
+		}
+	}
+	return Control{}, false
+}
+
+// Measure measures the quality of a project at the head of its default
+// branch.
+const Measure Action = "measure"
+
+// MeasurementFacts is what a measurement of a project needs, as it is now.
+type MeasurementFacts struct {
+	// ToolsReady says the quality tools are set up with nothing missing.
+	ToolsReady bool
+	// RecipeConfirmed says a person confirmed the recipe of the project as
+	// it is, so its commands may run.
+	RecipeConfirmed bool
+	// Surveyed says the structure of the project was read at a commit the
+	// app's clone holds, and Measurable that some of it is in a language
+	// the tools read.
+	Surveyed   bool
+	Measurable bool
+	// Busy says a setup of the tools or a measurement is running.
+	Busy bool
+}
+
+// MeasurementStatus is whether the quality of a project can be measured now.
+type MeasurementStatus struct {
+	Controls []Control `json:"controls"`
+}
+
+// OfMeasurement derives whether the quality of a project can be measured.
+//
+// A measurement runs the commands of the recipe in a working tree before
+// the tools, so it needs the same confirmation as a check.
+func OfMeasurement(f MeasurementFacts) MeasurementStatus {
+	measure := Control{Action: Measure, Label: "Measure", Enabled: true}
+	switch {
+	case !f.ToolsReady:
+		measure.Enabled, measure.Reason = false, "The quality tools are not set up: set them up first."
+	case !f.Surveyed:
+		measure.Enabled, measure.Reason = false, "The structure of this project was not read: refresh the project first."
+	case !f.Measurable:
+		measure.Enabled, measure.Reason = false, "No part of this project is written in a language the quality tools read."
+	case !f.RecipeConfirmed:
+		measure.Enabled, measure.Reason = false, "The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them."
+	case f.Busy:
+		measure.Enabled, measure.Reason = false, "A setup of the tools or a measurement is running."
+	}
+	return MeasurementStatus{Controls: []Control{measure}}
+}
+
+// Control returns the control of an action on a measurement. The second
+// result is false for an action there is not.
+func (s MeasurementStatus) Control(action Action) (Control, bool) {
 	for _, c := range s.Controls {
 		if c.Action == action {
 			return c, true

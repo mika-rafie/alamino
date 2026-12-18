@@ -6,6 +6,9 @@ Install what the README lists under "From source" for your system: [macOS](READM
 To run the Go tests on Windows you also need a C compiler such as MinGW-w64 `gcc`, because the race detector needs one there.
 The app itself builds without it.
 
+The tests of the quality tools need Python 3.11 or later, and are skipped without it.
+CI has it on every system, so a change there is checked even when your machine lacks it.
+
 On Ubuntu 23.10 or later, a program you build here cannot open a window until an AppArmor profile allows it a user namespace, which the sandbox of the webview needs.
 Load the profile for this checkout once after each restart:
 
@@ -99,6 +102,23 @@ The table of tools in `internal/lang/tool.go` is what a setup recipe is proposed
    `TestEveryToolIsWellFormedAndReadsItsOwnCommands` already fails for a tool that does not read back the commands it proposes, which is what lets a command of a CI workflow take the place of the proposed one.
 
 A proposal is not stored, so a project whose recipe nobody changed gets the new commands the next time its recipe is read.
+
+### Updating a quality tool
+
+crapper, dryer and mutator are vendored under `internal/qualitytools/vendored`, and the programs carry them as they are there.
+
+1. Change the commit of the tool in `Tools` in `internal/qualitytools/qualitytools.go`.
+2. Run `go run ./build vendortools`.
+   It clones each tool at its pinned commit, copies its licence, its README, its `pyproject.toml` and its sources, and applies its patches.
+3. If a patch no longer applies, remake it against the new commit, or drop it once the tool does what it did.
+   A patch in `internal/qualitytools/patches` starts with a paragraph that says why it is there and when it goes, then the output of `git diff` in the tool's own repository.
+4. Run the tool's own tests on the patched copy, then `make test`.
+   `TestEachPatchIsAppliedToItsVendoredTool` fails when a patch and the vendored copy disagree.
+
+Never edit a file under `vendored/` by hand: run the step again.
+
+To move `tree-sitter` or `tree-sitter-language-pack` to another version, change `internal/qualitytools/requirements.txt` with the hash of every wheel PyPI holds for the new version, and `GrammarManifest` to the release of the language pack.
+A program that carries other pins asks every person to set the tools up again.
 
 ## How a release is made
 

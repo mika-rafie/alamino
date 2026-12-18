@@ -350,3 +350,31 @@ func TestAnAddressLosesItsSecretAndNothingElse(t *testing.T) {
 		}
 	}
 }
+
+func TestChangedAreTheFilesACommitAddedOrChanged(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Write("README.md", "# widgets\n")
+	repo.Write("api/main.py", "print('widgets')\n")
+	root := repo.Commit("first")
+	repo.Write("api/main.py", "print('changed')\n")
+	repo.Write("web/new file.js", "export {}\n")
+	repo.Git("rm", "--quiet", "README.md")
+	second := repo.Commit("second")
+	c := cloneOf(t, repo)
+	if _, err := c.Fetch(context.Background(), "main"); err != nil {
+		t.Fatal(err)
+	}
+
+	for commit, want := range map[string][]string{
+		root:   {"README.md", "api/main.py"},
+		second: {"api/main.py", "web/new file.js"},
+	} {
+		got, err := c.Changed(context.Background(), commit)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("Changed(%s) = %q (err %v), want %q", commit[:7], got, err, want)
+		}
+	}
+	if _, err := c.Changed(context.Background(), "--output=x"); err == nil {
+		t.Error("Changed took an option for a commit")
+	}
+}

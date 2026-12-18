@@ -164,8 +164,18 @@ func TestExcludedFilesAreNotSeenAsNewInAWorktree(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		excluded = append(excluded, "web/a b ")
 	}
-	others := []string{"web/.env", "api/.envx", "sub/api/.env", "api/it's 1", "notes"}
+	// Folders named as the tools name theirs, where the tools write
+	// nothing, are the project's own and are seen.
+	others := []string{"web/.env", "api/.envx", "sub/api/.env", "api/it's 1", "notes",
+		"pkg/target/new.go", "target/new.go", "web/.metrics/notes.md", "web/target/coverage/lcov.info"}
 	for _, file := range append(append([]string{}, excluded...), others...) {
+		put(file)
+	}
+	// What the quality tools write is passed over whatever the list: at the
+	// top, and the cover profile of a Go module in its folder.
+	for _, file := range []string{".metrics/crap.edn", ".metrics/mutate/a.edn", "target/coverage/go/coverage.out",
+		"target/coverage/python/api/lcov.info", "target/mutator-backup/api/app/main.py", "target/mutation-workers/run-1/api/app/main.py",
+		"api/target/coverage/go/coverage.out", "services/billing/api/target/coverage/go/coverage.out"} {
 		put(file)
 	}
 

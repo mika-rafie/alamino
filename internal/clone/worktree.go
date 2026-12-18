@@ -57,16 +57,35 @@ func (c Clone) RemoveWorktree(ctx context.Context, dir string) error {
 	return nil
 }
 
+// toolState is the folders the quality tools write in a working tree, as
+// lines of an exclude file, each tied to where they write it so that a
+// folder of the project with the same name is still seen: their scores
+// under .metrics at the top, the coverage reports of crapper, the backups of
+// mutator and its workers under target at the top, and the cover profile
+// crapper has go test write in the folder of each Go module.
+var toolState = []string{
+	"/.metrics/",
+	"/target/coverage/",
+	"/target/mutator-backup/",
+	"/target/mutation-workers/",
+	"**/target/coverage/go/",
+}
+
 // SetExcluded makes git pass over the given files in every working tree of
 // the clone, in place of the ones given before. Each is an exact path from
 // the top of the repository, with slashes.
 //
 // They are the files a recipe copies into a working tree. Git does not show
 // them as new and does not add them, so a copy does not end up in a commit
-// by an "add everything".
+// by an "add everything". Git also passes over what the quality tools write,
+// in every list.
 func (c Clone) SetExcluded(files []string) error {
 	var b strings.Builder
-	b.WriteString("# Written by alamino: the files a recipe copies into a working tree.\n")
+	b.WriteString("# Written by alamino: what the quality tools write in a working tree.\n")
+	for _, folder := range toolState {
+		b.WriteString(folder + "\n")
+	}
+	b.WriteString("# The files a recipe copies into a working tree.\n")
 	for _, file := range files {
 		if file == "" || strings.ContainsAny(file, "\n\r\x00") {
 			return fmt.Errorf("%q cannot be a file git passes over", file)

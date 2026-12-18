@@ -15,20 +15,32 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		t.Errorf("Root() = %q, want %q", p.Root(), root)
 	}
 	for name, got := range map[string]string{
-		"DB":            p.DB(),
-		"ClonesDir":     p.ClonesDir(),
-		"CloneDir":      p.CloneDir("project1"),
-		"CardsDir":      p.CardsDir(),
-		"CardDir":       p.CardDir("card1"),
-		"ChecksDir":     p.ChecksDir(),
-		"CheckDir":      p.CheckDir("project1"),
-		"CheckLock":     p.CheckLock("project1"),
-		"CheckRunning":  p.CheckRunning("project1"),
-		"CheckLog":      p.CheckLog("project1"),
-		"LogsDir":       p.LogsDir(),
-		"CLILog":        p.CLILog(),
-		"AppLog":        p.AppLog(),
-		"ServerPIDsDir": p.ServerPIDsDir(),
+		"DB":               p.DB(),
+		"ClonesDir":        p.ClonesDir(),
+		"CloneDir":         p.CloneDir("project1"),
+		"CardsDir":         p.CardsDir(),
+		"CardDir":          p.CardDir("card1"),
+		"ChecksDir":        p.ChecksDir(),
+		"CheckDir":         p.CheckDir("project1"),
+		"CheckLock":        p.CheckLock("project1"),
+		"CheckRunning":     p.CheckRunning("project1"),
+		"CheckLog":         p.CheckLog("project1"),
+		"ToolsDir":         p.ToolsDir(),
+		"ToolsEnvironment": p.ToolsEnvironment(),
+		"ToolsSource":      p.ToolsSource(),
+		"ToolsGrammars":    p.ToolsGrammars(),
+		"ToolsState":       p.ToolsState(),
+		"ToolsLock":        p.ToolsLock(),
+		"ToolsRunning":     p.ToolsRunning(),
+		"ToolsLog":         p.ToolsLog(),
+		"MeasuresDir":      p.MeasuresDir(),
+		"MeasureDir":       p.MeasureDir("project1"),
+		"MeasureLog":       p.MeasureLog("project1"),
+		"QualityDir":       p.QualityDir("project1"),
+		"LogsDir":          p.LogsDir(),
+		"CLILog":           p.CLILog(),
+		"AppLog":           p.AppLog(),
+		"ServerPIDsDir":    p.ServerPIDsDir(),
 	} {
 		if !Contains(root, got) || got == root {
 			t.Errorf("%s = %q, want a path below %q", name, got, root)
@@ -99,7 +111,7 @@ func TestEnsureDirsCreatesOwnerOnlyDirectories(t *testing.T) {
 	if err := p.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{p.Root(), p.ClonesDir(), p.CardsDir(), p.ChecksDir(), p.LogsDir(), p.ServerPIDsDir()} {
+	for _, dir := range []string{p.Root(), p.ClonesDir(), p.CardsDir(), p.ChecksDir(), p.ToolsDir(), p.LogsDir(), p.ServerPIDsDir()} {
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatalf("%s was not created: %v", dir, err)

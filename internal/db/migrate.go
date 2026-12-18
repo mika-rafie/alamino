@@ -23,6 +23,7 @@ var migrations = []migration{
 	{name: "sessions", sql: sessionsStep},
 	{name: "setup", sql: setupStep},
 	{name: "setup confirmed and checked", sql: setupConfirmedStep},
+	{name: "quality samples", sql: qualitySampleStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -168,6 +169,37 @@ const setupConfirmedStep = `
 ALTER TABLE project_setup ADD COLUMN confirmed_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE project_setup ADD COLUMN checked_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE project_setup ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
+`
+
+// A quality sample is what one measurement of a project found at one
+// commit, with the quality tools named by the digest of their sources. A
+// commit measured twice has two samples. The scores are columns, so they can
+// be compared from commit to commit; a NULL score is one the measurement
+// could not take (a tool that did not run or did not pass, no function with
+// a CRAP score, no coverage report), so it never reads as a zero.
+// detail is the JSON text of the functions, duplicates and mutated forms
+// behind the scores and of what each command came to, read as a whole and
+// never queried by field. Nothing a tool or a command printed is in it.
+const qualitySampleStep = `
+CREATE TABLE quality_sample (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id       INTEGER NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+	commit_id        TEXT NOT NULL,
+	measured_at      TEXT NOT NULL,
+	tools            TEXT NOT NULL,
+	functions        INTEGER,
+	crap_worst       REAL,
+	crap_above       INTEGER,
+	duplicates       INTEGER,
+	mutants_killed   INTEGER,
+	mutants_survived INTEGER,
+	coverage         REAL,
+	tests_passed     INTEGER NOT NULL,
+	tests_failed     INTEGER NOT NULL,
+	detail           TEXT NOT NULL
+) STRICT;
+CREATE INDEX quality_sample_by_project ON quality_sample (project_id, measured_at);
+CREATE INDEX quality_sample_by_commit ON quality_sample (project_id, commit_id);
 `
 
 // migrate applies the steps the database has not seen yet, each in its own

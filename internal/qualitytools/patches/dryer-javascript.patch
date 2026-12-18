@@ -1,0 +1,72 @@
+dryer reads TypeScript but not JavaScript: its table of extensions holds .ts,
+.tsx, .mts and .cts only, so on a project written in JavaScript it answers "No
+source files to analyze". This patch adds .js, .jsx, .mjs and .cjs, their test
+suffixes, and parses them with the javascript grammar, the one crapper and
+mutator already use for them. dryer's own 104 tests pass with it.
+
+Drop it, and its name from the dryer entry of Tools in qualitytools.go, once
+dryer upstream reads JavaScript.
+
+diff --git a/src/dryer/cli.py b/src/dryer/cli.py
+index 275e16e..c7358ee 100644
+--- a/src/dryer/cli.py
++++ b/src/dryer/cli.py
+@@ -30,7 +30,8 @@ similarity of those structural fingerprints, the same score as dry4clj.
+ Prints a report and writes .metrics/dry.edn.
+ 
+ Languages: Clojure (.clj .cljc .cljs .cljd .bb), Java (.java), Go (.go),
+-TypeScript (.ts .tsx .mts .cts), Rust (.rs), Python (.py), Swift (.swift).
++TypeScript and JavaScript (.ts .tsx .mts .cts .js .jsx .mjs .cjs),
++Rust (.rs), Python (.py), Swift (.swift).
+ 
+ Options:
+   -h, --help                    Print this help and exit.
+diff --git a/src/dryer/discover.py b/src/dryer/discover.py
+index a1ef4c3..4973431 100644
+--- a/src/dryer/discover.py
++++ b/src/dryer/discover.py
+@@ -19,6 +19,10 @@ EXTENSIONS = {
+     ".tsx": "typescript",
+     ".mts": "typescript",
+     ".cts": "typescript",
++    ".js": "typescript",
++    ".jsx": "typescript",
++    ".mjs": "typescript",
++    ".cjs": "typescript",
+     ".rs": "rust",
+     ".py": "python",
+     ".swift": "swift",
+@@ -62,6 +66,14 @@ _TEST_SUFFIXES = (
+     ".spec.mts",
+     ".test.cts",
+     ".spec.cts",
++    ".test.js",
++    ".spec.js",
++    ".test.jsx",
++    ".spec.jsx",
++    ".test.mjs",
++    ".spec.mjs",
++    ".test.cjs",
++    ".spec.cjs",
+     "_test.py",
+     "Tests.swift",
+ )
+diff --git a/src/dryer/extract.py b/src/dryer/extract.py
+index 7a00e06..c2b9530 100644
+--- a/src/dryer/extract.py
++++ b/src/dryer/extract.py
+@@ -29,9 +29,14 @@ _DEFINITION_PARENTS = {
+ }
+ 
+ 
++_JS_SUFFIXES = (".jsx", ".mjs", ".cjs", ".js")
++
++
+ def _grammar(path: str) -> str:
+     if path.endswith(".tsx"):
+         return "tsx"
++    if path.endswith(_JS_SUFFIXES):
++        return "javascript"
+     return "typescript"
+ 
+ 
