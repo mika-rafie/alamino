@@ -56,6 +56,7 @@ function aRecipe(project: string): ProjectRecipe {
     status: {
       state: "unconfirmed",
       label: "Not confirmed",
+      checking: "",
       controls: [{ action: "confirm", label: "Confirm", enabled: true, reason: "" }],
     },
     check: null,
