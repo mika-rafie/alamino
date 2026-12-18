@@ -14,7 +14,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
-| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
+| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | In progress: the tools that measure are carried and set up from the command, and measuring with them comes next |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
 
@@ -37,6 +37,7 @@ What works today:
 - `alamino task` keeps a backlog of tasks for each project, and `alamino status` prints where every task stands.
 - `alamino plan list` reads the plan files of a project, and an item of a plan becomes a task.
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
+- `alamino tools setup` sets up the three tools alamino measures quality with, and `alamino tools status` says what they still miss.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -236,7 +237,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
-It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check while it runs, under `checks/`, and the logs.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check while it runs, under `checks/`, the quality tools with their Python environment and their grammars, under `tools/`, and the logs.
 The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
@@ -520,6 +521,55 @@ It keeps nothing of what was said in a session.
 The app looks at the sessions of the last 7 days when its window opens, and again five minutes after each look ends, so the board keeps up without the command.
 Sessions in the app lists them as `alamino session list` does, says what the last look found and which agent could not be read, and looks again when you ask.
 
+### Set up the quality tools
+
+alamino measures the quality of a project with three tools it carries in its programs.
+[crapper](https://github.com/unclebob/crapper) scores each function by its complexity and how much of it the tests cover, [dryer](https://github.com/unclebob/dryer) finds functions shaped like another, and [mutator](https://github.com/unclebob/mutator) changes the code one place at a time to find what the tests do not notice.
+They read Python, JavaScript, TypeScript and Go.
+
+They are Python programs, and they need Python 3.11 or later on your machine.
+alamino looks for `python3.14` down to `python3.11`, then `python3` and `python`, on your `PATH`, or `py -3` on Windows.
+Set `ALAMINO_PYTHON` to the path of an interpreter to use that one.
+
+The tools parse code with tree-sitter, which comes as two packages from PyPI and a set of grammars.
+Neither comes with alamino, so you set them up once:
+
+```sh
+alamino tools setup
+```
+
+```text
+Before it runs
+  Setting up the tools makes a Python environment under alamino's own folder, from the Python on this machine.
+  It installs two packages into it from PyPI, tree-sitter 0.27.0 and tree-sitter-language-pack 1.29.0, each checked against the hashes alamino carries.
+  It fetches the grammars the tools parse with from the releases of tree-sitter-language-pack on GitHub, and keeps them in alamino's folder.
+  It is the only time alamino reaches PyPI or that host. A measurement fetches nothing.
+
+  done     make the Python environment from /usr/local/bin/python3.12 (Python 3.12.8)  1.6s
+  done     install the pinned packages  1.7s
+  done     write out the tools  0.0s
+  done     fetch the grammars of python, javascript, typescript, tsx, go  6.3s
+
+The quality tools: set up.
+  Python    3.12.8 (/usr/local/bin/python3.12)
+  Grammars  go, javascript, python, tsx, typescript
+  Set up    2026-05-08 09:12
+  Folder    /Users/you/.alamino/tools
+
+What the last setup printed is in /Users/you/.alamino/logs/tools.log.
+
+You cannot
+  Set up the tools  The tools are set up, and nothing is missing.
+```
+
+Each step is done only when it is missing, so running the setup again after one that stopped picks up where it was.
+The packages are installed from wheels only, each checked against its hash, and the grammars are kept under `tools/` in the data folder, never in your cache folder.
+`alamino tools status` says whether the tools are set up and what they still miss, and changes nothing.
+Both print JSON with `--json`.
+
+The language pack has wheels for macOS 15 or later, for Linux with glibc 2.34 or later, and for Windows, on x86-64 and arm64.
+On an older system the setup stops at the install, says so, and the tools stay unset.
+
 ## Security notes
 
 These are the risks that stay with you when you run alamino.
@@ -557,9 +607,11 @@ What is true today:
   The clone under the data folder holds the default branch of the repository and its history, readable by your user only.
   `alamino project remove`, or removing the project in the window, deletes it.
   A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
-- **alamino talks to one place: the origin of a project you register.**
+- **alamino talks to the origin of a project you register, and to PyPI and GitHub only when you set up its quality tools.**
   `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it.
   Nothing is pushed, and your checkout is only read.
+  `alamino tools setup` installs `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
+  Nothing else reaches those places, and the setup runs only when you ask for it.
   There is no telemetry and no update check.
   The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
 - **Text that comes from outside is printed as text.**
@@ -600,6 +652,11 @@ What is true today:
   A checkout can name a program that git starts when it looks at the files, its file system monitor, and alamino tells git not to start it.
   The names are printed and not stored.
   A file you name with `--copy` is stored by its path, and only a check of the recipe opens it, to copy it.
+- **The quality tools run code that alamino did not write.**
+  The three tools are copied into this repository at a pinned commit, with their licences, and run from the data folder with the Python you have.
+  `pip` installs the two packages they need only when each file matches a hash alamino carries, and only from wheels, so no package builds anything on your machine.
+  The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
+  The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
 - **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 

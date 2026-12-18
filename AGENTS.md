@@ -51,8 +51,13 @@ Safest local verification sequence after non-trivial changes:
 - Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
   The one line a shell runs is a command of a setup recipe that a person confirmed.
 - No telemetry, no update check and no analytics client.
-  The programs contact one place, the origin of a registered project, and only to fetch (`internal/clone`).
+  The programs contact the origin of a registered project, and only to fetch (`internal/clone`).
+  The one other place is reached only by the setup of the quality tools a person asks for (`alamino tools setup`): PyPI for the two packages pinned by hash in `internal/qualitytools/requirements.txt`, and the release host of the grammars.
+  A measurement fetches nothing.
   The README's "Security notes" say so, and a change that adds another place updates them.
+- The quality tools (crapper, dryer, mutator) are vendored at a pinned commit under `internal/qualitytools/vendored` by `go run ./build vendortools`, with their licences and the patches of `internal/qualitytools/patches`, and are never edited by hand.
+  Their environment, sources and grammars live under the home, and what they write in a working tree (`.metrics/`, `target/`) is excluded in the app's clone, never in the person's checkout.
+  Owner: `quality` skill.
 - The person's checkout is only read: its origin address, the folder it is in, its plan files, which are opened as files with no git command, the names of the files git ignores in it, and the files a confirmed recipe copies.
   Never fetch into it, write to it, or run a git command there that takes a lock or starts a program the checkout names (`ignoredFiles` in `internal/core/recipe.go` shows how one is kept from it).
   Everything the app does with a repository happens in its own bare clone under the home (`internal/clone`).
