@@ -29,6 +29,10 @@ type Language struct {
 	// isTest reports whether a source file of this language is a test, from
 	// its slash-separated path.
 	isTest func(file string) bool
+	// Grammars are the tree-sitter grammars the quality tools parse its
+	// files with, by the names tree-sitter-language-pack gives them. A setup
+	// of the tools fetches them.
+	Grammars []string
 }
 
 // Ecosystem names a package registry and the manifests written for it.
@@ -71,6 +75,7 @@ var languages = []Language{
 	{
 		ID: "python", Name: "Python", Ecosystem: PyPI,
 		Extensions: []string{".py"},
+		Grammars:   []string{"python"},
 		isTest: func(file string) bool {
 			base := path.Base(file)
 			return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py" ||
@@ -81,17 +86,20 @@ var languages = []Language{
 		ID: "javascript", Name: "JavaScript", Ecosystem: NPM,
 		Extensions:          []string{".js", ".jsx", ".mjs", ".cjs"},
 		InterfaceExtensions: []string{".jsx"},
+		Grammars:            []string{"javascript"},
 		isTest:              isScriptTest,
 	},
 	{
 		ID: "typescript", Name: "TypeScript", Ecosystem: NPM,
 		Extensions:          []string{".ts", ".tsx", ".mts", ".cts"},
 		InterfaceExtensions: []string{".tsx"},
+		Grammars:            []string{"typescript", "tsx"},
 		isTest:              isScriptTest,
 	},
 	{
 		ID: "go", Name: "Go", Ecosystem: Go,
 		Extensions: []string{".go"},
+		Grammars:   []string{"go"},
 		isTest:     func(file string) bool { return strings.HasSuffix(file, "_test.go") },
 	},
 }
@@ -180,6 +188,20 @@ var frameworks = []Framework{
 // else orders them.
 func Languages() []Language {
 	return slices.Clone(languages)
+}
+
+// Grammars returns the grammars of every language of the table, each once,
+// in the order of the table.
+func Grammars() []string {
+	var names []string
+	for _, l := range languages {
+		for _, g := range l.Grammars {
+			if !slices.Contains(names, g) {
+				names = append(names, g)
+			}
+		}
+	}
+	return names
 }
 
 // ByID returns the language with this id.

@@ -1,6 +1,6 @@
 name: Toolchain
 description: >-
-  Go, Node and pnpm at the versions the repository names, and every Go module
+  Go, Node, pnpm and Python at the versions the repository names, and every Go module
   the build needs. On Linux, also the libraries the window is built against, a
   display server and a session bus to open it on, and leave to start the
   webview's sandbox.
@@ -47,6 +47,13 @@ runs:
         node-version-file: frontend/.node-version
         cache: pnpm
         cache-dependency-path: frontend/pnpm-lock.yaml
+
+    # The quality tools are Python programs, and their tests make a Python
+    # environment from this one, with wheels and grammars the tests make, so
+    # they fetch nothing. It is the oldest Python the tools run on.
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.11"
 
     # The window is GTK 4 with WebKitGTK 6.0. A runner has no screen and no
     # session bus, so the steps that open the window run under xvfb-run inside

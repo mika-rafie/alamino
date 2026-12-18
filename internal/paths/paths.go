@@ -84,6 +84,35 @@ func (p *Paths) CheckLog(projectID string) string {
 	return filepath.Join(p.root, "logs", "check-"+projectID+".log")
 }
 
+// ToolsDir holds the quality tools and the Python environment they run in,
+// which a setup of the tools makes. Nothing a measurement runs downloads
+// anything into it.
+func (p *Paths) ToolsDir() string { return filepath.Join(p.root, "tools") }
+
+// ToolsEnvironment is the Python environment of the quality tools: the
+// interpreter and the packages they need, pinned.
+func (p *Paths) ToolsEnvironment() string { return filepath.Join(p.root, "tools", "env") }
+
+// ToolsSource holds the sources of the quality tools, written out of the
+// program, and the script that starts one of them.
+func (p *Paths) ToolsSource() string { return filepath.Join(p.root, "tools", "src") }
+
+// ToolsGrammars is where the grammars the quality tools parse with are kept.
+// It is in the place of the cache folder of the person, where the tools
+// would otherwise fetch them on first use.
+func (p *Paths) ToolsGrammars() string { return filepath.Join(p.root, "tools", "grammars") }
+
+// ToolsState records what the last setup of the tools made.
+func (p *Paths) ToolsState() string { return filepath.Join(p.root, "tools", "state.json") }
+
+// ToolsLock is the file a setup of the tools, or a measurement, holds a lock
+// on while it runs, so that one of them runs at a time in either program.
+func (p *Paths) ToolsLock() string { return filepath.Join(p.root, "tools", "busy.lock") }
+
+// ToolsLog is what the last setup of the tools printed. Each setup writes it
+// anew.
+func (p *Paths) ToolsLog() string { return filepath.Join(p.root, "logs", "tools.log") }
+
 // LogsDir holds the logs of the two programs and of the role runs.
 func (p *Paths) LogsDir() string { return filepath.Join(p.root, "logs") }
 
@@ -105,6 +134,7 @@ func (p *Paths) EnsureDirs() error {
 		p.ClonesDir(),
 		p.CardsDir(),
 		p.ChecksDir(),
+		p.ToolsDir(),
 		p.LogsDir(),
 		p.ServerPIDsDir(),
 	}

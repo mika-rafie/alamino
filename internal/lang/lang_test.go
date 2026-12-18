@@ -81,7 +81,7 @@ func TestAnInterfaceFileIsToldFromItsExtension(t *testing.T) {
 func TestTheTableIsWellFormed(t *testing.T) {
 	ids, extensions := map[string]bool{}, map[string]string{}
 	for _, l := range Languages() {
-		if l.ID == "" || l.Name == "" || l.Ecosystem == "" || len(l.Extensions) == 0 || l.isTest == nil {
+		if l.ID == "" || l.Name == "" || l.Ecosystem == "" || len(l.Extensions) == 0 || l.isTest == nil || len(l.Grammars) == 0 {
 			t.Errorf("the language %q is incomplete: %+v", l.ID, l)
 		}
 		if ids[l.ID] {
@@ -111,6 +111,11 @@ func TestTheTableIsWellFormed(t *testing.T) {
 	}
 	if _, ok := ByID("cobol"); ok {
 		t.Error("ByID found a language that is not in the table")
+	}
+	// Every language is measured, so a setup of the tools fetches a grammar
+	// for each, and each grammar once.
+	if got, want := Grammars(), []string{"python", "javascript", "typescript", "tsx", "go"}; !slices.Equal(got, want) {
+		t.Errorf("Grammars() = %q, want %q", got, want)
 	}
 
 	frameworkIDs, packages := map[string]bool{}, map[string]string{}
