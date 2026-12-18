@@ -31,6 +31,7 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"ToolsGrammars":    p.ToolsGrammars(),
 		"ToolsState":       p.ToolsState(),
 		"ToolsLock":        p.ToolsLock(),
+		"ToolsRunning":     p.ToolsRunning(),
 		"ToolsLog":         p.ToolsLog(),
 		"MeasuresDir":      p.MeasuresDir(),
 		"MeasureDir":       p.MeasureDir("project1"),

@@ -1,16 +1,19 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/qualitytools/toolstest"
 	"github.com/mika-rafie/alamino/internal/status"
@@ -86,14 +89,7 @@ func TestOneSetupOrMeasurementRunsAtATime(t *testing.T) {
 	toolstest.Python(t)
 	c, home := newCore(t)
 	c.toolSources = toolstest.Sources(t)
-	if err := os.MkdirAll(home.ToolsDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	held, taken, err := filelock.TryLock(home.ToolsLock())
-	if err != nil || !taken {
-		t.Fatalf("take the lock: %v, %v", taken, err)
-	}
-	defer held.Unlock()
+	toolsElsewhere(t, home)
 
 	tools, err := c.Tools(ctx)
 	if err != nil {
@@ -108,6 +104,50 @@ func TestOneSetupOrMeasurementRunsAtATime(t *testing.T) {
 	}
 	if _, err := os.Stat(home.ToolsState()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused setup wrote its record: %v", err)
+	}
+}
+
+// A look at the status of the tools, from either program, never turns a
+// setup or a measurement away: only another setup or measurement does.
+func TestALookAtTheToolsNeverTurnsASetupAway(t *testing.T) {
+	c, _ := newCore(t)
+	looking, stop := context.WithCancel(ctx)
+	var looks sync.WaitGroup
+	for range 4 {
+		looks.Go(func() {
+			for looking.Err() == nil {
+				c.toolsBusy()
+			}
+		})
+	}
+	defer func() {
+		stop()
+		looks.Wait()
+	}()
+	for i := range 2000 {
+		release, err := c.lockTools(ctx)
+		if err != nil {
+			t.Fatalf("take %d of the lock of the tools, with looks at the status: %v", i, err)
+		}
+		if err := release(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// toolsElsewhere holds the locks a setup or a measurement holds, as the
+// other program does while it runs one, until the test ends.
+func toolsElsewhere(t *testing.T, home *paths.Paths) {
+	t.Helper()
+	if err := os.MkdirAll(home.ToolsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{home.ToolsLock(), home.ToolsRunning()} {
+		lock, held, err := filelock.TryLock(file)
+		if err != nil || !held {
+			t.Fatalf("TryLock %s: %v %v", file, held, err)
+		}
+		t.Cleanup(func() { lock.Unlock() })
 	}
 }
 

@@ -25,7 +25,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`), and the state file of a setup that ended.
 - `internal/qualitytools/toolstest`: fake wheels, a local grammar manifest and the requirements that pin them, for tests that set up without the network.
 - `internal/status/status.go`: `OfTools`, whether the tools are ready, what is missing, and whether a setup can start.
-- `internal/core/tools.go`: `Tools`, `SetUpTools`, `ToolsNotice`, and the lock a setup and a measurement share (`lockTools`, `paths.ToolsLock`).
+- `internal/core/tools.go`: `Tools`, `SetUpTools`, `ToolsNotice`, and the locks a setup and a measurement share (`lockTools`, `toolsBusy`, `paths.ToolsLock`, `paths.ToolsRunning`).
 - `internal/lang/lang.go`: `Grammars`, the grammar names of each language.
 - `internal/clone/worktree.go`: `SetExcluded`, which also excludes what the tools write in a working tree.
 - `internal/cli/tools.go`: `alamino tools status` and `alamino tools setup`.
@@ -59,8 +59,9 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   Missing Python is said in plain words, with the version found when there is one that is too old.
   Regression: `TestTheToolsAreSetUpOnlyWhereThereIsAPythonAndOnlyWhenSomethingIsMissing`, `TestTheCoreDoesExactlyWhatTheToolsStatusEnables`, `TestNoPythonIsSaidPlainly`, `TestAPythonTooOldIsNamedAndPassedOver`.
 - One setup or measurement runs at a time, across both programs, under `paths.ToolsLock`.
+  It also holds `paths.ToolsRunning`, taken with `filelock.Wait`, and the status looks only at that one with `filelock.Held`, so a look never turns a setup or a measurement away (the pattern of a check).
   Asking the status makes no file.
-  Regression: `TestOneSetupOrMeasurementRunsAtATime`, `TestToolsStatusSaysWhatIsMissingAndChangesNothing`.
+  Regression: `TestOneSetupOrMeasurementRunsAtATime`, `TestALookAtTheToolsNeverTurnsASetupAway`, `TestToolsStatusSaysWhatIsMissingAndChangesNothing`.
 - What a setup runs prints to `paths.ToolsLog`, owner-only and written anew, and nowhere else.
   The tools, the environment and the grammars are owner-only.
   Regression: `TestTheLogOfASetupIsReadableByItsOwnerOnly`, `TestTheToolsAreWrittenOutReadableByTheirOwnerOnly`.
@@ -68,7 +69,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   Regression: `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
 
 - A measurement is refused when `OfMeasurement` disables it: tools not ready, structure not read, nothing in a language the tools read, recipe not confirmed as it is, or a setup or measurement running.
-  It holds `paths.ToolsLock` for its whole run.
+  It holds `paths.ToolsLock` and `paths.ToolsRunning` for its whole run.
   Regression: `TestTheCoreDoesExactlyWhatTheMeasurementStatusEnables`, `TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe`, `TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe`.
 - A measurement runs in `paths.MeasureDir`, a detached worktree of the clone at the fetched head of the default branch, removed however it ends; it copies the recipe's files there as a check does, runs the recipe (installs, then tests and lints), and stops with nothing kept when an install failed or it was stopped.
   Then crapper, dryer and mutator run one at a time, from the top of the tree, on the files of `measuredFiles` written to a list under `paths.QualityDir`, never on the command line and never through a shell.

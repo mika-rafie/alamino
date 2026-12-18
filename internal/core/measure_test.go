@@ -282,9 +282,13 @@ func TestTheCoreDoesExactlyWhatTheMeasurementStatusEnables(t *testing.T) {
 
 func TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe(t *testing.T) {
 	c, _, _ := measurable(t)
-	lock, held, err := filelock.TryLock(c.home.ToolsLock())
-	if err != nil || !held {
-		t.Fatalf("take the lock: %v %v", held, err)
+	var held []*filelock.Lock
+	for _, file := range []string{c.home.ToolsLock(), c.home.ToolsRunning()} {
+		lock, taken, err := filelock.TryLock(file)
+		if err != nil || !taken {
+			t.Fatalf("take the lock %s: %v %v", file, taken, err)
+		}
+		held = append(held, lock)
 	}
 	q, _ := c.Quality(ctx, "shop")
 	if control, _ := q.Status.Control(status.Measure); control.Enabled || !strings.Contains(control.Reason, "running") {
@@ -293,14 +297,16 @@ func TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe(t *testing.T) 
 	if _, err := c.MeasureQuality(ctx, "shop", MeasureOptions{}); err == nil {
 		t.Error("a measurement ran while another held the lock")
 	}
-	if err := lock.Unlock(); err != nil {
-		t.Fatal(err)
+	for _, lock := range held {
+		if err := lock.Unlock(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if _, err := c.SetRecipe(ctx, "shop", checkable("echo changed")); err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.MeasureQuality(ctx, "shop", MeasureOptions{})
+	_, err := c.MeasureQuality(ctx, "shop", MeasureOptions{})
 	var refusal *Refusal
 	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "not confirmed") {
 		t.Errorf("a measurement with a recipe changed since it was confirmed: %v", err)

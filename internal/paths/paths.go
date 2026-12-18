@@ -116,7 +116,15 @@ func (p *Paths) ToolsState() string { return filepath.Join(p.root, "tools", "sta
 
 // ToolsLock is the file a setup of the tools, or a measurement, holds a lock
 // on while it runs, so that one of them runs at a time in either program.
+// Only a setup or a measurement takes it, so one that finds it held knows
+// that another one runs.
 func (p *Paths) ToolsLock() string { return filepath.Join(p.root, "tools", "busy.lock") }
+
+// ToolsRunning is the file a setup of the tools, or a measurement, also holds
+// a lock on while it runs, for a program to look at. A look holds a share of
+// it for a moment, which would turn a setup away from ToolsLock, so the two
+// are apart.
+func (p *Paths) ToolsRunning() string { return filepath.Join(p.root, "tools", "busy.running") }
 
 // ToolsLog is what the last setup of the tools printed. Each setup writes it
 // anew.

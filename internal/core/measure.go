@@ -207,11 +207,11 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err != nil {
 		return Sample{}, err
 	}
-	lock, err := c.lockTools()
+	release, err := c.lockTools(ctx)
 	if err != nil {
 		return Sample{}, err
 	}
-	defer func() { err = errors.Join(err, lock.Unlock()) }()
+	defer func() { err = errors.Join(err, release()) }()
 
 	id := strconv.FormatInt(row.ID, 10)
 	if err := os.MkdirAll(c.home.MeasuresDir(), 0o700); err != nil {

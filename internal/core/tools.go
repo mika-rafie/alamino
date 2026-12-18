@@ -63,11 +63,11 @@ func (c *Core) SetUpTools(ctx context.Context, ran func(qualitytools.Step)) (too
 	if control, _ := current.Status.Control(status.SetUpTools); !control.Enabled {
 		return Tools{}, &Refusal{Subject: "the quality tools", Control: control}
 	}
-	lock, err := c.lockTools()
+	release, err := c.lockTools(ctx)
 	if err != nil {
 		return Tools{}, err
 	}
-	defer func() { err = errors.Join(err, lock.Unlock()) }()
+	defer func() { err = errors.Join(err, release()) }()
 
 	log, err := c.openLog(c.home.ToolsLog())
 	if err != nil {
@@ -85,9 +85,13 @@ func (c *Core) tools() qualitytools.Environment {
 	return qualitytools.From(c.home, c.toolSources)
 }
 
-// lockTools takes the lock a setup of the tools and a measurement hold, or
-// says that one of them is running.
-func (c *Core) lockTools() (*filelock.Lock, error) {
+// lockTools takes the locks a setup of the tools and a measurement hold, or
+// says that one of them is running. The first lock is taken by setups and
+// measurements only, so finding it held means one runs. The second is the
+// one a look at the status sees: only looks share it, for a moment each, so
+// it is waited for, and a look never turns a setup or a measurement away.
+// release gives both back.
+func (c *Core) lockTools(ctx context.Context) (release func() error, err error) {
 	if err := os.MkdirAll(c.home.ToolsDir(), 0o700); err != nil {
 		return nil, err
 	}
@@ -98,21 +102,20 @@ func (c *Core) lockTools() (*filelock.Lock, error) {
 	if !held {
 		return nil, errors.New("a setup of the quality tools or a measurement is running already")
 	}
-	return lock, nil
+	running, err := filelock.Wait(ctx, c.home.ToolsRunning())
+	if err != nil {
+		return nil, errors.Join(err, lock.Unlock())
+	}
+	return func() error { return errors.Join(running.Unlock(), lock.Unlock()) }, nil
 }
 
-// toolsBusy says a setup of the tools or a measurement holds their lock now.
-// Asking makes no file: a lock that was never taken is not held.
+// toolsBusy says a setup of the tools or a measurement runs now, in this
+// program or the other one. Asking makes no file and takes no lock, and a
+// lock that cannot be looked at counts as free: the setup or measurement
+// itself is still refused while one runs.
 func (c *Core) toolsBusy() bool {
-	if _, err := os.Stat(c.home.ToolsLock()); err != nil {
-		return false
-	}
-	lock, held, err := filelock.TryLock(c.home.ToolsLock())
-	if err != nil || !held {
-		return err == nil
-	}
-	_ = lock.Unlock()
-	return false
+	held, err := filelock.Held(c.home.ToolsRunning())
+	return err == nil && held
 }
 
 // openLog opens a log written anew, readable by its owner only: what a
