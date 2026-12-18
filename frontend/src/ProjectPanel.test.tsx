@@ -49,16 +49,24 @@ function openTask(id: number): Task {
   };
 }
 
-function renderPanel(core: Core, onClose: () => void = () => undefined) {
+function renderPanel(
+  core: Core,
+  onClose: () => void = () => undefined,
+  onOpenRecipe: (name: string) => void = () => undefined,
+) {
   return render(
     <CoreProvider core={core}>
-      <ProjectPanel name="shop" onClose={onClose} />
+      <ProjectPanel name="shop" onClose={onClose} onOpenRecipe={onOpenRecipe} />
     </CoreProvider>,
   );
 }
 
 function section(name: string): HTMLElement {
   return screen.getByRole("region", { name });
+}
+
+function findSection(name: string): Promise<HTMLElement> {
+  return screen.findByRole("region", { name });
 }
 
 describe("ProjectPanel", () => {
@@ -267,6 +275,14 @@ describe("ProjectPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit the plan file names" }));
     fireEvent.click(within(section("Plan files")).getByRole("button", { name: "Use the default names" }));
     expect(setProjectPlanPatterns).toHaveBeenLastCalledWith("shop", []);
+  });
+
+  it("goes to the setup recipe of the project", async () => {
+    const onOpenRecipe = vi.fn();
+    renderPanel(standIn({ project: () => Promise.resolve(shop) }).core, undefined, onOpenRecipe);
+
+    fireEvent.click(await within(await findSection("Setup recipe")).findByRole("button", { name: "Open the recipe" }));
+    expect(onOpenRecipe).toHaveBeenCalledWith("shop");
   });
 
   it("removes a project with open tasks only after saying how many go with it", async () => {

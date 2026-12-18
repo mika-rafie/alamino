@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import type { About, Core, ProjectBoard, Task } from "./core";
+import type { About, Core, ProjectBoard, ProjectRecipe, Task } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { aProject, never, standIn } from "./test/core";
 import { aMadeTask, anItem, aPlan, aReading, taken } from "./test/plans";
@@ -140,6 +140,31 @@ describe("App", () => {
     expect(row.getAttribute("aria-current")).toBe("true");
     fireEvent.click(within(panel).getByRole("button", { name: "Close the project" }));
     expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("goes from a project to its recipe, and closes the panel", async () => {
+    const blog = aProject("blog", { id: 2 });
+    const recipe = vi.fn<Core["recipe"]>(() => never<ProjectRecipe>());
+    renderApp(
+      standIn({
+        board: () => Promise.resolve({ projects: [] }),
+        projects: () => Promise.resolve([aProject("shop"), blog]),
+        project: () => Promise.resolve(blog),
+        recipe,
+      }).core,
+    );
+
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Screens" })).getByRole("button", { name: "Projects" }));
+    fireEvent.click(await screen.findByRole("button", { name: "blog" }));
+    const panel = await screen.findByRole("complementary", { name: "blog" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Open the recipe" }));
+
+    expect(await screen.findByRole("heading", { name: "Recipes" })).toBeTruthy();
+    const screens = screen.getByRole("navigation", { name: "Screens" });
+    expect(within(screens).getByRole("button", { name: "Recipes" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("blog");
+    expect(recipe).toHaveBeenCalledWith("blog");
   });
 
   it("opens an item of a plan beside the plans, then the task made from it, and the item again from the task", async () => {

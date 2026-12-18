@@ -1,5 +1,18 @@
 // A stand-in for the Go side, for the tests of a screen.
-import type { About, Board, Capture, Core, Plan, PlanReading, Project, Removed, SessionList, Task } from "../core";
+import type {
+  About,
+  Board,
+  Capture,
+  CopyCandidates,
+  Core,
+  Plan,
+  PlanReading,
+  Project,
+  ProjectRecipe,
+  Removed,
+  SessionList,
+  Task,
+} from "../core";
 
 /** A call that never answers, for a screen that is still waiting. */
 export function never<T>(): Promise<T> {
@@ -57,6 +70,15 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     addTaskFromPlanItem: () => never<Task>(),
     captureSessions: () => never<Capture>(),
     sessions: () => never<SessionList>(),
+    recipe: () => never<ProjectRecipe>(),
+    proposedRecipe: () => never<ProjectRecipe>(),
+    recipeNotice: () => never<string[]>(),
+    setRecipeFolder: () => never<ProjectRecipe>(),
+    dropRecipeFolder: () => never<ProjectRecipe>(),
+    setRecipeCopy: () => never<ProjectRecipe>(),
+    resetRecipe: () => never<ProjectRecipe>(),
+    copyCandidates: () => never<CopyCandidates>(),
+    confirmRecipe: () => never<ProjectRecipe>(),
     openExternal: () => Promise.resolve(),
     reportViolation: () => Promise.resolve(),
     ...parts,
@@ -75,6 +97,11 @@ export function standIn(parts: Partial<Omit<Core, "onChange">> = {}): StandIn {
     refreshPlans: written(given.refreshPlans),
     addTaskFromPlanItem: written(given.addTaskFromPlanItem),
     captureSessions: written(given.captureSessions),
+    setRecipeFolder: written(given.setRecipeFolder),
+    dropRecipeFolder: written(given.dropRecipeFolder),
+    setRecipeCopy: written(given.setRecipeCopy),
+    resetRecipe: written(given.resetRecipe),
+    confirmRecipe: written(given.confirmRecipe),
     onChange: (listener) => {
       const own = () => {
         listener();

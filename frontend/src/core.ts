@@ -10,6 +10,8 @@ import { Service } from "../bindings/github.com/mika-rafie/alamino/internal/brid
 import type { About, Violation } from "../bindings/github.com/mika-rafie/alamino/internal/bridge";
 import type * as models from "../bindings/github.com/mika-rafie/alamino/internal/core";
 import type * as planModels from "../bindings/github.com/mika-rafie/alamino/internal/plan";
+import type * as recipeModels from "../bindings/github.com/mika-rafie/alamino/internal/recipe";
+import type * as setupModels from "../bindings/github.com/mika-rafie/alamino/internal/setup";
 import type * as statusModels from "../bindings/github.com/mika-rafie/alamino/internal/status";
 import type * as surveyModels from "../bindings/github.com/mika-rafie/alamino/internal/survey";
 import { Kind as TitleKind } from "../bindings/github.com/mika-rafie/alamino/internal/title";
@@ -78,6 +80,32 @@ export type Unit = Listed<surveyModels.Unit>;
 export type TitleConvention = Listed<titleModels.Convention>;
 /** What removing a project deleted: the project and how many tasks went with it. */
 export type Removed = Listed<models.Removed>;
+
+/**
+ * The setup recipe of a project, as alamino recipe show --json prints it: the
+ * person's, or the proposed one while they changed nothing, with its status,
+ * every control and its last check. Its lists are never null
+ * (TestARecipeIsWrittenAsJSONTheWindowCanLoopOver in internal/core).
+ */
+export type ProjectRecipe = Listed<models.ProjectRecipe>;
+/** The folders of a recipe with their commands, and the files it copies. */
+export type Recipe = Listed<recipeModels.Recipe>;
+/** The install, test and lint commands of one folder of a recipe. */
+export type RecipeFolder = Listed<recipeModels.Folder>;
+/** The last check of a recipe: what came of each command in a fresh working tree. */
+export type RecipeCheck = Listed<models.RecipeCheck>;
+/** One command of a check as it ran. What it printed is in the log only. */
+export type CheckedCommand = Listed<setupModels.Command>;
+/** The files git ignores in the checkout of a project, which a recipe could copy. */
+export type CopyCandidates = Listed<models.CopyCandidates>;
+export type CopyCandidate = Listed<models.CopyCandidate>;
+
+/** The commands of each step of a folder of a recipe, each one line for a shell. */
+export interface FolderCommands {
+  install: string[];
+  test: string[];
+  lint: string[];
+}
 
 /** What a person types to register a project. The folder is chosen in the system's dialog. */
 export interface NewProject {
@@ -183,6 +211,32 @@ export interface Core {
    * every one when all is true, as --all does. It reads no session file.
    */
   sessions(project: string, all: boolean): Promise<SessionList>;
+  /** The setup recipe of a project, as alamino recipe show prints it. */
+  recipe(project: string): Promise<ProjectRecipe>;
+  /** What alamino proposes for a project now, whatever the person made of it, as --proposed shows. */
+  proposedRecipe(project: string): Promise<ProjectRecipe>;
+  /** What a person is told before they confirm a recipe, sentence by sentence, as alamino recipe confirm prints it. */
+  recipeNotice(): Promise<string[]>;
+  /**
+   * Gives a folder of a recipe the commands of each step, in place of the ones
+   * it had, as alamino recipe set --folder does with --install, --test and
+   * --lint. A folder the recipe does not have is added.
+   */
+  setRecipeFolder(project: string, folder: string, commands: FolderCommands): Promise<ProjectRecipe>;
+  /** Takes a folder out of a recipe, as alamino recipe set --drop-folder does. */
+  dropRecipeFolder(project: string, folder: string): Promise<ProjectRecipe>;
+  /** Names the files a recipe copies, in place of the ones named before, as alamino recipe set --copy does. */
+  setRecipeCopy(project: string, files: string[]): Promise<ProjectRecipe>;
+  /** Forgets the person's recipe, so the project has the proposed one again, as alamino recipe reset does. */
+  resetRecipe(project: string): Promise<ProjectRecipe>;
+  /** The files git ignores in the checkout of a project, as alamino recipe files prints them. Only names are read. */
+  copyCandidates(project: string): Promise<CopyCandidates>;
+  /**
+   * Lets a recipe be run as it is, as alamino recipe confirm does with the
+   * fingerprint of the recipe that was shown. A recipe that changed since is
+   * refused.
+   */
+  confirmRecipe(project: string, fingerprint: string): Promise<ProjectRecipe>;
   /**
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
@@ -240,6 +294,17 @@ export const core: Core = {
   // A capture stores what it found, so the screens hear of it.
   captureSessions: () => written(Service.CaptureSessions() as Promise<Capture>),
   sessions: (project, all) => Service.Sessions(project, all) as Promise<SessionList>,
+  recipe: (project) => Service.Recipe(project) as Promise<ProjectRecipe>,
+  proposedRecipe: (project) => Service.ProposedRecipe(project) as Promise<ProjectRecipe>,
+  recipeNotice: () => Service.RecipeNotice() as Promise<string[]>,
+  setRecipeFolder: (project, folder, { install, test, lint }) =>
+    written(Service.SetRecipeFolder(project, folder, install, test, lint) as Promise<ProjectRecipe>),
+  dropRecipeFolder: (project, folder) => written(Service.DropRecipeFolder(project, folder) as Promise<ProjectRecipe>),
+  setRecipeCopy: (project, files) => written(Service.SetRecipeCopy(project, files) as Promise<ProjectRecipe>),
+  resetRecipe: (project) => written(Service.ResetRecipe(project) as Promise<ProjectRecipe>),
+  copyCandidates: (project) => Service.CopyCandidates(project) as Promise<CopyCandidates>,
+  confirmRecipe: (project, fingerprint) =>
+    written(Service.ConfirmRecipe(project, fingerprint) as Promise<ProjectRecipe>),
   onChange: (listener) => {
     const own = () => {
       listener();
