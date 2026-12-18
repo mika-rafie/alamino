@@ -4,12 +4,6 @@ on:
   # Every pull request, whatever its base, so a pull request stacked on
   # another one is checked too.
   pull_request:
-    # No run for a release-please pull request: it only touches these two
-    # files, and a pull request opened with the workflow token starts no run
-    # anyway, it would only wait for an approval that never comes.
-    paths-ignore:
-      - .release-please-manifest.json
-      - CHANGELOG.md
   push:
     branches:
       - main

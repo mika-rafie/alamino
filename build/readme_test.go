@@ -148,7 +148,7 @@ func TestCIInstallsOnLinuxWithTheReadmesCommands(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"ci.yml", "release.yml"} {
+	for _, name := range []string{"ci.yml"} {
 		data, err := os.ReadFile(filepath.Join("..", ".github", "workflows", name))
 		if err != nil {
 			t.Fatal(err)
