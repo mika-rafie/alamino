@@ -147,6 +147,27 @@ func (c Clone) Subjects(ctx context.Context, commit string, limit int) ([]string
 	return strings.Split(out, "\n"), nil
 }
 
+// Changed returns the files a commit added or changed against its first
+// parent, or every file of a commit with no parent, from the top of the
+// repository. A file it removed is not one.
+func (c Clone) Changed(ctx context.Context, commit string) ([]string, error) {
+	if !isObjectID(commit) {
+		return nil, fmt.Errorf("%q is not the id of a commit", commit)
+	}
+	out, err := git.RunRaw(ctx, c.dir, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "--root",
+		"--diff-merges=first-parent", "--diff-filter=d", "--no-renames", commit)
+	if err != nil {
+		return nil, fmt.Errorf("list what %s changed: %w", commit, err)
+	}
+	files := []string{}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
 // Remove deletes the clone and everything in it.
 func (c Clone) Remove() error {
 	if c.dir == "" {

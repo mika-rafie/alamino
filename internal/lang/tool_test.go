@@ -216,3 +216,23 @@ func TestTheScriptsOfAPackageAreNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryEcosystemIsToldToFetchNothing(t *testing.T) {
+	told := map[Ecosystem]bool{}
+	for _, of := range offline {
+		told[of.ecosystem] = true
+		for _, variable := range of.variables {
+			if name, value, ok := strings.Cut(variable, "="); !ok || name == "" || value == "" {
+				t.Errorf("%s: %q is not NAME=value", of.ecosystem, variable)
+			}
+		}
+	}
+	for _, m := range Manifests() {
+		if !told[m.Ecosystem] {
+			t.Errorf("the tools of %s are not told to fetch nothing", m.Ecosystem)
+		}
+	}
+	if got := Offline(); !slices.Contains(got, "PIP_NO_INDEX=1") || !slices.Contains(got, "GOPROXY=off") {
+		t.Errorf("Offline() = %q", got)
+	}
+}
