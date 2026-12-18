@@ -232,10 +232,22 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err != nil {
 		return Sample{}, fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
 	}
-	// What the tools are given is known from the commit before anything
-	// runs, so a file named for mutation that is not measured is refused
-	// at once.
-	files, err := measuredFiles(ctx, repo.Files, commit, surveyed)
+	if err := repo.AddWorktree(ctx, tree, commit); err != nil {
+		return Sample{}, err
+	}
+	defer func() {
+		if removeErr := repo.RemoveWorktree(context.WithoutCancel(ctx), tree); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr))
+		}
+	}()
+	// What the tools are given is known from the commit and its fresh
+	// tree before anything runs, so a file named for mutation that is not
+	// measured is refused at once.
+	listing, err := repo.Files(ctx, commit)
+	if err != nil {
+		return Sample{}, err
+	}
+	files, err := measuredFiles(listing, tree, surveyed)
 	if err != nil {
 		return Sample{}, err
 	}
@@ -245,14 +257,6 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 			return Sample{}, err
 		}
 	}
-	if err := repo.AddWorktree(ctx, tree, commit); err != nil {
-		return Sample{}, err
-	}
-	defer func() {
-		if removeErr := repo.RemoveWorktree(context.WithoutCancel(ctx), tree); removeErr != nil {
-			err = errors.Join(err, fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr))
-		}
-	}()
 	if err := repo.SetExcluded(current.Recipe.Copy); err != nil {
 		return Sample{}, err
 	}
@@ -404,22 +408,27 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 }
 
 // measuredFiles lists the files of a commit the tools measure: those the
-// survey says are measured, less the ones a program wrote.
-func measuredFiles(ctx context.Context, filesOf func(context.Context, string) (fs.FS, error), commit string, s survey.Survey) ([]string, error) {
-	files, err := filesOf(ctx, commit)
+// survey says are measured, less the ones a program wrote. listing names the
+// files of the commit, and only their names are read from it; whether a
+// program wrote one is read from the first bytes of the file in tree, the
+// commit checked out, so no file is read whole and none from the
+// repository.
+func measuredFiles(listing fs.FS, tree string, s survey.Survey) ([]string, error) {
+	root, err := os.OpenRoot(tree)
 	if err != nil {
 		return nil, err
 	}
+	defer root.Close()
 	measured := []string{}
-	err = fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(listing, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !s.Measured(name) {
 			return err
 		}
-		content, err := fs.ReadFile(files, name)
+		head, err := headOf(root, name)
 		if err != nil {
 			return err
 		}
-		if !survey.Generated(content[:min(len(content), 4096)]) {
+		if !survey.Generated(head) {
 			measured = append(measured, name)
 		}
 		return nil
@@ -429,6 +438,17 @@ func measuredFiles(ctx context.Context, filesOf func(context.Context, string) (f
 	}
 	slices.Sort(measured)
 	return measured, nil
+}
+
+// headOf reads the first bytes of a file, as many as survey.Generated
+// looks at.
+func headOf(root *os.Root, name string) ([]byte, error) {
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, survey.GeneratedHead))
 }
 
 // toMutate is what mutator changes: the files named, or the measured files

@@ -39,6 +39,10 @@ var generatedMarks = [][]byte{[]byte("DO NOT EDIT"), []byte("@generated"), []byt
 // generatedLines is how many lines from the top a mark is looked for in.
 const generatedLines = 5
 
+// GeneratedHead is how many bytes of the top of a file Generated needs at
+// most: the lines it looks at fit in them.
+const GeneratedHead = 4096
+
 // Generated says whether the first lines of a file mark it as written by a
 // program, which nobody changes by hand and nobody measures.
 func Generated(head []byte) bool {

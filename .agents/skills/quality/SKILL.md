@@ -73,6 +73,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   It holds `paths.ToolsLock` and `paths.ToolsRunning` for its whole run.
   Regression: `TestTheCoreDoesExactlyWhatTheMeasurementStatusEnables`, `TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe`, `TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe`.
 - A measurement runs in `paths.MeasureDir`, a detached worktree of the clone at the fetched head of the default branch, removed however it ends; it copies the recipe's files there as a check does, runs the recipe (installs, then tests and lints), and stops with nothing kept when an install failed or it was stopped.
+  `measuredFiles` takes the names of the commit's files from one listing and reads only the first `survey.GeneratedHead` bytes of each from the tree, never a whole file and never one per git process (`TestTheMeasuredFilesAreReadFromTheTopOfTheTree`).
   Then crapper, dryer and mutator run one at a time, from the top of the tree, on the files of `measuredFiles` written to a list under `paths.QualityDir`, never on the command line and never through a shell.
   Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`.
 - Every run of a tool has `Environment.Offline` in its environment: the grammar folder under the home, an unreachable grammar list, and `lang.Offline`.
