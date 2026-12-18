@@ -6,6 +6,7 @@ import type { Core, Project, Session } from "./core";
 import { counted, Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { useRead } from "./read";
+import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import { at } from "./time";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
@@ -31,23 +32,10 @@ export function Sessions({ project, onProject, capturing, onAddProject }: Sessio
   const allId = useId();
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="sessions-error-title">
-          <h2 id="sessions-error-title" className="empty-state-title">
-            The sessions could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the sessions…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the sessions…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The sessions could not be read" error={error} again={again} />
     );
   }
 
@@ -88,12 +76,11 @@ export function Sessions({ project, onProject, capturing, onAddProject }: Sessio
         </div>
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       <LastLook capturing={capturing} />
       <SessionTable
@@ -116,22 +103,18 @@ function LastLook({ capturing }: { capturing: Capturing }) {
   return (
     <>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>
-            The sessions the agents kept could not be looked at
-            {last !== null && " again, so what is listed may be out of date"}: {error}
-          </p>
-          <button type="button" className="button" onClick={lookAgain}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what={
+            last === null
+              ? "The sessions the agents kept could not be looked at"
+              : "The sessions the agents kept could not be looked at again, so what is listed may be out of date"
+          }
+          error={error}
+          again={lookAgain}
+        />
       )}
       {last === null ? (
-        busy && (
-          <p className="list-loading" aria-busy="true">
-            Looking at the sessions the agents kept…
-          </p>
-        )
+        busy && <ListLoading>Looking at the sessions the agents kept…</ListLoading>
       ) : (
         <p className="capture-facts">
           <span>
@@ -171,32 +154,21 @@ function SessionTable({ project, all, withProject, capturing, onAll }: SessionTa
   const { value: list, error, again } = useRead(read);
 
   if (list === null) {
-    if (error !== null) {
-      return (
-        <div className="notice notice-error" role="alert">
-          <p>The sessions could not be read: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
-      );
-    }
-    return (
-      <p className="list-loading" aria-busy="true">
-        Reading the sessions…
-      </p>
+    return error === null ? (
+      <ListLoading>Reading the sessions…</ListLoading>
+    ) : (
+      <ReadFailed what="The sessions could not be read" error={error} again={again} />
     );
   }
 
   return (
     <section className="session-list" aria-label="Sessions">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The sessions could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The sessions could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       {list.sessions.length === 0 ? (
         <p className="list-empty">

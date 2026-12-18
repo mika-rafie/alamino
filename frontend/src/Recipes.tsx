@@ -17,6 +17,7 @@ import { cancelOnEscape, EditActions, short } from "./Edit";
 import { counted, Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { useRead } from "./read";
+import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import { useWrite } from "./write";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
@@ -45,23 +46,10 @@ export function Recipes({ project, onProject, onAddProject }: RecipesProps) {
   const { value: projects, error, again } = useRead(readProjects);
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="recipes-error-title">
-          <h2 id="recipes-error-title" className="empty-state-title">
-            The projects could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the projects…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the recipes…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The recipes could not be read" error={error} again={again} />
     );
   }
 
@@ -84,12 +72,11 @@ export function Recipes({ project, onProject, onAddProject }: RecipesProps) {
         </div>
       </div>
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={error}
+          again={again}
+        />
       )}
       {shown === "" ? <RecipeList names={names} onOpen={onProject} /> : <ProjectRecipeView key={shown} project={shown} />}
     </div>
@@ -181,32 +168,17 @@ function ProjectRecipeView({ project }: { project: string }) {
   const { value: recipe, error, again } = useRead(read);
 
   if (recipe === null) {
-    if (error !== null) {
-      return (
-        <div className="notice notice-error" role="alert">
-          <p>The recipe of {project} could not be read: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
-      );
-    }
-    return (
-      <p className="list-loading" aria-busy="true">
-        Reading the recipe of {project}…
-      </p>
+    return error === null ? (
+      <ListLoading>Reading the recipe of {project}…</ListLoading>
+    ) : (
+      <ReadFailed what={<>The recipe of {project} could not be read</>} error={error} again={again} />
     );
   }
 
   return (
     <article className="recipe" aria-labelledby="recipe-title">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The recipe could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The recipe could not be read again, so it may be out of date" error={error} again={again} />
       )}
       <RecipeHead recipe={recipe} />
       <Folders recipe={recipe} />
@@ -705,16 +677,9 @@ function CopyPicker({ recipe, onDone }: { recipe: ProjectRecipe; onDone: () => v
       </form>
       {candidates === null ? (
         error === null ? (
-          <p className="list-loading" aria-busy="true">
-            Reading the files git ignores…
-          </p>
+          <ListLoading>Reading the files git ignores…</ListLoading>
         ) : (
-          <div className="notice notice-error" role="alert">
-            <p>The files git ignores in the checkout could not be listed: {error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <ReadFailed what="The files git ignores in the checkout could not be listed" error={error} again={again} />
         )
       ) : offered.length === 0 ? (
         <p className="recipe-empty">
@@ -825,16 +790,13 @@ function ConfirmRecipe({ recipe, onDone }: { recipe: ProjectRecipe; onDone: () =
       </h5>
       {notice === null ? (
         error === null ? (
-          <p className="list-loading" aria-busy="true">
-            Reading what confirming allows…
-          </p>
+          <ListLoading>Reading what confirming allows…</ListLoading>
         ) : (
-          <div className="notice notice-error" role="alert">
-            <p>What confirming allows could not be read, so the recipe cannot be confirmed here: {error}</p>
-            <button type="button" className="button" onClick={again}>
-              Try again
-            </button>
-          </div>
+          <ReadFailed
+            what="What confirming allows could not be read, so the recipe cannot be confirmed here"
+            error={error}
+            again={again}
+          />
         )
       ) : (
         notice.map((sentence) => (
@@ -1075,16 +1037,9 @@ function ProposedRecipe({ project }: { project: string }) {
 
   if (proposed === null) {
     return error === null ? (
-      <p className="list-loading" aria-busy="true">
-        Reading the proposal…
-      </p>
+      <ListLoading>Reading the proposal…</ListLoading>
     ) : (
-      <div className="notice notice-error" role="alert">
-        <p>The proposal could not be read: {error}</p>
-        <button type="button" className="button" onClick={again}>
-          Try again
-        </button>
-      </div>
+      <ReadFailed what="The proposal could not be read" error={error} again={again} />
     );
   }
   return (

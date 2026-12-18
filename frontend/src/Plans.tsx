@@ -5,6 +5,7 @@ import type { Core, Plan, PlanItem, PlanNote, PlanReading, Project } from "./cor
 import { useCore } from "./CoreContext";
 import { NoProject, ProjectChoice } from "./Projects";
 import { messageOf, useRead } from "./read";
+import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
 
@@ -34,23 +35,10 @@ export function Plans({ project, onProject, opened, onOpen, onOpenTask, onOpenPr
   const { value: projects, error, again } = useRead(readProjects);
 
   if (projects === null) {
-    if (error !== null) {
-      return (
-        <section className="empty-state" role="alert" aria-labelledby="plans-error-title">
-          <h2 id="plans-error-title" className="empty-state-title">
-            The plans could not be read
-          </h2>
-          <p className="empty-state-text">{error}</p>
-          <button type="button" className="button empty-state-action" onClick={again}>
-            Try again
-          </button>
-        </section>
-      );
-    }
-    return (
-      <p className="screen-loading" aria-busy="true">
-        Reading the plans…
-      </p>
+    return error === null ? (
+      <ScreenLoading>Reading the plans…</ScreenLoading>
+    ) : (
+      <ScreenFailed title="The plans could not be read" error={error} again={again} />
     );
   }
 
@@ -128,35 +116,26 @@ function PlanFiles({
         </div>
       </div>
       {projectsError !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The projects could not be read again, so they may be out of date: {projectsError}</p>
-          <button type="button" className="button" onClick={againProjects}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed
+          what="The projects could not be read again, so they may be out of date"
+          error={projectsError}
+          again={againProjects}
+        />
       )}
       {files.plans === null ? (
         files.error === null ? (
-          <p className="list-loading" aria-busy="true">
-            Reading the plan files…
-          </p>
+          <ListLoading>Reading the plan files…</ListLoading>
         ) : (
-          <div className="notice notice-error" role="alert">
-            <p>The plan files could not be read: {files.error}</p>
-            <button type="button" className="button" onClick={files.readAgain}>
-              Try again
-            </button>
-          </div>
+          <ReadFailed what="The plan files could not be read" error={files.error} again={files.readAgain} />
         )
       ) : (
         <>
           {files.error !== null && (
-            <div className="notice notice-error" role="alert">
-              <p>The plan files could not be read again, so they may be out of date: {files.error}</p>
-              <button type="button" className="button" onClick={files.readAgain}>
-                Try again
-              </button>
-            </div>
+            <ReadFailed
+              what="The plan files could not be read again, so they may be out of date"
+              error={files.error}
+              again={files.readAgain}
+            />
           )}
           {projects.map((project) => (
             <ProjectPlans

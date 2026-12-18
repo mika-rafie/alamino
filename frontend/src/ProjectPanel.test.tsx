@@ -121,6 +121,19 @@ describe("ProjectPanel", () => {
     expect(structure.textContent).toContain("CI $(id)");
     expect(structure.textContent).toContain("package.jsonis not JSON");
     expect(structure.querySelector("b, cmd")).toBeNull();
+    expect(structure.textContent).not.toContain("the top of the repository");
+  });
+
+  it("says a unit at the top of the repository is there, rather than a lone dot", async () => {
+    const survey = shop.survey;
+    if (survey === null) {
+      throw new Error("shop has a survey");
+    }
+    const top = { ...survey, units: survey.units.map((unit) => ({ ...unit, path: "." })) };
+    renderPanel(standIn({ project: () => Promise.resolve({ ...shop, survey: top }) }).core);
+
+    await screen.findByRole("heading", { name: "shop" });
+    expect(section("Structure").textContent).toContain(".the top of the repositoryGo, 20 source files");
   });
 
   it("says when the repository has not been read yet", async () => {

@@ -6,6 +6,7 @@ import { cancelOnEscape, EditActions, short } from "./Edit";
 import { counted, Moment } from "./Moment";
 import { Panel } from "./Panel";
 import { useRead } from "./read";
+import { ListLoading, PanelFailed, PanelLoading, ReadFailed } from "./States";
 import { useWrite } from "./write";
 
 interface ProjectPanelProps {
@@ -68,21 +69,11 @@ function ReadProject({ name, titleId, onRemoved, onOpenRecipe }: ReadProjectProp
   }
   if (error !== null) {
     return (
-      <div className="panel-failed" role="alert">
-        <h2 id={titleId} className="panel-title">
-          The project could not be read
-        </h2>
-        <p className="panel-text">{error}</p>
-        <button type="button" className="button" onClick={again}>
-          Try again
-        </button>
-      </div>
+      <PanelFailed titleId={titleId} title="The project could not be read" error={error} again={again} />
     );
   }
   return (
-    <p id={titleId} className="panel-loading" aria-busy="true">
-      Reading the project…
-    </p>
+    <PanelLoading titleId={titleId}>Reading the project…</PanelLoading>
   );
 }
 
@@ -101,12 +92,7 @@ function ProjectDetails({ project, titleId, error, again, onRemoving, onRemoved,
   return (
     <div className="panel-content">
       {error !== null && (
-        <div className="notice notice-error" role="alert">
-          <p>The project could not be read again, so it may be out of date: {error}</p>
-          <button type="button" className="button" onClick={again}>
-            Try again
-          </button>
-        </div>
+        <ReadFailed what="The project could not be read again, so it may be out of date" error={error} again={again} />
       )}
       <h2 id={titleId} className="panel-title">
         {project.name}
@@ -676,7 +662,10 @@ function Structure({ survey }: { survey: Survey | null }) {
           <ul className="survey-list">
             {survey.units.map((unit) => (
               <li key={`${unit.path} ${unit.language}`} className="survey-item">
-                <span className="fact-path">{unit.path}</span>
+                <span className="fact-path">
+                  {unit.path}
+                  {unit.path === "." && <span className="survey-path-note">the top of the repository</span>}
+                </span>
                 <span className="survey-detail">{unitLine(unit, names.get(unit.language) ?? unit.language)}</span>
                 {frameworkLines(unit).map((line) => (
                   <span key={line} className="survey-detail">
@@ -825,16 +814,9 @@ function ConfirmRemoval({ project, onRemoving, onRemoved, onCancel }: ConfirmRem
 
   if (open === null) {
     return error === null ? (
-      <p className="list-loading" aria-busy="true">
-        Counting its open tasks…
-      </p>
+      <ListLoading>Counting its open tasks…</ListLoading>
     ) : (
-      <div className="notice notice-error" role="alert">
-        <p>The open tasks of {project.name} could not be counted: {error}</p>
-        <button type="button" className="button" onClick={again}>
-          Try again
-        </button>
-      </div>
+      <ReadFailed what={<>The open tasks of {project.name} could not be counted</>} error={error} again={again} />
     );
   }
 
