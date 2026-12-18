@@ -23,6 +23,8 @@ The board shows that work branch by branch.
   `whereabouts` decides which project a folder belongs to, for every agent alike, and `stretches` turns a session into the rows that are stored.
 - `internal/db/session.go`: the `session` table, `StoreSessions`, `Sessions` and `SessionWork`.
 - `internal/cli/session.go`: `alamino session capture`, `alamino session list`, and `printCaptured`, the part of `alamino status` under the tasks of a project.
+- `internal/bridge`: `CaptureSessions` and `Sessions`, which the window calls as the two commands do.
+  `frontend/src/capture.ts` (`useCapture`) looks at the sessions when the window opens, then `captureEvery` after each look ends, and when asked, and `frontend/src/Sessions.tsx` is the sessions screen.
 
 ## Invariants
 
@@ -55,6 +57,8 @@ The board shows that work branch by branch.
 - A line of a session file longer than `maxLine` is passed over, and Codex is asked for `maxCodexSessions` at most, so one runaway file cannot take the memory of the program.
 - The core reads the clock.
   A caller says how far back to look, as a length of time, and zero means `SessionWindow`.
+- The window and the command look back as far, `SessionWindow`, and list as many, `SessionsListed`.
+- A look stores each time, so the window never looks because the data changed, or each look would start the next.
 - Captured work has no status and no control.
   It is shown, and nothing can be done with it yet.
 - What the window loops over is never null: a project no agent worked in has an empty list.
