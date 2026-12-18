@@ -19,7 +19,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/qualitytools/vendored/<tool>`: the tools as `go run ./build vendortools` wrote them, never edited by hand.
 - `internal/qualitytools/patches`: one recorded patch per change to a tool, applied at vendoring, each with a paragraph that says why and when it goes.
 - `internal/qualitytools/requirements.txt`: the two packages, each pinned to one version and to the hash of every wheel PyPI holds for it.
-- `internal/qualitytools/run.py`: the one entry point, `run.py <tool> args`, run with `python -I`.
+- `internal/qualitytools/run.py`: the one entry point, `run.py <tool> args`, run with `python -I`; a listed path that starts with a dash is given as `./path`, since no tool reads `--` (`TestAFileNamedLikeAnOptionIsGivenAsAFile`).
 - `internal/qualitytools/grammars.py`: fetches the grammars named, and prints the ones there.
 - `internal/qualitytools/python.go`: `FindPython`, `ALAMINO_PYTHON`, `ErrNoPython`.
 - `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`), and the state file of what the setups made.

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/lang"
@@ -352,6 +354,53 @@ func TestASetupThatStoppedIsPickedUpWhereItWas(t *testing.T) {
 	}
 	if facts, _ := env.Inspect(ctx); !facts.Ready() || facts.SetUpAt == nil {
 		t.Errorf("after the setup that picked up: %+v, want everything there", facts)
+	}
+}
+
+// A file of the project whose name starts with a dash reaches a tool as a
+// file, and not as an option it does not know.
+func TestAFileNamedLikeAnOptionIsGivenAsAFile(t *testing.T) {
+	toolstest.Python(t)
+	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
+	sources := toolstest.Sources(t)
+	sources.Tools = toolstest.FakeTools()
+	env := qualitytools.From(home, sources)
+	if err := env.Setup(ctx, &bytes.Buffer{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tree := t.TempDir()
+	for _, name := range []string{"-x.py", "app/-y.py"} {
+		file := filepath.Join(tree, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("X = 1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := filepath.Join(t.TempDir(), "files.txt")
+	if err := os.WriteFile(list, []byte("-x.py\napp/-y.py\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := t.TempDir()
+	t.Setenv(toolstest.RecordVariable, record)
+	var log bytes.Buffer
+	code, err := env.Run(ctx, qualitytools.Run{Tool: qualitytools.Dryer, Dir: tree, FilesFrom: list, Log: &log, Timeout: time.Minute})
+	if err != nil || code != 0 {
+		t.Fatalf("Run: %d, %v\n%s", code, err, log.String())
+	}
+	text, err := os.ReadFile(filepath.Join(record, "dryer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen struct {
+		Args []string `json:"args"`
+	}
+	if err := json.Unmarshal(text, &seen); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"./-x.py", "app/-y.py"}; !slices.Equal(seen.Args, want) {
+		t.Errorf("dryer was given %q, want %q", seen.Args, want)
 	}
 }
 

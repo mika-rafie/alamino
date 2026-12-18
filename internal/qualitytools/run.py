@@ -8,7 +8,9 @@ where <tool> is crapper, dryer or mutator. -I keeps the tool from reading the
 PYTHON* variables of the person and from importing a module of the folder it
 runs in, which is the project's. --files-from names a file of paths, one per
 line, that are given to the tool after its other arguments, because a project
-can have more files than a command line holds.
+can have more files than a command line holds. A path that starts with a dash
+is given as ./path, since none of the tools reads -- and each would take it
+for an option.
 """
 
 import os
@@ -16,6 +18,11 @@ import runpy
 import sys
 
 TOOLS = ("crapper", "dryer", "mutator")
+
+
+def as_file(path: str) -> str:
+    """A path from the top of the tree, written so no tool reads it as an option."""
+    return "./" + path if path.startswith("-") else path
 
 
 def main() -> int:
@@ -29,7 +36,7 @@ def main() -> int:
             sys.stderr.write("--files-from needs a file\n")
             return 1
         with open(rest[1], encoding="utf-8") as listing:
-            files = [line.rstrip("\r\n") for line in listing if line.strip()]
+            files = [as_file(line.rstrip("\r\n")) for line in listing if line.strip()]
         rest = rest[2:] + files
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     sys.argv = [tool, *rest]
