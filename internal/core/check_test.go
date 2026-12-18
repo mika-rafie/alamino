@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/gittest"
@@ -186,12 +187,186 @@ func TestOneCheckOfAProjectRunsAtATime(t *testing.T) {
 	}
 	defer other.Unlock()
 
-	if _, err := c.CheckRecipe(ctx, "shop", CheckProgress{}); err == nil || !strings.Contains(err.Error(), "running already") {
+	// The other check took its first lock and not yet the one a look sees,
+	// so the status still enables a check, and the core refuses it for the
+	// reason the status gives once it sees the other check.
+	_, err = c.CheckRecipe(ctx, "shop", CheckProgress{})
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Control.Action != status.CheckRecipe || !strings.Contains(err.Error(), "running in another alamino program") {
 		t.Fatalf("a second check gave %v, want a refusal", err)
 	}
 	if recipeOf(t, c, "shop").Check != nil {
 		t.Error("a refused check was kept")
 	}
+}
+
+// checkElsewhere holds the locks a check of the first project holds, as the
+// other program does while it checks, until the test ends.
+func checkElsewhere(t *testing.T, home *paths.Paths) {
+	t.Helper()
+	if err := os.MkdirAll(home.ChecksDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{home.CheckLock("1"), home.CheckRunning("1")} {
+		lock, held, err := filelock.TryLock(file)
+		if err != nil || !held {
+			t.Fatalf("TryLock %s: %v %v", file, held, err)
+		}
+		t.Cleanup(func() { lock.Unlock() })
+	}
+}
+
+// waits is a command that runs for half a minute unless it is stopped.
+func waits() string {
+	if runtime.GOOS == "windows" {
+		return "ping -n 31 127.0.0.1 > NUL"
+	}
+	return "sleep 30"
+}
+
+// checkHere starts a check of the shop in this core whose install waits, and
+// returns once the command runs, with what the check ends with.
+func checkHere(t *testing.T, c *Core) <-chan error {
+	t.Helper()
+	running := make(chan struct{})
+	ended := make(chan error, 1)
+	go func() {
+		_, err := c.CheckRecipe(ctx, "shop", CheckProgress{Running: func(setup.Command) { close(running) }})
+		ended <- err
+	}()
+	select {
+	case <-running:
+	case err := <-ended:
+		t.Fatalf("the check ended with %v before its command ran", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the command of the check did not start")
+	}
+	return ended
+}
+
+// waitedRecipe is a confirmed recipe whose install runs until it is stopped.
+func waitedRecipe() recipe.Recipe {
+	r := checkable("exit 0")
+	r.Folders[0].Install = []string{waits()}
+	return r
+}
+
+// A check another program runs is seen from the lock it holds, and nothing
+// is stored of it: the status says so, the check is refused for that reason,
+// and only that program can stop it.
+func TestACheckOfTheOtherProgramIsSeenAndNotStoppedHere(t *testing.T) {
+	c, home := newCore(t)
+	confirmed(t, c, checkable("exit 0"))
+	checkElsewhere(t, home)
+
+	shown := recipeOf(t, c, "shop").Status
+	if shown.Checking != status.CheckingElsewhere {
+		t.Fatalf("the status says checking %q, want %q", shown.Checking, status.CheckingElsewhere)
+	}
+	for _, act := range []struct {
+		action status.Action
+		do     func() error
+	}{
+		{status.CheckRecipe, func() error { _, err := c.CheckRecipe(ctx, "shop", CheckProgress{}); return err }},
+		{status.StopCheck, func() error { _, err := c.StopCheck(ctx, "shop"); return err }},
+	} {
+		control, _ := shown.Control(act.action)
+		var refusal *Refusal
+		if err := act.do(); control.Enabled || !errors.As(err, &refusal) || refusal.Control != control {
+			t.Errorf("%s is %+v and the core answered %v, want it refused for the reason shown", act.action, control, err)
+		}
+	}
+	if _, err := os.Stat(home.CheckDir("1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused check made its working tree: %v", err)
+	}
+}
+
+func TestACheckIsStoppedByTheProgramThatRunsIt(t *testing.T) {
+	c, home := newCore(t)
+	confirmed(t, c, waitedRecipe())
+	ended := checkHere(t, c)
+
+	shown := recipeOf(t, c, "shop").Status
+	if stop, _ := shown.Control(status.StopCheck); shown.Checking != status.CheckingHere || !stop.Enabled {
+		t.Fatalf("the status of a recipe this program checks is %+v, want it checking here with stop enabled", shown)
+	}
+	stopped, err := c.StopCheck(ctx, "shop")
+	if err != nil {
+		t.Fatalf("StopCheck: %v", err)
+	}
+	// StopCheck returns once the check has ended and its tree is gone.
+	leftNothing(t, home)
+	if stopped.Status.Checking != status.NotChecking || stopped.Check != nil {
+		t.Errorf("the recipe after the stop is %+v, want no check running and none kept", stopped)
+	}
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("the stopped check ended with %v, want the stop", err)
+	}
+}
+
+// Quitting the app closes its core while a check may run. The check is
+// stopped and its tree removed before the database closes, as an
+// interrupted command does.
+func TestClosingTheCoreStopsItsCheckAndLeavesNothing(t *testing.T) {
+	c, home := newCore(t)
+	confirmed(t, c, waitedRecipe())
+	ended := checkHere(t, c)
+
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Errorf("the check ended with %v, want the stop", err)
+	}
+	if _, err := os.Stat(home.CheckDir("1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the working tree of the check is still there: %v", err)
+	}
+	if listed := gittest.Run(t, home.CloneDir("1"), "worktree", "list", "--porcelain"); strings.Count(listed, "worktree ") != 1 {
+		t.Errorf("the clone still knows of the working tree of the check:\n%s", listed)
+	}
+	if _, err := c.CheckRecipe(ctx, "shop", CheckProgress{}); err == nil {
+		t.Error("a closed core started a check")
+	}
+}
+
+// A check writes nothing until it ends, so the watch of the window tells of
+// one that starts and ends from the lock it holds, in either program.
+func TestTheWatchTellsWhenACheckStartsAndEnds(t *testing.T) {
+	c, home := newCore(t)
+	confirmed(t, c, checkable("exit 0"))
+	if err := os.MkdirAll(home.ChecksDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	watching, stop := context.WithCancel(ctx)
+	changes := make(chan struct{}, 16)
+	ended := make(chan error, 1)
+	go func() { ended <- c.WatchChanges(watching, func() { changes <- struct{}{} }) }()
+	defer func() {
+		stop()
+		if err := <-ended; err != nil {
+			t.Errorf("WatchChanges: %v", err)
+		}
+	}()
+	told := func(what string) {
+		t.Helper()
+		select {
+		case <-changes:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the watch did not tell when %s", what)
+		}
+	}
+	// The watch looks first, so what is held after it started is a change.
+	time.Sleep(2 * changeCheck)
+
+	lock, held, err := filelock.TryLock(home.CheckRunning("1"))
+	if err != nil || !held {
+		t.Fatalf("TryLock: %v %v", held, err)
+	}
+	told("the check started")
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	told("the check ended")
 }
 
 func TestACheckLeftBehindIsClearedByTheNext(t *testing.T) {
@@ -279,6 +454,10 @@ func TestTheCoreDoesExactlyWhatTheRecipeStatusEnables(t *testing.T) {
 			_, err := c.CheckRecipe(ctx, "shop", CheckProgress{})
 			return err
 		},
+		status.StopCheck: func(c *Core, _ ProjectRecipe) error {
+			_, err := c.StopCheck(ctx, "shop")
+			return err
+		},
 	}
 	nothing := recipe.Recipe{Version: recipe.Version, Folders: []recipe.Folder{}, Copy: []string{}}
 	prepare := map[string]func(t *testing.T, c *Core){
@@ -297,6 +476,18 @@ func TestTheCoreDoesExactlyWhatTheRecipeStatusEnables(t *testing.T) {
 		},
 		"confirmed":       func(t *testing.T, c *Core) { confirmed(t, c, checkable("exit 0")) },
 		"confirmed empty": func(t *testing.T, c *Core) { confirmed(t, c, nothing) },
+		"checked here": func(t *testing.T, c *Core) {
+			confirmed(t, c, waitedRecipe())
+			ended := checkHere(t, c)
+			t.Cleanup(func() {
+				c.StopCheck(ctx, "shop")
+				<-ended
+			})
+		},
+		"checked elsewhere": func(t *testing.T, c *Core) {
+			confirmed(t, c, checkable("exit 0"))
+			checkElsewhere(t, c.home)
+		},
 	}
 	for state, reach := range prepare {
 		for action, act := range acts {

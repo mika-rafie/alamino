@@ -225,6 +225,35 @@ func TestAFolderWhoseInstallDidNotPassIsNotTested(t *testing.T) {
 	}
 }
 
+// Each command that runs is told as it starts and again as it ends, so a
+// window can show the one that runs now. A command that is not run is told
+// once, as it is known that it will not.
+func TestEachCommandIsToldAsItStartsAndAsItEnds(t *testing.T) {
+	tree := t.TempDir()
+	write(t, tree, "api/main.go", "package main", 0o644)
+	r := recipe.Recipe{Version: recipe.Version, Folders: []recipe.Folder{
+		{Path: "api", Install: []string{"exit 4"}, Test: []string{"exit 0"}},
+		{Path: "web", Install: []string{"exit 0"}},
+	}}
+
+	var told []string
+	tell := func(command Command) {
+		told = append(told, command.Folder+" "+string(command.Step)+": "+string(command.Outcome))
+	}
+	if _, err := Run(context.Background(), tree, r, Options{Running: tell, Ran: tell}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"api install: running",
+		"api install: failed",
+		"web install: failed",
+		"api test: skipped",
+	}
+	if strings.Join(told, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the commands were told as\n%s\nwant\n%s", strings.Join(told, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAFolderThatIsNotOneOfTheTreeRunsNothing(t *testing.T) {
 	tree, outside := t.TempDir(), t.TempDir()
 	write(t, tree, "file.txt", "", 0o644)
