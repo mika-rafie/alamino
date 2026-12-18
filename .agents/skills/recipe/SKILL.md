@@ -27,6 +27,7 @@ A person confirms it as it was shown, and only then can it be checked: tried in 
 - `internal/filelock`: the lock that lets one check of a project run at a time, across the two programs.
 - `internal/db/setup.go`: the `project_setup` table, one row for a project whose recipe a person changed or confirmed, with when it was confirmed and its last check.
 - `internal/cli/recipe.go`: `alamino recipe show`, `set`, `reset`, `files`, `confirm` and `check`.
+- `internal/bridge/bridge.go` and `frontend/src/Recipes.tsx`: the Recipes screen of the window, which reads and changes a recipe through the same functions of `internal/core`, one change at a time, and confirms it by the fingerprint of the recipe it drew.
 
 ## Invariants
 

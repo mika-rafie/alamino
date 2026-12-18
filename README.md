@@ -13,7 +13,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | Phase | What it brings | State |
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
-| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects and plans in the app |
+| 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Planned |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
@@ -28,7 +28,8 @@ What works today:
   Each does what the matching `alamino project` command does.
 - In Plans you read the plan files of your projects, as `alamino plan list` reads them, each cut into its items, and you open an item to read it and to add it to the backlog as a task.
 - The app looks at the sessions of your agents when it opens and every five minutes, as `alamino session capture` does, and in Sessions you list them, as `alamino session list` does, and look again.
-  Recipes are still seen and changed with the command.
+- In Recipes you read the setup recipe of a project, as `alamino recipe show` prints it, change the commands of its folders and the files it copies, compare it with the proposal and go back to it, and confirm it after reading what that allows.
+  Checking a recipe is still done with the command.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -374,6 +375,10 @@ A command of a recipe is one line for a shell, and `--lint ""` leaves a step wit
 `--copy` names all the files at once, in place of the ones named before, and `--copy ""` names none.
 Each of them prints JSON with `--json`, apart from `confirm` without a fingerprint.
 
+Recipes in the app shows the same recipe and makes the same changes, one at a time: a folder's commands are edited one per line, and a file to copy is picked from those git ignores in your checkout or typed by its exact path.
+It confirms a recipe after showing what confirming allows, by the fingerprint of the recipe it showed, so a recipe changed in the meantime by the command is not confirmed in its place.
+A whole recipe from JSON, `--from`, stays with the command, and so does `alamino recipe check`.
+
 alamino knows the commands of pnpm, yarn, bun, npm, uv, Poetry and Go.
 A tool is one entry of the same table as the languages, and [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-tool) says how to add one.
 
@@ -528,13 +533,15 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans and the sessions as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json` and `alamino session list --json` print them, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, and `alamino session capture`, which stores where and when your agents worked.
-  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task or of an item of a plan disables.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions and the setup recipes as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json` and `alamino recipe files --json` print them, what confirming a recipe allows, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, and `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`.
+  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan or of a recipe disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
   Reading the plans opens the plan files of your checkouts, as `alamino plan list` does, and runs no program.
   Looking at the sessions opens the files your agents keep and asks `git` which repository a folder belongs to, as `alamino session capture` does, and the page asks for it on its own when the window opens and every five minutes.
+  Listing the files a recipe could copy asks `git` which files it ignores in your checkout, as `alamino recipe files` does, and reads only their names.
+  The page confirms a recipe by the fingerprint of the one it drew, so a recipe changed behind it is refused, and it cannot run one: a check stays with `alamino recipe check`.
   Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
   The program tells the page when its database changed, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.

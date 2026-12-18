@@ -9,6 +9,7 @@ import { PlanItemPanel } from "./PlanItemPanel";
 import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
+import { Recipes } from "./Recipes";
 import { Sessions } from "./Sessions";
 import { TaskPanel } from "./TaskPanel";
 
@@ -20,6 +21,7 @@ const screens = [
   { id: "backlog", label: "Backlog" },
   { id: "plans", label: "Plans" },
   { id: "sessions", label: "Sessions" },
+  { id: "recipes", label: "Recipes" },
   { id: "projects", label: "Projects" },
 ] as const;
 
@@ -129,6 +131,7 @@ export function App() {
           {screen === "sessions" && (
             <Sessions project={project} onProject={setProject} capturing={capturing} onAddProject={toProjects} />
           )}
+          {screen === "recipes" && <Recipes project={project} onProject={setProject} onAddProject={toProjects} />}
           {screen === "projects" && (
             <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />
           )}
@@ -139,7 +142,18 @@ export function App() {
         {opened?.kind === "item" && (
           <PlanItemPanel key={`item ${String(opened.id)}`} id={opened.id} onClose={close} onOpenTask={openTask} />
         )}
-        {opened?.kind === "project" && <ProjectPanel key={`project ${opened.name}`} name={opened.name} onClose={close} />}
+        {opened?.kind === "project" && (
+          <ProjectPanel
+            key={`project ${opened.name}`}
+            name={opened.name}
+            onClose={close}
+            onOpenRecipe={(name) => {
+              close();
+              setProject(name);
+              setScreen("recipes");
+            }}
+          />
+        )}
       </div>
       <footer className="app-footer">
         <BuildLine />

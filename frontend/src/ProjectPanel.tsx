@@ -1,7 +1,8 @@
-import { useCallback, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
 
 import type { Core, Project, Removed, Survey, TitleConvention, Unit } from "./core";
 import { useCore } from "./CoreContext";
+import { cancelOnEscape, EditActions, short } from "./Edit";
 import { counted, Moment } from "./Moment";
 import { Panel } from "./Panel";
 import { useRead } from "./read";
@@ -10,6 +11,8 @@ import { useWrite } from "./write";
 interface ProjectPanelProps {
   name: string;
   onClose: () => void;
+  /** Goes to the setup recipe of the project. */
+  onOpenRecipe: (name: string) => void;
 }
 
 /**
@@ -18,14 +21,14 @@ interface ProjectPanelProps {
  * project show prints, every change is one alamino project set makes, and it
  * is read again whenever the data changes.
  */
-export function ProjectPanel({ name, onClose }: ProjectPanelProps) {
+export function ProjectPanel({ name, onClose, onOpenRecipe }: ProjectPanelProps) {
   const [removed, setRemoved] = useState<Removed | null>(null);
   const titleId = useId();
 
   return (
     <Panel kicker="Project" closeLabel="Close the project" labelledBy={titleId} onClose={onClose}>
       {removed === null ? (
-        <ReadProject name={name} titleId={titleId} onRemoved={setRemoved} />
+        <ReadProject name={name} titleId={titleId} onRemoved={setRemoved} onOpenRecipe={onOpenRecipe} />
       ) : (
         <RemovedProject removed={removed} titleId={titleId} onClose={onClose} />
       )}
@@ -37,6 +40,7 @@ interface ReadProjectProps {
   name: string;
   titleId: string;
   onRemoved: (removed: Removed) => void;
+  onOpenRecipe: (name: string) => void;
 }
 
 /**
@@ -44,7 +48,7 @@ interface ReadProjectProps {
  * because the data changes before the answer comes, and once it is removed
  * this goes.
  */
-function ReadProject({ name, titleId, onRemoved }: ReadProjectProps) {
+function ReadProject({ name, titleId, onRemoved, onOpenRecipe }: ReadProjectProps) {
   const read = useCallback((core: Core) => core.project(name), [name]);
   const [removing, setRemoving] = useState(false);
   const { value: project, error, again } = useRead(read, removing);
@@ -58,6 +62,7 @@ function ReadProject({ name, titleId, onRemoved }: ReadProjectProps) {
         again={again}
         onRemoving={setRemoving}
         onRemoved={onRemoved}
+        onOpenRecipe={onOpenRecipe}
       />
     );
   }
@@ -89,9 +94,10 @@ interface ProjectDetailsProps {
   /** Says when a removal is sent, and when it was refused. */
   onRemoving: (removing: boolean) => void;
   onRemoved: (removed: Removed) => void;
+  onOpenRecipe: (name: string) => void;
 }
 
-function ProjectDetails({ project, titleId, error, again, onRemoving, onRemoved }: ProjectDetailsProps) {
+function ProjectDetails({ project, titleId, error, again, onRemoving, onRemoved, onOpenRecipe }: ProjectDetailsProps) {
   return (
     <div className="panel-content">
       {error !== null && (
@@ -142,15 +148,26 @@ function ProjectDetails({ project, titleId, error, again, onRemoving, onRemoved 
       <Mission project={project} />
       <Titles project={project} />
       <PlanNames project={project} />
+      <Section title="Setup recipe">
+        <p className="panel-text">
+          How a fresh working tree of {project.name} is made ready, and the files copied into it from your checkout.
+        </p>
+        <div className="edit-actions">
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              onOpenRecipe(project.name);
+            }}
+          >
+            Open the recipe
+          </button>
+        </div>
+      </Section>
       <Structure survey={project.survey} />
       <Remove project={project} onRemoving={onRemoving} onRemoved={onRemoved} />
     </div>
   );
-}
-
-/** The first twelve characters of a commit id, enough to find it, as the command prints it. */
-function short(commit: string): string {
-  return commit.slice(0, 12);
 }
 
 /** Fetches the default branch again and reads its structure, as alamino project refresh does. */
@@ -212,37 +229,6 @@ function Section({ title, onEdit, editLabel, children }: SectionProps) {
       </div>
       {children}
     </section>
-  );
-}
-
-/** Ends an edit on Escape, before the panel hears it and closes. */
-function cancelOnEscape(cancel: () => void) {
-  return (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      cancel();
-    }
-  };
-}
-
-interface EditActionsProps {
-  busy: boolean;
-  onCancel: () => void;
-  /** Controls beside Save and Cancel. */
-  children?: ReactNode;
-}
-
-function EditActions({ busy, onCancel, children }: EditActionsProps) {
-  return (
-    <div className="edit-actions">
-      <button type="submit" className="button button-primary" aria-busy={busy ? true : undefined}>
-        {busy ? "Saving…" : "Save"}
-      </button>
-      {children}
-      <button type="button" className="button" onClick={onCancel}>
-        Cancel
-      </button>
-    </div>
   );
 }
 

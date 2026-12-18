@@ -19,11 +19,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/mika-rafie/alamino/internal/buildinfo"
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/title"
 )
 
@@ -346,6 +349,104 @@ func (s *Service) Sessions(ctx context.Context, project string, all bool) (core.
 		query.Limit = 0
 	}
 	return c.Sessions(ctx, query)
+}
+
+// Recipe returns the setup recipe of a project: the one the person left, or
+// the proposed one while they changed nothing, with its status and its last
+// check. It is what alamino recipe show --json prints.
+func (s *Service) Recipe(ctx context.Context, project string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.Recipe(ctx, project)
+}
+
+// ProposedRecipe returns the recipe the program proposes for a project from
+// its repository as it was last read, whatever the person made of it since.
+// It is what alamino recipe show --proposed --json prints.
+func (s *Service) ProposedRecipe(ctx context.Context, project string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.ProposedRecipe(ctx, project)
+}
+
+// RecipeNotice returns what a person is told before they confirm a recipe,
+// sentence by sentence: the words alamino recipe confirm prints.
+func (s *Service) RecipeNotice() []string {
+	return slices.Clone(core.RecipeNotice)
+}
+
+// SetRecipeFolder gives a folder of the recipe of a project the commands of
+// each step, in place of the ones it had, as alamino recipe set --folder does
+// with --install, --test and --lint. A folder the recipe does not have is
+// added, and a step with no command is left with none. The core checks each
+// command and refuses what cannot be one.
+func (s *Service) SetRecipeFolder(ctx context.Context, project, folder string, install, test, lint []string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.EditRecipe(ctx, project, recipe.Edit{Folder: folder, Steps: map[lang.Step][]string{
+		lang.StepInstall: install, lang.StepTest: test, lang.StepLint: lint,
+	}})
+}
+
+// DropRecipeFolder takes a folder out of the recipe of a project, as alamino
+// recipe set --drop-folder does.
+func (s *Service) DropRecipeFolder(ctx context.Context, project, folder string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.EditRecipe(ctx, project, recipe.Edit{DropFolders: []string{folder}})
+}
+
+// SetRecipeCopy names the files the recipe of a project copies from the
+// person's checkout, in place of the ones named before, as alamino recipe set
+// --copy does. The core refuses a pattern, a path out of the repository and a
+// file of git itself.
+func (s *Service) SetRecipeCopy(ctx context.Context, project string, files []string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.EditRecipe(ctx, project, recipe.Edit{Copy: files, SetCopy: true})
+}
+
+// ResetRecipe forgets the recipe the person left for a project, so that it
+// has the proposed one again, as alamino recipe reset does.
+func (s *Service) ResetRecipe(ctx context.Context, project string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.ResetRecipe(ctx, project)
+}
+
+// CopyCandidates lists the files git ignores in the checkout of a project,
+// which a recipe could copy, as alamino recipe files --json prints them. Only
+// their names are read, and nothing is stored.
+func (s *Service) CopyCandidates(ctx context.Context, project string) (core.CopyCandidates, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.CopyCandidates{}, err
+	}
+	return c.CopyCandidates(ctx, project)
+}
+
+// ConfirmRecipe lets the recipe of a project be run as it is, as alamino
+// recipe confirm does with a fingerprint. shown is the fingerprint of the
+// recipe the page drew, so a recipe that changed since is refused, and the
+// core refuses it too when the status disables the confirmation.
+func (s *Service) ConfirmRecipe(ctx context.Context, project, shown string) (core.ProjectRecipe, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.ProjectRecipe{}, err
+	}
+	return c.ConfirmRecipe(ctx, project, shown)
 }
 
 // About returns the version of the running program.

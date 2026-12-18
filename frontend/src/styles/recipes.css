@@ -1,0 +1,448 @@
+/* The recipes screen: where the recipe of each project stands, and the recipe of one. */
+
+.recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.recipe-intro {
+  max-width: 72ch;
+  color: var(--color-text-muted);
+  text-wrap: pretty;
+}
+
+.recipes-table th.recipes-kind {
+  width: 16%;
+}
+
+.recipes-table th.recipes-state {
+  width: 20%;
+}
+
+.recipes-table th.recipes-check {
+  width: 28%;
+}
+
+.recipes-table td.recipes-kind,
+.recipes-table td.recipes-state,
+.recipes-table td.recipes-check,
+.recipes-table td.recipes-unread {
+  color: var(--color-text-muted);
+}
+
+@container (width < 560px) {
+  .recipes-table th.recipes-kind {
+    width: 22%;
+  }
+
+  .recipes-table th.recipes-state {
+    width: 26%;
+  }
+
+  .recipes-table th.recipes-check {
+    width: 28%;
+  }
+}
+
+.recipes-open {
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* The recipe of one project: its head, then its parts, each on a surface of its own. */
+.recipe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.recipe-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.recipe-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.recipe-title {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Where the recipe stands, as its status names it. */
+.recipe-state {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.recipe-state-confirmed {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* The facts of the head, one sentence after the other, wrapping as text does. */
+.recipe-facts {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.recipe-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.recipe-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.recipe-section-title {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recipe-section-header .link-button {
+  font-size: var(--font-size-small);
+}
+
+.recipe-empty,
+.recipe-none {
+  color: var(--color-text-muted);
+}
+
+.recipe-folders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One folder: its name, then the commands of each step. */
+.recipe-folder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.recipe-folder-new {
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+}
+
+.recipe-folder-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.recipe-folder-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.recipe-folder-actions {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.recipe-path,
+.recipe-commit {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.recipe-path-note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 400;
+}
+
+.recipe-steps {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.recipe-step {
+  display: contents;
+}
+
+.recipe-step dt {
+  color: var(--color-text-muted);
+}
+
+.recipe-step dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.recipe-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A command of a recipe, as typed: it runs in a shell, so every character of it shows. */
+.recipe-command {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recipe-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+
+.recipe-fields .input-code {
+  min-height: 52px;
+}
+
+.recipe-fields-hint {
+  grid-column: 1 / -1;
+}
+
+@container (width < 720px) {
+  .recipe-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The files copied from the checkout, one per line. */
+.recipe-files {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recipe-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  padding: 0 0 0 var(--space-1);
+  border-radius: var(--radius);
+}
+
+.recipe-file + .recipe-file {
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+}
+
+.recipe-file .recipe-path {
+  flex: 1;
+  min-width: 0;
+}
+
+.recipe-missing {
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.recipe-file-remove {
+  flex: none;
+}
+
+.recipe-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius);
+}
+
+.recipe-picker-add {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.recipe-picker-add .button {
+  flex: none;
+}
+
+.recipe-candidates {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.recipe-candidates li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.recipe-candidate {
+  display: block;
+  width: 100%;
+  padding: 6px var(--space-3);
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.recipe-candidate:hover {
+  background: var(--color-hover);
+}
+
+.recipe-confirm {
+  border-color: var(--color-accent);
+}
+
+.recipe-confirm:focus {
+  outline: none;
+}
+
+.recipe-confirm:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.recipe-confirm-title {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.recipe-fingerprint {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.recipe-fingerprint code {
+  color: var(--color-text);
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+}
+
+/* What came of a check, and of each of its commands. */
+.recipe-check-result {
+  overflow-wrap: anywhere;
+}
+
+.recipe-outcome-passed {
+  color: var(--color-text);
+}
+
+.recipe-outcome-failed {
+  color: var(--color-danger);
+}
+
+.recipe-outcome-skipped {
+  color: var(--color-text-muted);
+}
+
+.recipe-check-result .recipe-outcome {
+  font-weight: 600;
+}
+
+.recipe-check-table th.recipe-check-outcome {
+  width: 88px;
+}
+
+.recipe-check-table th.recipe-check-folder {
+  width: 18%;
+}
+
+.recipe-check-table th.recipe-check-step {
+  width: 64px;
+}
+
+.recipe-check-table th.recipe-check-took {
+  width: 80px;
+  text-align: right;
+}
+
+.recipe-check-table td.recipe-check-step {
+  color: var(--color-text-muted);
+}
+
+.recipe-check-table td.recipe-check-took {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.recipe-check-note {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+@container (width < 560px) {
+  .recipe-check-table .recipe-check-step,
+  .recipe-check-table .recipe-check-took {
+    display: none;
+  }
+
+  .recipe-check-table th.recipe-check-folder {
+    width: 28%;
+  }
+}
+
+.recipe-proposed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
