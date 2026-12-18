@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.0](https://github.com/mika-rafie/alamino/compare/v2.1.0...v2.2.0) (2026-12-18)
+
+
+### Features
+
+* **bridge:** let the window read plans and make tasks from their items ([31e5fa2](https://github.com/mika-rafie/alamino/commit/31e5fa2566867ce01cf65afbf00b4003abc3d257))
+* **frontend:** add the plans screen and the panel of a plan item ([c41a9a8](https://github.com/mika-rafie/alamino/commit/c41a9a8ee8f10a78733b53e54fb3306fa121bd33))
+* read plans and make tasks from their items in the window ([1fe7550](https://github.com/mika-rafie/alamino/commit/1fe7550cf00a53fb5a5375b8d6f2a80471d1c331))
+
 ## [2.1.0](https://github.com/mika-rafie/alamino/compare/v2.0.0...v2.1.0) (2026-12-17)
 
 
