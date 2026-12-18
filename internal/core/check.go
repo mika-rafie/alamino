@@ -46,6 +46,19 @@ type CheckProgress struct {
 	Ran func(setup.Command)
 }
 
+// stoppedCheck is the error of a check that was stopped. It says so in words,
+// and it is the stop for errors.Is.
+type stoppedCheck struct {
+	project string
+	stop    error
+}
+
+func (s *stoppedCheck) Error() string {
+	return fmt.Sprintf("the check of the recipe of %s was stopped, and nothing of it is kept", s.project)
+}
+
+func (s *stoppedCheck) Unwrap() error { return s.stop }
+
 // runningCheck is a check of a recipe that this program runs.
 type runningCheck struct {
 	// stop cancels the context the check runs in.
@@ -125,11 +138,20 @@ func (c *Core) check(ctx context.Context, row db.Project, current ProjectRecipe,
 	// The check is told ended last of all, once its tree is gone, so a core
 	// that is closing waits for the tree to go.
 	defer ended()
+	// A check that was stopped fails for that reason, whatever step it was
+	// in, and a tree it could not remove is said too.
+	var left error
+	defer func() {
+		if err != nil && ctx.Err() != nil {
+			err = &stoppedCheck{project: row.Name, stop: ctx.Err()}
+		}
+		err = errors.Join(err, left)
+	}()
 	// The lock a look at the status sees. Only looks hold it now, for a
 	// moment each, because this check holds the other one.
 	running, err := filelock.Wait(ctx, c.home.CheckRunning(id))
 	if err != nil {
-		return fmt.Errorf("the check of the recipe of %s was stopped before it began: %w", row.Name, err)
+		return err
 	}
 	defer func() { err = errors.Join(err, running.Unlock()) }()
 
@@ -150,7 +172,7 @@ func (c *Core) check(ctx context.Context, row db.Project, current ProjectRecipe,
 	// The tree goes, with the copied files in it, however the check ends.
 	defer func() {
 		if removeErr := repo.RemoveWorktree(context.WithoutCancel(ctx), tree); removeErr != nil {
-			err = errors.Join(err, fmt.Errorf("the working tree of the check is left at %s: %w", tree, removeErr))
+			left = fmt.Errorf("the working tree of the check is left at %s: %w", tree, removeErr)
 		}
 	}()
 
@@ -183,7 +205,7 @@ func (c *Core) check(ctx context.Context, row db.Project, current ProjectRecipe,
 	}
 	commands, err := setup.Run(ctx, tree, current.Recipe, setup.Options{Log: log, Running: progress.Running, Ran: progress.Ran})
 	if err != nil {
-		return fmt.Errorf("the check of the recipe of %s was stopped, and nothing of it is kept: %w", row.Name, err)
+		return err
 	}
 
 	result := storedCheck{Version: checkVersion, Commit: commit, Passed: true, Commands: commands}

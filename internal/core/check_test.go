@@ -421,6 +421,10 @@ func TestAStoppedCheckKeepsNothingAndLeavesNothing(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("a stopped check gave %v, want the stop", err)
 	}
+	// It says so in words, as a person reads it, and not as Go does.
+	if want := "the check of the recipe of shop was stopped, and nothing of it is kept"; err.Error() != want {
+		t.Errorf("a stopped check says %q, want %q", err, want)
+	}
 	leftNothing(t, home)
 	if recipeOf(t, c, "shop").Check != nil {
 		t.Error("a stopped check was kept")
