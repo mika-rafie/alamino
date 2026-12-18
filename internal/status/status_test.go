@@ -187,3 +187,52 @@ func TestARecipeIsCheckedOnlyAsAPersonConfirmedIt(t *testing.T) {
 		t.Errorf("a status is written as %s (err %v)", text, err)
 	}
 }
+
+func TestTheToolsAreSetUpOnlyWhereThereIsAPythonAndOnlyWhenSomethingIsMissing(t *testing.T) {
+	const noPython = "Python 3.11 or later was not found (python3 is Python 3.7.13)"
+	ready := ToolsFacts{PythonFound: true, Environment: true, Tools: true}
+	for name, tc := range map[string]struct {
+		facts   ToolsFacts
+		state   ToolsState
+		label   string
+		missing []string
+		reason  string
+	}{
+		"nothing and no Python": {ToolsFacts{PythonProblem: noPython, MissingGrammars: []string{"go"}}, ToolsNoPython, "No Python", []string{
+			noPython + ": install it, then set up the tools.",
+			"The Python environment of the tools is not made with the packages they need.",
+			"The tools are not written out as this program carries them.",
+			"The grammars of go are not fetched.",
+		}, noPython + ": install it first."},
+		"nothing, with a Python": {ToolsFacts{PythonFound: true, MissingGrammars: []string{"python", "go"}}, ToolsIncomplete, "Not set up", []string{
+			"The Python environment of the tools is not made with the packages they need.",
+			"The tools are not written out as this program carries them.",
+			"The grammars of python, go are not fetched.",
+		}, ""},
+		"tools of another program": {ToolsFacts{PythonFound: true, Environment: true}, ToolsIncomplete, "Not set up", []string{
+			"The tools are not written out as this program carries them.",
+		}, ""},
+		"everything":                 {ready, ToolsReady, "Set up", []string{}, "The tools are set up, and nothing is missing."},
+		"everything, while one runs": {ToolsFacts{PythonFound: true, Environment: true, Tools: true, Busy: true}, ToolsReady, "Set up", []string{}, "The tools are set up, and nothing is missing."},
+		"something missing, while one runs": {ToolsFacts{PythonFound: true, Busy: true}, ToolsIncomplete, "Not set up", []string{
+			"The Python environment of the tools is not made with the packages they need.",
+			"The tools are not written out as this program carries them.",
+		}, "A setup of the tools or a measurement is running."},
+	} {
+		got := OfTools(tc.facts)
+		if got.State != tc.state || got.Label != tc.label || !slices.Equal(got.Missing, tc.missing) {
+			t.Errorf("%s: %+v, want %q called %q missing %q", name, got, tc.state, tc.label, tc.missing)
+		}
+		if len(got.Controls) != 1 {
+			t.Fatalf("%s: the controls are %+v, want one", name, got.Controls)
+		}
+		c, known := got.Control(SetUpTools)
+		if !known || c.Label == "" || c.Reason != tc.reason || c.Enabled != (tc.reason == "") {
+			t.Errorf("%s: setup is %+v, want enabled=%v because %q", name, c, tc.reason == "", tc.reason)
+		}
+	}
+	if text, err := json.Marshal(OfTools(ready)); err != nil || string(text) !=
+		`{"state":"ready","label":"Set up","missing":[],"controls":[{"action":"setup","label":"Set up the tools","enabled":false,"reason":"The tools are set up, and nothing is missing."}]}` {
+		t.Errorf("a status of the tools is written as %s (err %v)", text, err)
+	}
+}
