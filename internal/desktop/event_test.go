@@ -15,7 +15,9 @@ func TestThePageListensForTheEventTheAppSends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "const changedEvent = " + strconv.Quote(ChangedEvent) + ";"; !strings.Contains(string(module), want) {
-		t.Fatalf("frontend/src/core.ts does not hold %s", want)
+	for name, event := range map[string]string{"changedEvent": ChangedEvent, "checkEvent": CheckEvent} {
+		if want := "const " + name + " = " + strconv.Quote(event) + ";"; !strings.Contains(string(module), want) {
+			t.Errorf("frontend/src/core.ts does not hold %s", want)
+		}
 	}
 }
