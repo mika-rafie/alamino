@@ -22,17 +22,19 @@ type Mutation struct {
 	Uncovered int `json:"uncovered"`
 }
 
-// Scores are the numbers of one measurement.
+// Scores are the numbers of one measurement. A score a tool did not take,
+// because it did not run or did not pass, is nil and never a zero, which
+// would read as a clean project.
 type Scores struct {
 	// Functions counts the functions crapper scored, CRAPWorst is the worst
-	// CRAP score among them, nil when none had one, and CRAPAbove counts
-	// those above CRAPLimit.
-	Functions int      `json:"functions"`
+	// CRAP score among them, nil also when none had one, and CRAPAbove
+	// counts those above CRAPLimit.
+	Functions *int     `json:"functions"`
 	CRAPWorst *float64 `json:"crapWorst"`
-	CRAPAbove int      `json:"crapAbove"`
+	CRAPAbove *int     `json:"crapAbove"`
 	// Duplicates counts the pairs of functions dryer found alike.
-	Duplicates int `json:"duplicates"`
-	// Mutation is nil when no mutation ran.
+	Duplicates *int `json:"duplicates"`
+	// Mutation is nil when no mutation ran or passed.
 	Mutation *Mutation `json:"mutation"`
 	// Coverage is the share of the measured code the tests ran, from 0 to
 	// 1: statements for Go, lines for the other languages. It is nil when
@@ -41,21 +43,30 @@ type Scores struct {
 	Covered  Count    `json:"covered"`
 }
 
-// Score works out the scores. forms is nil when no mutation ran, and
-// coverage holds the count of each measured file a report named.
+// Score works out the scores. functions, duplicates and forms are each nil
+// when the tool that finds them did not run or did not pass, and coverage
+// holds the count of each measured file a report named.
 func Score(functions []Function, duplicates []Duplicate, forms []Form, coverage map[string]Count) Scores {
-	s := Scores{Functions: len(functions), Duplicates: len(duplicates)}
-	for _, f := range functions {
-		if f.CRAP == nil {
-			continue
+	var s Scores
+	if functions != nil {
+		count, above := len(functions), 0
+		for _, f := range functions {
+			if f.CRAP == nil {
+				continue
+			}
+			if s.CRAPWorst == nil || *f.CRAP > *s.CRAPWorst {
+				worst := *f.CRAP
+				s.CRAPWorst = &worst
+			}
+			if *f.CRAP > CRAPLimit {
+				above++
+			}
 		}
-		if s.CRAPWorst == nil || *f.CRAP > *s.CRAPWorst {
-			worst := *f.CRAP
-			s.CRAPWorst = &worst
-		}
-		if *f.CRAP > CRAPLimit {
-			s.CRAPAbove++
-		}
+		s.Functions, s.CRAPAbove = &count, &above
+	}
+	if duplicates != nil {
+		count := len(duplicates)
+		s.Duplicates = &count
 	}
 	if forms != nil {
 		s.Mutation = &Mutation{}

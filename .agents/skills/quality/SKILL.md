@@ -84,7 +84,8 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   Two measurements of one commit give the same scores.
   Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`, `TestASecondMeasurementOfACommitGivesTheSameScores`.
 - `quality_sample` is append-only per measurement; a score that could not be taken is NULL, not 0.
-  Regression: `TestAQualitySampleIsStoredAndReadBackTheLastFirst`.
+  A tool that did not run or did not pass takes no score: what it found is kept only when it passed and what it wrote was read whole, and `quality show` says the score was not taken and why, and `--json` gives it as null.
+  Regression: `TestAQualitySampleIsStoredAndReadBackTheLastFirst`, `TestAToolThatDidNotPassTakesNoScore`, `TestAScoreNotTakenIsNotPrintedAsAZero`.
 - What the command prints of a sample (a function, a file, a note) goes through `printable`.
   Regression: `TestASampleIsPrintedAsText`.
 

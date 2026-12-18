@@ -175,7 +175,8 @@ ALTER TABLE project_setup ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
 // commit, with the quality tools named by the digest of their sources. A
 // commit measured twice has two samples. The scores are columns, so they can
 // be compared from commit to commit; a NULL score is one the measurement
-// could not take (no function scored, no mutation run, no coverage report).
+// could not take (a tool that did not run or did not pass, no function with
+// a CRAP score, no coverage report), so it never reads as a zero.
 // detail is the JSON text of the functions, duplicates and mutated forms
 // behind the scores and of what each command came to, read as a whole and
 // never queried by field. Nothing a tool or a command printed is in it.
@@ -186,10 +187,10 @@ CREATE TABLE quality_sample (
 	commit_id        TEXT NOT NULL,
 	measured_at      TEXT NOT NULL,
 	tools            TEXT NOT NULL,
-	functions        INTEGER NOT NULL,
+	functions        INTEGER,
 	crap_worst       REAL,
-	crap_above       INTEGER NOT NULL,
-	duplicates       INTEGER NOT NULL,
+	crap_above       INTEGER,
+	duplicates       INTEGER,
 	mutants_killed   INTEGER,
 	mutants_survived INTEGER,
 	coverage         REAL,

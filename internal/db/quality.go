@@ -16,14 +16,17 @@ type QualitySample struct {
 	// Tools is the digest of the tools that measured.
 	Tools string
 	// Functions counts the functions crapper scored, CRAPWorst is the worst
-	// score, nil when none was scored, and CRAPAbove counts the functions
-	// above the limit.
-	Functions int
+	// score, and CRAPAbove counts the functions above the limit. Each is
+	// nil when crapper did not pass, and CRAPWorst also when none was
+	// scored.
+	Functions *int64
 	CRAPWorst *float64
-	CRAPAbove int
-	// Duplicates counts the pairs dryer found.
-	Duplicates int
-	// MutantsKilled and MutantsSurvived are nil when no mutation ran.
+	CRAPAbove *int64
+	// Duplicates counts the pairs dryer found, and is nil when dryer did
+	// not pass.
+	Duplicates *int64
+	// MutantsKilled and MutantsSurvived are nil when no mutation ran or
+	// passed.
 	MutantsKilled   *int64
 	MutantsSurvived *int64
 	// Coverage is the share of the measured code the tests ran, from 0 to
@@ -79,14 +82,15 @@ func (d *DB) QualitySamples(ctx context.Context, projectID int64, limit int) ([]
 
 func scanQualitySample(rows *sql.Rows) (QualitySample, error) {
 	var (
-		s              QualitySample
-		measured       string
-		detail         string
-		worst, covered sql.NullFloat64
-		killed, lived  sql.NullInt64
+		s                       QualitySample
+		measured                string
+		detail                  string
+		worst, covered          sql.NullFloat64
+		functions, above, alike sql.NullInt64
+		killed, lived           sql.NullInt64
 	)
-	err := rows.Scan(&s.ID, &s.ProjectID, &s.Commit, &measured, &s.Tools, &s.Functions, &worst, &s.CRAPAbove,
-		&s.Duplicates, &killed, &lived, &covered, &s.TestsPassed, &s.TestsFailed, &detail)
+	err := rows.Scan(&s.ID, &s.ProjectID, &s.Commit, &measured, &s.Tools, &functions, &worst, &above,
+		&alike, &killed, &lived, &covered, &s.TestsPassed, &s.TestsFailed, &detail)
 	if err != nil {
 		return QualitySample{}, fmt.Errorf("read a quality sample: %w", err)
 	}
@@ -100,6 +104,7 @@ func scanQualitySample(rows *sql.Rows) (QualitySample, error) {
 	if covered.Valid {
 		s.Coverage = &covered.Float64
 	}
+	s.Functions, s.CRAPAbove, s.Duplicates = nullable(functions), nullable(above), nullable(alike)
 	if killed.Valid {
 		s.MutantsKilled = &killed.Int64
 	}
@@ -107,4 +112,12 @@ func scanQualitySample(rows *sql.Rows) (QualitySample, error) {
 		s.MutantsSurvived = &lived.Int64
 	}
 	return s, nil
+}
+
+// nullable is a column that can be NULL, as nil or a value.
+func nullable(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
 }

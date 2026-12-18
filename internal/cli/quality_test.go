@@ -51,10 +51,11 @@ func TestAProjectWithNoToolsIsNotMeasuredAndSaysWhy(t *testing.T) {
 
 func TestASampleIsPrintedAsText(t *testing.T) {
 	worst, coverage, crap := 30.0, 0.5, 30.0
+	functions, above, alike := 4, 3, 1
 	at := time.Date(2026, 5, 6, 7, 8, 0, 0, time.UTC)
 	sample := core.Sample{
 		Commit: "0123456789abcdef", MeasuredAt: &at,
-		Scores: quality.Scores{Functions: 4, CRAPWorst: &worst, CRAPAbove: 3, Duplicates: 1, Coverage: &coverage,
+		Scores: quality.Scores{Functions: &functions, CRAPWorst: &worst, CRAPAbove: &above, Duplicates: &alike, Coverage: &coverage,
 			Mutation: &quality.Mutation{Killed: 2, Survived: 1, Uncovered: 1}, Covered: quality.Count{Covered: 6, Total: 12}},
 		TestsPassed: 1,
 		Detail: core.SampleDetail{
@@ -90,5 +91,56 @@ func TestASampleIsPrintedAsText(t *testing.T) {
 	}
 	if strings.Contains(text, "\x1b") {
 		t.Errorf("a character a terminal obeys was printed:\n%q", text)
+	}
+}
+
+// The scores of a tool that did not pass are said to be not taken, in the
+// text and as null in the JSON, and never printed as zeros.
+func TestAScoreNotTakenIsNotPrintedAsAZero(t *testing.T) {
+	at := time.Date(2026, 5, 6, 7, 8, 0, 0, time.UTC)
+	sample := core.Sample{
+		Commit: "0123456789abcdef", MeasuredAt: &at,
+		Detail: core.SampleDetail{
+			Files: 3, Mutated: []string{"api/app/main.py"},
+			Tools: []core.ToolRun{
+				{Tool: "crapper", Outcome: setup.Failed, ExitCode: 1},
+				{Tool: "dryer", Outcome: setup.Failed, ExitCode: 2},
+				{Tool: "mutator", Outcome: setup.Failed, ExitCode: 1},
+			},
+		},
+	}
+	var out bytes.Buffer
+	if err := printQuality(&out, core.Quality{Project: "shop", Samples: []core.Sample{sample, sample}}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"CRAP        not taken: crapper did not pass, and what it printed is in the log",
+		"Duplicates  not taken: dryer did not pass, and what it printed is in the log",
+		"Mutation    not taken: mutator did not pass on 1 file, and what it printed is in the log",
+		"0123456789ab  2026-05-06 07:08  -           -         -           -              -",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the sample does not print %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "none ran") {
+		t.Errorf("a mutation that did not pass is printed as none run:\n%s", text)
+	}
+
+	var shown bytes.Buffer
+	if err := printJSON(&shown, sample); err != nil {
+		t.Fatal(err)
+	}
+	var read struct {
+		Scores map[string]any `json:"scores"`
+	}
+	if err := json.Unmarshal(shown.Bytes(), &read); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"functions", "crapAbove", "duplicates", "mutation"} {
+		if value, ok := read.Scores[name]; !ok || value != nil {
+			t.Errorf("the JSON gives %s as %v, want null", name, value)
+		}
 	}
 }

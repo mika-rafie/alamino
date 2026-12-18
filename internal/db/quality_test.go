@@ -11,13 +11,13 @@ func TestAQualitySampleIsStoredAndReadBackTheLastFirst(t *testing.T) {
 	d, p := withProject(t)
 	ctx := context.Background()
 	worst, coverage := 31.5, 0.625
-	killed, survived := int64(4), int64(1)
+	functions, above, alike, killed, survived := int64(12), int64(2), int64(3), int64(4), int64(1)
 	first := QualitySample{
 		ProjectID: p.ID, Commit: "c0ffee", MeasuredAt: time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC), Tools: "digest",
-		Functions: 12, CRAPWorst: &worst, CRAPAbove: 2, Duplicates: 3, MutantsKilled: &killed, MutantsSurvived: &survived,
+		Functions: &functions, CRAPWorst: &worst, CRAPAbove: &above, Duplicates: &alike, MutantsKilled: &killed, MutantsSurvived: &survived,
 		Coverage: &coverage, TestsPassed: 2, TestsFailed: 1, Detail: []byte(`{"version":1}`),
 	}
-	// A sample that measured nothing it could score keeps NULL scores.
+	// A sample whose tools did not pass keeps NULL scores, not zeros.
 	second := QualitySample{ProjectID: p.ID, Commit: "c0ffee", MeasuredAt: first.MeasuredAt.Add(time.Hour), Tools: "digest", Detail: []byte(`{}`)}
 	var err error
 	if first.ID, err = d.AddQualitySample(ctx, first); err != nil {

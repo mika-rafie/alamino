@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/quality"
+	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
 )
@@ -166,8 +168,8 @@ func printQuality(out io.Writer, q core.Quality) error {
 		table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(table, "  COMMIT\tMEASURED\tWORST CRAP\tABOVE 10\tDUPLICATES\tMUTANTS LIVED\tCOVERAGE\tTESTS")
 		for _, s := range q.Samples[1:] {
-			fmt.Fprintf(table, "  %s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n", printable(short(s.Commit)), moment(s.MeasuredAt),
-				worstCRAP(s.Scores), s.Scores.CRAPAbove, s.Scores.Duplicates, lived(s.Scores.Mutation),
+			fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable(short(s.Commit)), moment(s.MeasuredAt),
+				worstCRAP(s.Scores), number(s.Scores.CRAPAbove), number(s.Scores.Duplicates), lived(s.Scores.Mutation),
 				coverageShare(s.Scores.Coverage), fmt.Sprintf("%d of %d", s.TestsPassed, s.TestsPassed+s.TestsFailed))
 		}
 		if err := table.Flush(); err != nil {
@@ -188,8 +190,8 @@ func printSample(out io.Writer, s core.Sample, ran bool) error {
 	fmt.Fprintf(out, "commit %s, measured %s.\n", printable(short(s.Commit)), moment(s.MeasuredAt))
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(table, "  Files\t%d measured\n", s.Detail.Files)
-	fmt.Fprintf(table, "  CRAP\t%s\n", crapLine(s.Scores))
-	fmt.Fprintf(table, "  Duplicates\t%s\n", counted(s.Scores.Duplicates, "pair"))
+	fmt.Fprintf(table, "  CRAP\t%s\n", crapLine(s))
+	fmt.Fprintf(table, "  Duplicates\t%s\n", duplicatesLine(s))
 	fmt.Fprintf(table, "  Mutation\t%s\n", mutationLine(s))
 	fmt.Fprintf(table, "  Coverage\t%s\n", coverageLine(s.Scores))
 	fmt.Fprintf(table, "  Tests\t%s\n", tests(s))
@@ -237,11 +239,37 @@ func printSample(out io.Writer, s core.Sample, ran bool) error {
 	return nil
 }
 
-func crapLine(s quality.Scores) string {
-	if s.CRAPWorst == nil {
-		return fmt.Sprintf("%s scored, none with coverage", counted(s.Functions, "function"))
+func crapLine(sample core.Sample) string {
+	s := sample.Scores
+	switch {
+	case s.Functions == nil || s.CRAPAbove == nil:
+		return notTaken(sample, qualitytools.Crapper, "")
+	case s.CRAPWorst == nil:
+		return fmt.Sprintf("%s scored, none with coverage", counted(*s.Functions, "function"))
 	}
-	return fmt.Sprintf("worst %s, %d of %s above %g", score(s.CRAPWorst), s.CRAPAbove, counted(s.Functions, "function"), quality.CRAPLimit)
+	return fmt.Sprintf("worst %s, %d of %s above %g", score(s.CRAPWorst), *s.CRAPAbove, counted(*s.Functions, "function"), quality.CRAPLimit)
+}
+
+func duplicatesLine(sample core.Sample) string {
+	if sample.Scores.Duplicates == nil {
+		return notTaken(sample, qualitytools.Dryer, "")
+	}
+	return counted(*sample.Scores.Duplicates, "pair")
+}
+
+// notTaken says why the scores a tool takes are not in a sample: its run did
+// not pass, and what it printed is in the log, or it did not run. on, when
+// it is set, says what the tool ran on.
+func notTaken(s core.Sample, tool, on string) string {
+	if on != "" {
+		on = " on " + on
+	}
+	for _, run := range s.Detail.Tools {
+		if run.Tool == tool && run.Outcome != setup.Passed {
+			return fmt.Sprintf("not taken: %s did not pass%s, and what it printed is in the log", tool, on)
+		}
+	}
+	return fmt.Sprintf("not taken: %s did not run", tool)
 }
 
 func worstCRAP(s quality.Scores) string {
@@ -251,6 +279,11 @@ func worstCRAP(s quality.Scores) string {
 func mutationLine(s core.Sample) string {
 	m := s.Scores.Mutation
 	if m == nil {
+		for _, run := range s.Detail.Tools {
+			if run.Tool == qualitytools.Mutator {
+				return notTaken(s, qualitytools.Mutator, counted(len(s.Detail.Mutated), "file"))
+			}
+		}
 		return "none ran"
 	}
 	return fmt.Sprintf("%d killed, %d lived, %d places no test runs, in %s", m.Killed, m.Survived, m.Uncovered, counted(len(s.Detail.Mutated), "file"))
@@ -275,6 +308,14 @@ func tests(s core.Sample) string {
 		return "no test command"
 	}
 	return fmt.Sprintf("%d passed, %d did not, of the test commands of the recipe", s.TestsPassed, s.TestsFailed)
+}
+
+// number is a count, or "-" when it was not taken.
+func number(v *int) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.Itoa(*v)
 }
 
 func score(v *float64) string {

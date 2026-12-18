@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/gittest"
@@ -24,10 +25,17 @@ import (
 // a file a program wrote and a minified file, which are not measured.
 func measurable(t *testing.T) (c *Core, checkout *gittest.Repo, record string) {
 	t.Helper()
+	return measurableWith(t, toolstest.FakeTools())
+}
+
+// measurableWith is measurable with the tools given in the place of the
+// stand-in tools.
+func measurableWith(t *testing.T, tools fstest.MapFS) (c *Core, checkout *gittest.Repo, record string) {
+	t.Helper()
 	toolstest.Python(t)
 	c, _ = newCore(t)
 	sources := toolstest.Sources(t)
-	sources.Tools = toolstest.FakeTools()
+	sources.Tools = tools
 	c.toolSources = sources
 	if _, err := c.SetUpTools(ctx, nil); err != nil {
 		t.Fatalf("SetUpTools: %v", err)
@@ -137,10 +145,10 @@ func TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores(t *testing.T) 
 		}
 	}
 
-	worst := 30.0
-	coverage := 0.5
+	worst, coverage := 30.0, 0.5
+	functions, above, alike := 4, 3, 1
 	want := quality.Scores{
-		Functions: 4, CRAPWorst: &worst, CRAPAbove: 3, Duplicates: 1, Coverage: &coverage,
+		Functions: &functions, CRAPWorst: &worst, CRAPAbove: &above, Duplicates: &alike, Coverage: &coverage,
 		Covered: quality.Count{Covered: 6, Total: 12},
 	}
 	if !reflect.DeepEqual(sample.Scores, want) {
@@ -261,6 +269,46 @@ func TestMutationTriesTheNamedFilesAndKeepsItsRecordForTheNextTime(t *testing.T)
 }
 
 // Whatever the status says of a measurement is what the core does.
+// A tool that did not pass took no score, and its scores are not zeros
+// that read as a clean project: they are stored and shown as not taken.
+func TestAToolThatDidNotPassTakesNoScore(t *testing.T) {
+	tools := toolstest.FakeTools()
+	for _, tool := range []string{"crapper", "mutator"} {
+		tools[tool+"/__main__.py"] = &fstest.MapFile{Data: []byte("import sys\nsys.exit(1)\n")}
+	}
+	c, _, _ := measurableWith(t, tools)
+	sample, err := c.MeasureQuality(ctx, "shop", MeasureOptions{Mutate: []string{"api/app/main.py"}})
+	if err != nil {
+		t.Fatalf("MeasureQuality: %v", err)
+	}
+	outcomes := map[string]setup.Outcome{}
+	for _, run := range sample.Detail.Tools {
+		outcomes[run.Tool] = run.Outcome
+	}
+	if outcomes["crapper"] != setup.Failed || outcomes["mutator"] != setup.Failed || outcomes["dryer"] != setup.Passed {
+		t.Fatalf("the runs came to %v", outcomes)
+	}
+	s := sample.Scores
+	if s.Functions != nil || s.CRAPWorst != nil || s.CRAPAbove != nil || s.Mutation != nil {
+		t.Errorf("the scores of the tools that did not pass are %+v, want none taken", s)
+	}
+	if s.Duplicates == nil || *s.Duplicates != 1 {
+		t.Errorf("the duplicates of the dryer that passed are %v, want 1", s.Duplicates)
+	}
+	stored, err := c.db.QualitySamples(ctx, 1, 1)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("the stored samples: %d (err %v)", len(stored), err)
+	}
+	if r := stored[0]; r.Functions != nil || r.CRAPAbove != nil || r.CRAPWorst != nil || r.MutantsKilled != nil || r.Duplicates == nil {
+		t.Errorf("the stored sample is %+v, want NULL for what was not taken", r)
+	}
+	q, err := c.Quality(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, "the sample read back", q.Samples[0], sample)
+}
+
 func TestTheCoreDoesExactlyWhatTheMeasurementStatusEnables(t *testing.T) {
 	c, _ := newCore(t)
 	confirmed(t, c, checkable(printsEnv()))

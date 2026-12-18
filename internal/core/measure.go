@@ -325,21 +325,29 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	}
 
 	// With no file to measure the tools do not run: given none, they would
-	// walk the whole tree.
+	// walk the whole tree. What a tool found is kept only when it passed
+	// and what it wrote was read whole, and stays nil otherwise, so a tool
+	// that did not pass takes no score.
 	var (
 		functions  []quality.Function
 		duplicates []quality.Duplicate
 		forms      []quality.Form
 	)
 	if len(files) > 0 {
-		if _, err := ran(qualitytools.Crapper, nil, listed, crapperTimeout, func() (err error) {
-			functions, err = readReport(tree, ".metrics/crap.edn", quality.ReadCRAP)
+		if _, err := ran(qualitytools.Crapper, nil, listed, crapperTimeout, func() error {
+			found, err := readReport(tree, ".metrics/crap.edn", quality.ReadCRAP)
+			if err == nil {
+				functions = found
+			}
 			return err
 		}); err != nil {
 			return Sample{}, err
 		}
-		if _, err := ran(qualitytools.Dryer, nil, listed, dryerTimeout, func() (err error) {
-			duplicates, err = readReport(tree, ".metrics/dry.edn", quality.ReadDuplicates)
+		if _, err := ran(qualitytools.Dryer, nil, listed, dryerTimeout, func() error {
+			found, err := readReport(tree, ".metrics/dry.edn", quality.ReadDuplicates)
+			if err == nil {
+				duplicates = found
+			}
 			return err
 		}); err != nil {
 			return Sample{}, err
@@ -381,8 +389,8 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	}
 	stored := db.QualitySample{
 		ProjectID: row.ID, Commit: commit, MeasuredAt: c.now(), Tools: tools.Digest(),
-		Functions: scores.Functions, CRAPWorst: scores.CRAPWorst, CRAPAbove: scores.CRAPAbove,
-		Duplicates: scores.Duplicates, Coverage: scores.Coverage,
+		Functions: toColumn(scores.Functions), CRAPWorst: scores.CRAPWorst, CRAPAbove: toColumn(scores.CRAPAbove),
+		Duplicates: toColumn(scores.Duplicates), Coverage: scores.Coverage,
 		TestsPassed: testsPassed, TestsFailed: testsFailed, Detail: text,
 	}
 	if scores.Mutation != nil {
@@ -683,8 +691,8 @@ func sampleOf(r db.QualitySample) Sample {
 		ID: r.ID, Commit: r.Commit, MeasuredAt: moment(r.MeasuredAt), Tools: r.Tools,
 		TestsPassed: r.TestsPassed, TestsFailed: r.TestsFailed,
 		Scores: quality.Scores{
-			Functions: r.Functions, CRAPWorst: r.CRAPWorst, CRAPAbove: r.CRAPAbove,
-			Duplicates: r.Duplicates, Coverage: r.Coverage,
+			Functions: fromColumn(r.Functions), CRAPWorst: r.CRAPWorst, CRAPAbove: fromColumn(r.CRAPAbove),
+			Duplicates: fromColumn(r.Duplicates), Coverage: r.Coverage,
 		},
 	}
 	var read storedDetail
@@ -699,6 +707,24 @@ func sampleOf(r db.QualitySample) Sample {
 	}
 	s.Detail.listed()
 	return s
+}
+
+// toColumn is a score as the database keeps it, nil when it was not taken.
+func toColumn(n *int) *int64 {
+	if n == nil {
+		return nil
+	}
+	v := int64(*n)
+	return &v
+}
+
+// fromColumn is a score the database kept, nil when it was not taken.
+func fromColumn(n *int64) *int {
+	if n == nil {
+		return nil
+	}
+	v := int(*n)
+	return &v
 }
 
 // listed makes each list of a detail a list, also where the stored text has

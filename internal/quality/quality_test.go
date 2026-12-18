@@ -143,19 +143,28 @@ func TestTheScoresAreWorkedOutFromWhatTheToolsFound(t *testing.T) {
 	duplicates, _ := ReadDuplicates([]byte(dryEDN))
 	forms, _ := ReadMutations([]byte(mutateEDN))
 	s := Score(functions, duplicates, forms, map[string]Count{"a": {3, 4}, "b": {1, 4}})
-	if s.Functions != 3 || s.CRAPWorst == nil || *s.CRAPWorst != 31.6331 || s.CRAPAbove != 1 || s.Duplicates != 1 ||
+	if *s.Functions != 3 || s.CRAPWorst == nil || *s.CRAPWorst != 31.6331 || *s.CRAPAbove != 1 || *s.Duplicates != 1 ||
 		!reflect.DeepEqual(s.Mutation, &Mutation{Killed: 4, Survived: 1, Uncovered: 3}) ||
 		s.Coverage == nil || *s.Coverage != 0.5 || s.Covered != (Count{4, 8}) {
 		t.Errorf("the scores are %+v", s)
 	}
 
+	// A tool that did not pass took no score, and its scores are not
+	// zeros.
 	none := Score(nil, nil, nil, nil)
-	if none.CRAPWorst != nil || none.Mutation != nil || none.Coverage != nil {
-		t.Errorf("with nothing found, the scores are %+v", none)
+	if none.Functions != nil || none.CRAPWorst != nil || none.CRAPAbove != nil || none.Duplicates != nil ||
+		none.Mutation != nil || none.Coverage != nil {
+		t.Errorf("with no tool that passed, the scores are %+v", none)
+	}
+	// A tool that passed and found nothing took a score of zero.
+	empty := Score([]Function{}, []Duplicate{}, []Form{}, nil)
+	if *empty.Functions != 0 || empty.CRAPWorst != nil || *empty.CRAPAbove != 0 || *empty.Duplicates != 0 ||
+		*empty.Mutation != (Mutation{}) {
+		t.Errorf("with tools that passed and found nothing, the scores are %+v", empty)
 	}
 	// A function exactly at the limit is not above it.
 	at := CRAPLimit
-	if s := Score([]Function{{CRAP: &at}}, nil, nil, nil); s.CRAPAbove != 0 {
+	if s := Score([]Function{{CRAP: &at}}, nil, nil, nil); *s.CRAPAbove != 0 {
 		t.Errorf("a function at the limit is counted above it")
 	}
 }
