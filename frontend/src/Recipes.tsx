@@ -160,7 +160,10 @@ function RecipeRow({ project, onOpen }: { project: string; onOpen: (project: str
           <td className="recipes-state">{recipe.status.label}</td>
           <td className="recipes-check">
             {recipe.status.checking !== "" ? (
-              <span className="recipe-checking">Checking now</span>
+              <span className="recipe-checking">
+                <span className="recipe-run-light" aria-hidden="true" />
+                Checking now
+              </span>
             ) : recipe.check === null ? (
               <span className="recipe-none">Not checked</span>
             ) : (
@@ -232,7 +235,12 @@ function RecipeHead({ recipe }: { recipe: ProjectRecipe }) {
           The recipe of {recipe.project}
         </h3>
         <span className={`recipe-state recipe-state-${recipe.status.state}`}>{recipe.status.label}</span>
-        {recipe.status.checking !== "" && <span className="recipe-state recipe-state-checking">Checking now</span>}
+        {recipe.status.checking !== "" && (
+          <span className="recipe-state recipe-state-checking">
+            <span className="recipe-run-light" aria-hidden="true" />
+            Checking now
+          </span>
+        )}
       </div>
       <p className="recipe-facts">
         {recipe.proposed ? (
@@ -822,11 +830,11 @@ function CheckProgress({ recipe, run }: { recipe: ProjectRecipe; run: CheckRun |
     <div
       className={stopped ? "recipe-run recipe-run-stopped" : "recipe-run"}
       role="group"
-      aria-label={stopped ? "The check that was stopped" : "The check that runs now"}
+      aria-label={stopped ? "The check that kept nothing" : "The check that runs now"}
     >
       {stopped ? (
         <p className="recipe-run-title" role="status">
-          The check ended and kept nothing: <span className="recipe-run-error">{run.error}</span>
+          {sentence(run.error)}
         </p>
       ) : (
         <p className="recipe-run-title" role="status" aria-live="polite">
@@ -841,13 +849,25 @@ function CheckProgress({ recipe, run }: { recipe: ProjectRecipe; run: CheckRun |
         </p>
       )}
       {shown !== undefined && shown.commands.length > 0 && <CommandTable commands={shown.commands} />}
-      {shown !== undefined && shown.log !== "" && (
-        <p className="form-text">
-          What the commands print goes to <span className="fact-path">{shown.log}</span>, and is not shown here.
-        </p>
-      )}
+      {shown !== undefined &&
+        shown.log !== "" &&
+        (stopped ? (
+          <p className="form-text">
+            What the commands printed is in <span className="fact-path">{shown.log}</span>, until the next check.
+          </p>
+        ) : (
+          <p className="form-text">
+            What the commands print goes to <span className="fact-path">{shown.log}</span>, and is not shown here.
+          </p>
+        ))}
     </div>
   );
+}
+
+/** An error of the core as a sentence: its first letter up and a full stop. */
+function sentence(error: string): string {
+  const said = error.charAt(0).toUpperCase() + error.slice(1);
+  return /[.!?]$/.test(said) ? said : `${said}.`;
 }
 
 /**

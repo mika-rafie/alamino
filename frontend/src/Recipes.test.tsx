@@ -568,11 +568,13 @@ describe("Recipes", () => {
     expect(await screen.findByText("Making a fresh working tree…")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop the check" }));
     expect(stopCheck).toHaveBeenCalledWith("shop");
-    const stopped = "the check of the recipe of shop was stopped, and nothing of it is kept: context canceled";
+    const stopped = "the check of the recipe of shop was stopped, and nothing of it is kept";
     stand.step(aStep("ended", { error: stopped }));
 
-    const run = await screen.findByRole("group", { name: "The check that was stopped" });
-    expect(within(run).getByRole("status").textContent).toBe(`The check ended and kept nothing: ${stopped}`);
+    const run = await screen.findByRole("group", { name: "The check that kept nothing" });
+    expect(within(run).getByRole("status").textContent).toBe(
+      "The check of the recipe of shop was stopped, and nothing of it is kept.",
+    );
     expect(screen.getByRole("button", { name: "Check" }).getAttribute("aria-disabled")).toBeNull();
   });
 

@@ -449,13 +449,20 @@
 
 /* A check running now, and the outcome of a command that runs. */
 .recipe-state-checking {
-  gap: 6px;
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
 
+.recipe-state-checking .recipe-run-light {
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 0;
+}
+
 .recipe-checking {
-  color: var(--color-accent);
+  color: var(--color-text);
+  white-space: nowrap;
 }
 
 .recipe-run {
@@ -473,21 +480,16 @@
 }
 
 .recipe-run-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-2);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
-.recipe-run-error {
-  color: var(--color-text-muted);
-}
 
 /* A light that says a check runs: it breathes, unless motion is reduced. */
 .recipe-run-light {
-  flex: none;
-  align-self: center;
+  display: inline-block;
+  margin-right: var(--space-2);
+  vertical-align: 1px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
