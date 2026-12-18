@@ -612,3 +612,47 @@ func TestWhatAPersonIsToldBeforeConfirmingSaysWhatItAllows(t *testing.T) {
 		}
 	}
 }
+
+// The window loops over the lists of a recipe, of its last check and of the
+// files that could be copied without a check of its own, so none of them is
+// ever null: only what can be missing is.
+func TestARecipeIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
+	c, _ := newCore(t)
+	registered(t, c)
+
+	text, err := jsonText(recipeOf(t, c, "shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, missing := range []string{`"updatedAt":null`, `"confirmedAt":null`, `"check":null`} {
+		text = strings.Replace(text, missing, "", 1)
+	}
+	if strings.Contains(text, "null") {
+		t.Errorf("a proposed recipe is written with a null list: %s", text)
+	}
+
+	// A folder with no command of two of its steps, confirmed and checked.
+	set, err := c.SetRecipe(ctx, "shop", recipe.Recipe{Version: recipe.Version, Folders: []recipe.Folder{{Path: ".", Test: []string{"echo tested"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := c.CheckRecipe(ctx, "shop", CheckProgress{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := jsonText(checked); strings.Contains(text, "null") {
+		t.Errorf("a checked recipe is written as %s", text)
+	}
+
+	// The checkout holds none of the files git ignores in it.
+	candidates, err := c.CopyCandidates(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := jsonText(candidates); strings.Contains(text, "null") {
+		t.Errorf("no file to copy is written as %s", text)
+	}
+}
