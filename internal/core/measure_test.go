@@ -245,11 +245,18 @@ func TestMutationTriesTheNamedFilesAndKeepsItsRecordForTheNextTime(t *testing.T)
 		t.Errorf("with no mutation: %+v (err %v)", loaded.Scores.Mutation, err)
 	}
 
-	// A file that is not measured is not mutated.
+	// A file that is not measured is not mutated, and that is known before
+	// anything runs.
+	if err := os.Remove(filepath.Join(record, "crapper.json")); err != nil {
+		t.Fatal(err)
+	}
 	for _, file := range []string{"api/tests/test_main.py", "api/app/orders_pb2.py", "nowhere.py"} {
 		if _, err := c.MeasureQuality(ctx, "shop", MeasureOptions{Mutate: []string{file}}); err == nil || !strings.Contains(err.Error(), "is not a file the tools measure") {
 			t.Errorf("mutating %s: %v", file, err)
 		}
+	}
+	if _, ran := recorded(t, record, "crapper"); ran {
+		t.Error("a measurement that names a file it cannot mutate ran the tools")
 	}
 }
 

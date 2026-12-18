@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -231,6 +232,19 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err != nil {
 		return Sample{}, fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
 	}
+	// What the tools are given is known from the commit before anything
+	// runs, so a file named for mutation that is not measured is refused
+	// at once.
+	files, err := measuredFiles(ctx, repo.Files, commit, surveyed)
+	if err != nil {
+		return Sample{}, err
+	}
+	var mutate []string
+	if !opts.NoMutation {
+		if mutate, err = toMutate(ctx, repo.Changed, commit, files, opts.Mutate); err != nil {
+			return Sample{}, err
+		}
+	}
 	if err := repo.AddWorktree(ctx, tree, commit); err != nil {
 		return Sample{}, err
 	}
@@ -278,10 +292,6 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		}
 	}
 
-	files, err := measuredFiles(ctx, repo.Files, commit, surveyed)
-	if err != nil {
-		return Sample{}, err
-	}
 	detail.Files = len(files)
 	listed := filepath.Join(keep, "files.txt")
 	if err := writeList(listed, files); err != nil {
@@ -289,7 +299,9 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	}
 
 	tools := c.tools()
-	ran := func(tool string, args []string, list string, limit time.Duration, passes ...int) (ToolRun, error) {
+	// ran runs a tool, and then read, which reads what it wrote, when it
+	// passed. passes are the exit codes other than 0 that are a result.
+	ran := func(tool string, args []string, list string, limit time.Duration, read func() error, passes ...int) (ToolRun, error) {
 		started := time.Now()
 		code, runErr := tools.Run(ctx, qualitytools.Run{Tool: tool, Dir: tree, Args: args, FilesFrom: list, Log: log, Timeout: limit})
 		done := ToolRun{Tool: tool, Outcome: setup.Passed, ExitCode: code, Millis: time.Since(started).Milliseconds()}
@@ -300,6 +312,10 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 			done.Outcome, done.Note = setup.Failed, runErr.Error()
 		case code != 0 && !slices.Contains(passes, code):
 			done.Outcome = setup.Failed
+		default:
+			if err := read(); err != nil {
+				done.Outcome, done.Note = setup.Failed, err.Error()
+			}
 		}
 		detail.Tools = append(detail.Tools, done)
 		if opts.Tool != nil {
@@ -308,39 +324,36 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		return done, nil
 	}
 
-	var functions []quality.Function
-	if run, err := ran(qualitytools.Crapper, nil, listed, crapperTimeout); err != nil {
-		return Sample{}, err
-	} else if run.Outcome == setup.Passed {
-		if functions, err = readReport(tree, ".metrics/crap.edn", quality.ReadCRAP); err != nil {
-			detail.Tools[len(detail.Tools)-1].Outcome, detail.Tools[len(detail.Tools)-1].Note = setup.Failed, err.Error()
-		}
-	}
-	var duplicates []quality.Duplicate
-	if run, err := ran(qualitytools.Dryer, nil, listed, dryerTimeout); err != nil {
-		return Sample{}, err
-	} else if run.Outcome == setup.Passed {
-		if duplicates, err = readReport(tree, ".metrics/dry.edn", quality.ReadDuplicates); err != nil {
-			detail.Tools[len(detail.Tools)-1].Outcome, detail.Tools[len(detail.Tools)-1].Note = setup.Failed, err.Error()
-		}
-	}
-
-	var forms []quality.Form
-	if !opts.NoMutation {
-		mutate, err := toMutate(ctx, repo.Changed, commit, files, opts.Mutate)
-		if err != nil {
+	// With no file to measure the tools do not run: given none, they would
+	// walk the whole tree.
+	var (
+		functions  []quality.Function
+		duplicates []quality.Duplicate
+		forms      []quality.Form
+	)
+	if len(files) > 0 {
+		if _, err := ran(qualitytools.Crapper, nil, listed, crapperTimeout, func() (err error) {
+			functions, err = readReport(tree, ".metrics/crap.edn", quality.ReadCRAP)
+			return err
+		}); err != nil {
 			return Sample{}, err
 		}
-		if len(mutate) > 0 {
-			detail.Mutated = mutate
-			forms, err = runMutator(tree, keep, mutate, func(list string) (ToolRun, error) {
-				// 3 is a run where a mutant lived, which is a result and not
-				// a failure of the run.
-				return ran(qualitytools.Mutator, []string{"--use-existing-coverage", "--max-workers", strconv.Itoa(mutationWorkers())}, list, mutatorTimeout, 3)
-			})
-			if err != nil {
-				return Sample{}, err
-			}
+		if _, err := ran(qualitytools.Dryer, nil, listed, dryerTimeout, func() (err error) {
+			duplicates, err = readReport(tree, ".metrics/dry.edn", quality.ReadDuplicates)
+			return err
+		}); err != nil {
+			return Sample{}, err
+		}
+	}
+	if len(mutate) > 0 {
+		detail.Mutated = mutate
+		forms, err = runMutator(tree, keep, mutate, func(list string, read func() error) (ToolRun, error) {
+			// 3 is a run where a mutant lived, which is a result and not a
+			// failure of the run.
+			return ran(qualitytools.Mutator, []string{"--use-existing-coverage", "--max-workers", strconv.Itoa(mutationWorkers())}, list, mutatorTimeout, read, 3)
+		})
+		if err != nil {
+			return Sample{}, err
 		}
 	}
 
@@ -444,7 +457,7 @@ func toMutate(ctx context.Context, changed func(context.Context, string) ([]stri
 // keeps the record it leaves for the next time. It returns the functions of
 // those files as the record has them after the run, or nil when the run
 // did not pass.
-func runMutator(tree, keep string, files []string, run func(list string) (ToolRun, error)) ([]quality.Form, error) {
+func runMutator(tree, keep string, files []string, run func(list string, read func() error) (ToolRun, error)) ([]quality.Form, error) {
 	list := filepath.Join(keep, "mutate.txt")
 	if err := writeList(list, files); err != nil {
 		return nil, err
@@ -454,12 +467,30 @@ func runMutator(tree, keep string, files []string, run func(list string) (ToolRu
 	if err := copyTree(record, inTree); err != nil {
 		return nil, fmt.Errorf("bring the record of the last mutation in: %w", err)
 	}
-	done, err := run(list)
+	var forms []quality.Form
+	done, err := run(list, func() error {
+		read, err := readMutations(inTree, files)
+		forms = read
+		return err
+	})
 	if err != nil || done.Outcome != setup.Passed {
 		return nil, err
 	}
+	// The record is kept whole, so that the next run tries only what
+	// changed since and what lived.
+	if err := os.RemoveAll(record); err != nil {
+		return nil, err
+	}
+	if err := copyTree(inTree, record); err != nil {
+		return nil, fmt.Errorf("keep the record of the mutation: %w", err)
+	}
+	return forms, nil
+}
+
+// readMutations reads the functions of files from the record of mutator.
+func readMutations(record string, files []string) ([]quality.Form, error) {
 	forms := []quality.Form{}
-	err = filepath.WalkDir(inTree, func(name string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(record, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || filepath.Ext(name) != ".edn" {
 			return err
 		}
@@ -482,16 +513,8 @@ func runMutator(tree, keep string, files []string, run func(list string) (ToolRu
 		return nil, fmt.Errorf("read what mutator found: %w", err)
 	}
 	slices.SortFunc(forms, func(a, b quality.Form) int {
-		return strings.Compare(a.Source+"\x00"+fmt.Sprintf("%09d", a.Line)+a.ID, b.Source+"\x00"+fmt.Sprintf("%09d", b.Line)+b.ID)
+		return cmp.Or(strings.Compare(a.Source, b.Source), cmp.Compare(a.Line, b.Line), strings.Compare(a.ID, b.ID))
 	})
-	// The record is kept whole, so that the next run tries only what
-	// changed since and what lived.
-	if err := os.RemoveAll(record); err != nil {
-		return nil, err
-	}
-	if err := copyTree(inTree, record); err != nil {
-		return nil, fmt.Errorf("keep the record of the mutation: %w", err)
-	}
 	return forms, nil
 }
 
