@@ -534,97 +534,49 @@ func mutationWorkers() int {
 }
 
 // coverageOf reads the coverage reports the tests wrote in the tree, for
-// the measured files: the Go profiles crapper asks for in each module, and
-// the LCOV reports of the other languages.
+// the measured files: those in the places crapper reads them from, which
+// internal/lang lists. The tree is read through a root, so a link in it
+// cannot lead out of it.
 func coverageOf(tree string, measured []string) (map[string]quality.Count, error) {
-	root, err := filepath.EvalSymlinks(tree)
+	resolved, err := filepath.EvalSymlinks(tree)
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]quality.Count{}
-	add := func(found map[string]quality.Count) {
-		for file, count := range found {
-			if slices.Contains(measured, file) {
-				// Two reports of one file, from two runs of its tests,
-				// are not added: the larger one is kept.
-				if count.Total > counts[file].Total || count.Total == counts[file].Total && count.Covered > counts[file].Covered {
-					counts[file] = count
-				}
-			}
-		}
-	}
-	find := func(name string) (string, bool) {
-		name = filepath.ToSlash(name)
-		if filepath.IsAbs(filepath.FromSlash(name)) {
-			for _, top := range []string{root, tree} {
-				if rel, err := filepath.Rel(top, filepath.FromSlash(name)); err == nil && !strings.HasPrefix(rel, "..") {
-					return filepath.ToSlash(rel), true
-				}
-			}
-			return "", false
-		}
-		name = strings.TrimPrefix(path.Clean(name), "./")
-		for _, file := range measured {
-			if file == name || strings.HasSuffix(file, "/"+name) {
-				return file, true
-			}
-		}
-		return "", false
-	}
-	err = filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == ".git" || entry.Name() == "node_modules" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		rel, _ := filepath.Rel(root, name)
-		rel = filepath.ToSlash(rel)
-		switch {
-		case entry.Name() == "coverage.out" && strings.HasSuffix(path.Dir(rel), "target/coverage/go"):
-			module := strings.TrimSuffix(strings.TrimSuffix(path.Dir(rel), "target/coverage/go"), "/")
-			if module == "" {
-				module = "."
-			}
-			modulePath, ok := goModule(filepath.Join(root, filepath.FromSlash(module), "go.mod"))
-			if !ok {
-				return nil
-			}
-			text, err := os.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			add(quality.GoProfile(text, modulePath, module))
-		case entry.Name() == "lcov.info" && strings.Contains(rel, "target/coverage/"):
-			text, err := os.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			add(quality.LCOV(text, find))
-		}
-		return nil
-	})
+	root, err := os.OpenRoot(tree)
 	if err != nil {
-		return nil, fmt.Errorf("read the coverage reports: %w", err)
+		return nil, err
+	}
+	defer root.Close()
+	reports, err := lang.CoverageReports(root.FS(), measured)
+	if err != nil {
+		return nil, fmt.Errorf("find the coverage reports: %w", err)
+	}
+	counts := map[string]quality.Count{}
+	for _, report := range reports {
+		text, err := fs.ReadFile(root.FS(), report.File)
+		if err != nil {
+			return nil, fmt.Errorf("read the coverage report %s: %w", report.File, err)
+		}
+		named := func(name string) (string, bool) { return report.Named(name, resolved, tree) }
+		var found map[string]quality.Count
+		switch report.Format {
+		case lang.LCOV:
+			found = quality.LCOV(text, named)
+		case lang.CoverProfile:
+			found = quality.GoProfile(text, named)
+		}
+		for file, count := range found {
+			if !slices.Contains(measured, file) {
+				continue
+			}
+			// Two reports of one file, from two runs of its tests, are not
+			// added: the larger one is kept.
+			if count.Total > counts[file].Total || count.Total == counts[file].Total && count.Covered > counts[file].Covered {
+				counts[file] = count
+			}
+		}
 	}
 	return counts, nil
-}
-
-// goModule reads the path of a Go module from its go.mod.
-func goModule(file string) (string, bool) {
-	text, err := os.ReadFile(file)
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(string(text), "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			return strings.Trim(strings.TrimSpace(rest), `"`), true
-		}
-	}
-	return "", false
 }
 
 // readReport reads what a tool wrote in the tree.

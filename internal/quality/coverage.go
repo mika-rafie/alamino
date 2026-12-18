@@ -3,7 +3,6 @@ package quality
 import (
 	"bufio"
 	"bytes"
-	"path"
 	"strconv"
 	"strings"
 )
@@ -20,12 +19,12 @@ func (c Count) Add(other Count) Count {
 	return Count{Covered: c.Covered + other.Covered, Total: c.Total + other.Total}
 }
 
-// GoProfile reads a Go cover profile of one module: module is the module's
-// path, and folder is where the module is, from the top of the repository.
-// It returns the count of each file of the module it names, by its path from
-// the top of the repository. A block named twice, as `go test ./...` can,
-// counts once, and as run when any of its counts is not zero.
-func GoProfile(text []byte, module, folder string) map[string]Count {
+// GoProfile reads a cover profile, as go test writes it. find turns the
+// import path a block gives its file into the path of that file from the top
+// of the repository, and says whether it is one; a block of another file is
+// passed over. A block named twice, as `go test ./...` can, counts once, and
+// as run when any of its counts is not zero.
+func GoProfile(text []byte, find func(name string) (string, bool)) map[string]Count {
 	type block struct {
 		statements int
 		ran        bool
@@ -53,11 +52,10 @@ func GoProfile(text []byte, module, folder string) map[string]Count {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		rest, ok := strings.CutPrefix(name, module+"/")
+		file, ok := find(name)
 		if !ok {
 			continue
 		}
-		file := path.Join(folder, rest)
 		if blocks[file] == nil {
 			blocks[file] = map[string]*block{}
 		}

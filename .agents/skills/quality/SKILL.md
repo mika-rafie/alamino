@@ -33,6 +33,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/quality`: reads `crap.edn`, `dry.edn`, the records of mutator (a small EDN reader), Go cover profiles and LCOV, and works out `Scores`. It runs nothing.
 - `internal/survey/scope.go`: `Survey.Measured` and `Generated`, which files the tools are given.
 - `internal/lang/tool.go`: `Offline`, the variables that keep the tools of each ecosystem from fetching.
+- `internal/lang/coverage.go`: `CoverageReports`, the one list of the places crapper reads coverage reports from, the unit an LCOV report is of, and `CoverageReport.Named`, which turns the name a report gives a file into its path (from the report's unit for a relative LCOV path, by the module a `go.mod` names for a cover profile).
 - `internal/clone/clone.go`: `Changed`, the files a commit changed against its first parent, which mutator changes by default.
 - `internal/status/status.go`: `OfMeasurement`, whether a project can be measured.
 - `internal/core/measure.go`: `Quality`, `MeasureQuality`, `Sample`, and the order of a measurement.
@@ -80,6 +81,9 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
   Its record (`.metrics/mutate`) is brought in from `paths.QualityDir` before the run and kept back after it, so the next run tries only what changed or lived.
   Exit 3, a mutant lived, is a run that passed.
   Regression: `TestMutationTriesTheNamedFilesAndKeepsItsRecordForTheNextTime`.
+- The coverage of a sample is read from the reports in the places crapper reads, from the list of `internal/lang`, so a sample has a report exactly when crapper scored with one.
+  A relative path in an LCOV report names a file of the unit the report is of, never any file that ends with it.
+  Regression: `TestCoverageIsReadFromThePlacesTheVendoredCrapperReads`, `TestCoverageIsReadFromThePlacesCrapperReads`, `TestARelativePathInAReportIsReadFromItsUnit`.
 - What the commands and the tools print goes to `paths.MeasureLog`, owner-only, and the sample holds scores, names of functions and files, and outcomes, never output.
   Two measurements of one commit give the same scores.
   Regression: `TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores`, `TestASecondMeasurementOfACommitGivesTheSameScores`.

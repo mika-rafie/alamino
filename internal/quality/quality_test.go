@@ -102,11 +102,12 @@ github.com/acme/shop/internal/title/title.go:16.2,17.3 1 0
 github.com/other/x/y.go:1.1,2.2 5 1
 not a line
 `
-	if got, want := GoProfile([]byte(profile), "github.com/acme/shop", "."), map[string]Count{"internal/title/title.go": {Covered: 5, Total: 6}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("GoProfile = %v, want %v", got, want)
+	named := func(name string) (string, bool) {
+		rest, ok := strings.CutPrefix(name, "github.com/acme/shop/")
+		return "api/" + rest, ok
 	}
-	if got := GoProfile([]byte(profile), "github.com/acme/shop", "api"); got["api/internal/title/title.go"].Total != 6 {
-		t.Errorf("a module in a folder: %v", got)
+	if got, want := GoProfile([]byte(profile), named), map[string]Count{"api/internal/title/title.go": {Covered: 5, Total: 6}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("GoProfile = %v, want %v", got, want)
 	}
 
 	lcov := `TN:

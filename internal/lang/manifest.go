@@ -22,6 +22,9 @@ type Manifest struct {
 	Beside []string
 	// dependencies reads the names of the packages the file asks for.
 	dependencies func(content []byte) ([]string, error)
+	// modulePath, when it is set, reads the import path the files of the
+	// unit are named by, which a coverage report of them names them by.
+	modulePath func(content []byte) (string, bool)
 }
 
 // manifests is in order of preference: when a folder holds two manifests of
@@ -33,7 +36,7 @@ var manifests = []Manifest{
 	// A setup.py is a program, so its dependencies are not read: it only
 	// says that the folder is a Python unit.
 	{File: "setup.py", Ecosystem: PyPI, dependencies: func([]byte) ([]string, error) { return nil, nil }},
-	{File: "go.mod", Ecosystem: Go, dependencies: goMod},
+	{File: "go.mod", Ecosystem: Go, dependencies: goMod, modulePath: goModulePath},
 }
 
 // Manifests returns the table of manifests, in order of preference.
