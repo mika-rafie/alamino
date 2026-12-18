@@ -66,7 +66,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - What a setup runs prints to `paths.ToolsLog`, owner-only and written anew, and nowhere else.
   The tools, the environment and the grammars are owner-only.
   Regression: `TestTheLogOfASetupIsReadableByItsOwnerOnly`, `TestTheToolsAreWrittenOutReadableByTheirOwnerOnly`.
-- What the tools write in a working tree (`.metrics/`, `target/`) is in the exclude file of the app's clone, so no working tree sees it as new, and the person's checkout is never touched.
+- What the tools write in a working tree is in the exclude file of the app's clone, each pattern tied to where they write it (`/.metrics/`, `/target/coverage/`, `/target/mutator-backup/`, `/target/mutation-workers/`, and `**/target/coverage/go/` for the cover profile of a Go module), so no working tree sees it as new, a folder of the project with the same name elsewhere is still seen, and the person's checkout is never touched.
   Regression: `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
 
 - A measurement is refused when `OfMeasurement` disables it: tools not ready, structure not read, nothing in a language the tools read, recipe not confirmed as it is, or a setup or measurement running.

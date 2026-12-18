@@ -58,10 +58,18 @@ func (c Clone) RemoveWorktree(ctx context.Context, dir string) error {
 }
 
 // toolState is the folders the quality tools write in a working tree, as
-// lines of an exclude file: their scores under .metrics, and their coverage
-// reports and mutation workers under target, at the top of the tree and in
-// a folder of a unit.
-var toolState = []string{".metrics/", "target/"}
+// lines of an exclude file, each tied to where they write it so that a
+// folder of the project with the same name is still seen: their scores
+// under .metrics at the top, the coverage reports of crapper, the backups of
+// mutator and its workers under target at the top, and the cover profile
+// crapper has go test write in the folder of each Go module.
+var toolState = []string{
+	"/.metrics/",
+	"/target/coverage/",
+	"/target/mutator-backup/",
+	"/target/mutation-workers/",
+	"**/target/coverage/go/",
+}
 
 // SetExcluded makes git pass over the given files in every working tree of
 // the clone, in place of the ones given before. Each is an exact path from
