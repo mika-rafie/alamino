@@ -168,6 +168,11 @@ func TestExcludedFilesAreNotSeenAsNewInAWorktree(t *testing.T) {
 	for _, file := range append(append([]string{}, excluded...), others...) {
 		put(file)
 	}
+	// What the quality tools write is passed over whatever the list, at the
+	// top and in a folder of a unit.
+	for _, file := range []string{".metrics/crap.edn", ".metrics/mutate/a.edn", "target/coverage/go/coverage.out", "api/target/coverage/go/coverage.out"} {
+		put(file)
+	}
 
 	if err := c.SetExcluded(excluded); err != nil {
 		t.Fatalf("SetExcluded: %v", err)
