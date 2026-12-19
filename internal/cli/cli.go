@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -15,7 +16,8 @@ import (
 )
 
 // Run executes the command with the given arguments and returns the process
-// exit code: 0 on success, 1 when the command failed. Ending ctx stops a
+// exit code: 0 on success, 1 when the command failed, and the code a helper
+// command of a role ends with as the role files say. Ending ctx stops a
 // command that is waiting on git, and the command then cleans up after
 // itself before it returns.
 //
@@ -27,11 +29,17 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(stderr, "alamino:", printable(err.Error()))
-		return 1
+	err := root.ExecuteContext(ctx)
+	var exit *exitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		fmt.Fprintln(stderr, printableLines(exit.text))
+		return exit.code
 	}
-	return 0
+	fmt.Fprintln(stderr, "alamino:", printable(err.Error()))
+	return 1
 }
 
 // withCore opens the app's home and its database for one command, and closes
@@ -67,7 +75,7 @@ func newRoot() *cobra.Command {
 		},
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
-	root.AddCommand(newVersion(), newProject(), newRecipe(), newTask(), newPlan(), newSession(), newStatus(), newTools(), newQuality())
+	root.AddCommand(newVersion(), newProject(), newRecipe(), newTask(), newPlan(), newSession(), newStatus(), newTools(), newQuality(), newHandoff())
 	return root
 }
 
