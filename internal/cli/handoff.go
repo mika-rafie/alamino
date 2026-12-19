@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mika-rafie/alamino/internal/core"
-	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
 )
 
@@ -163,35 +162,8 @@ func runReady(ctx context.Context, e *handoff.Engine, h helperSeat, _ []string, 
 	if err != nil {
 		return err
 	}
-	var b strings.Builder
-	switch {
-	case len(got.Items) == 0:
-		b.WriteString("NO_TASK\n")
-	case !got.Batch:
-		writeItem(&b, got.Items[0])
-	default:
-		first := got.Items[0]
-		fmt.Fprintf(&b, "BATCH: %d\nCOUNT: %d\nTASK_NAME: %s\nPRIORITY: %02d\n",
-			first.ID, len(got.Items), printable(first.TaskName), first.Priority)
-		for i, item := range got.Items {
-			fmt.Fprintf(&b, "\nBATCH_ITEM: %d\n", i+1)
-			writeItem(&b, item)
-		}
-	}
-	_, err = io.WriteString(out, b.String())
+	_, err = io.WriteString(out, printableLines(got.Text()))
 	return err
-}
-
-// writeItem writes an inbox item as swarm-forge's ready_for_next.sh does.
-// The task the app gives the entry role is a note from no role.
-func writeItem(b *strings.Builder, item handoff.Item) {
-	from, kind := item.From, item.Type
-	if kind == db.HandoffTask {
-		from, kind = "(New Task)", db.HandoffNote
-	}
-	fmt.Fprintf(b, "TASK: %d\nFROM: %s\nTYPE: %s\nPRIORITY: %02d\nTASK_NAME: %s\nPAYLOAD:\n",
-		item.ID, from, kind, item.Priority, printable(item.TaskName))
-	b.WriteString(printableLines(item.Payload))
 }
 
 func runDone(ctx context.Context, e *handoff.Engine, h helperSeat, _ []string, out io.Writer) error {
@@ -207,19 +179,7 @@ func runDone(ctx context.Context, e *handoff.Engine, h helperSeat, _ []string, o
 }
 
 func writeCompleted(out io.Writer, done handoff.Completed) error {
-	var b strings.Builder
-	for _, id := range done.Items {
-		fmt.Fprintf(&b, "COMPLETED: %d\n", id)
-	}
-	if done.Batch && len(done.Items) > 0 {
-		fmt.Fprintf(&b, "COMPLETED_BATCH: %d\n", done.Items[0])
-	}
-	if done.MailWaiting {
-		b.WriteString("MAIL_WAITING\n")
-	} else {
-		b.WriteString("NO_TASK\n")
-	}
-	_, err := io.WriteString(out, b.String())
+	_, err := io.WriteString(out, done.Text())
 	return err
 }
 

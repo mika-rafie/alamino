@@ -478,3 +478,36 @@ func TestReadyWithNothingWaitingGivesNothing(t *testing.T) {
 		t.Errorf("Receive = %+v, want nothing", got)
 	}
 }
+
+func TestReadyPrintsTheSameItemTheAppGaveTheRun(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	card := f.card("Same item", "pair")
+	// The app takes the item of a run before it starts, and the role takes
+	// it again with ready_for_next.sh in that run.
+	given := f.receive(f.seat(card, "maker"))
+	again := f.receive(f.seat(card, "maker"))
+	if given.Text() != again.Text() || !again.Resumed {
+		t.Errorf("the run was given\n%s\nand ready_for_next.sh printed\n%s", given.Text(), again.Text())
+	}
+	want := "TASK: 1\nFROM: (New Task)\nTYPE: note\nPRIORITY: 50\nTASK_NAME: Same item\nPAYLOAD:\n" +
+		"Re-read your role and constitution.\n\nSame item\n\nThe body of Same item.\n"
+	if given.Text() != want {
+		t.Errorf("the task prints\n%s\nwant\n%s", given.Text(), want)
+	}
+
+	f.queue(card, "maker", db.HandoffGit, 10, "checker")
+	f.queue(card, "maker", db.HandoffGit, 10, "checker")
+	if _, err := f.e.Done(f.ctx, f.seat(card, "maker")); err != nil {
+		t.Fatal(err)
+	}
+	batch := f.receive(f.seat(card, "checker"))
+	if again := f.receive(f.seat(card, "checker")); batch.Text() != again.Text() {
+		t.Errorf("the batch was given\n%s\nand ready_for_next.sh printed\n%s", batch.Text(), again.Text())
+	}
+	if text := batch.Text(); !strings.HasPrefix(text, "BATCH: ") || strings.Count(text, "BATCH_ITEM: ") != 2 {
+		t.Errorf("the batch prints\n%s", text)
+	}
+	if text := (Received{}).Text(); text != "NO_TASK\n" {
+		t.Errorf("nothing prints %q", text)
+	}
+}

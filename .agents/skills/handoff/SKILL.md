@@ -18,6 +18,7 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - `internal/handoff/handoff.go`: `Engine`, `SeatAt` and `CardAt` (which card and role a helper acts for), `Receive` (ready_for_next.sh), `Done` (done_with_current.sh) and `Merged` (merge_and_process.sh).
   `Refusal` is a helper that changed nothing, with its exit code.
 - `internal/handoff/send.go`: `Send` (swarm_handoff.sh), the reading of a draft (`parseDraft`), its validation, the audit gate and `deliveries`, which says who a handoff reaches and which items are merge-only.
+- `internal/handoff/text.go`: `Received.Text` and `Completed.Text`, the shapes ready_for_next.sh and done_with_current.sh print.
 - `internal/handoff/start.go`: `Start`, `BranchName` and `EnsureWorktree`.
 - `internal/handoff/facts.go`: `Next` and `Turns` (which role runs next, and what a program that starts again resumes), `Facts` (what the status of a card will be derived from, with `FullyRun`), `Ask` and `Answer`.
 - `internal/handoff/shims.go`: `Helpers` and `WriteShims`, the helper commands as POSIX shell scripts under `paths.HelpersDir()`.
@@ -37,6 +38,10 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
   Regression: `TestPropagationCopiesTheHandoffBackAsMergeOnly`.
 - One role of a card works at a time, since they share the worktree: `Receive` answers `BUSY` with exit code 2 while another role has work in process.
   Regression: `TestARoleWaitsWhileAnotherWorksInTheSameWorktree`.
+- `Received.Text` is what ready_for_next.sh prints, and it is the same each time the same work is given, resumed or not.
+  A role runner takes the item of a run with `Receive` before the run starts and gives its `Text` to the run (`roleprompt.Run.Item`), so the role's own ready_for_next.sh in that run resumes and prints the same item.
+  The command prints it through `printableLines` and the run gets it as it is.
+  Regression: `TestReadyPrintsTheSameItemTheAppGaveTheRun`.
 - Work in process is resumed, not taken again or lost: `Receive` gives it back first, `Next` names its role with `Resume`, and `Done` completes it once.
   Regression: `TestWorkInProcessSurvivesARestartAndIsDoneOnce`.
 - Receiving merges nothing: the commit handed off is in the card's worktree already, and `Receive` and `Merged` check the worktree's HEAD holds it.
