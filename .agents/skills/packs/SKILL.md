@@ -32,7 +32,7 @@ Nothing calls it yet: the handoff engine, the board, the status line and the rol
   Regression: `TestWhatTheGrammarDoesNotAllowIsRefusedWithItsLine`.
 - The agent is kept as written, in lower case, and `default` is left for the role runner to resolve to the app's default agent.
   A provider is refused on any agent but claude and `default`, so the runner must refuse it when `default` resolves to another agent.
-  Whether the provider's settings file exists is a fact of the project, not of the pack, and is the runner's to check.
+  Whether the provider's settings file exists is a fact of the project, not of the pack, and is the runner's to check: `roleturn.ForRole` resolves `default` and refuses a provider on another agent, and a turn fails when `.claude/providers/NAME.json` is not in the card's worktree.
 - Extra arguments are one per token and reach the agent as arguments, never through a shell.
 
 ## Invariants
