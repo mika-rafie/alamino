@@ -45,10 +45,12 @@ metadata:
 
 ## Fake agent CLI (`cmd/fakeagent`)
 
-- `cmd/fakeagent` is one binary that picks its wire protocol from the basename of `argv[0]`: `claude`, `codex`, `grok`, `pi`, `antigravity` or `agy`, `opencode`, and `gh`.
+- `cmd/fakeagent` is one binary that picks its wire protocol from the basename of `argv[0]`: `claude`, `codex`, `grok`, `pi`, `antigravity` or `agy`, `opencode`, `copilot`, and `gh`.
 - `FAKEAGENT_SCENARIO` names a YAML file that drives the responses, and without it the binary changes nothing and answers `done` (`defaultScenario`).
-- `FAKEAGENT_LOG` receives one JSON object per invocation with the agent name, argv, prompt, and cwd, so a test can assert on exactly what was sent.
-- Given `standin.WarmUp` as its only argument it exits 0 and logs nothing, so `standin.Copy` can run a fresh copy once (`TestTheWarmUpRunDoesNothing`).
+- `FAKEAGENT_LOG` receives one JSON object per invocation with the agent name, argv, prompt, cwd, and `PATH`, so a test can assert on exactly what was sent.
+- The fake claude puts a session on every event: the one `--resume` names, or a new one each run.
+- A scenario action's `env_files` writes a text to the file an environment variable names, as a helper command would, and `background` starts a process that outlives the agent in its working directory and keeps writing to the file a variable names, out of the agent's process group on Unix.
+  The agent goes on only once that process has written, so a test can tell whether whatever ran the agent stopped it.
 - `FAKEAGENT_FIXTURE` names a root of recorded wire output that is read from `<root>/<agent>/`, and a configured root with a missing file is an error (`readFixtureFile`).
 - `extractCodexPrompt` in `cmd/fakeagent/codex.go` accepts both real codex argv shapes, `codex exec ... -` and `codex exec resume ... <id> -`, and reads the prompt from stdin.
   It mirrors the argv that `codexAgent.buildArgs` in `internal/agent/codex.go` builds.
@@ -62,4 +64,4 @@ metadata:
 - The recordings are committed under `cmd/fakeagent/fixtures/<agent>/`, and `cmd/fakeagent/recorded_fixtures_test.go` replays each of them with `FAKEAGENT_FIXTURE=fixtures`.
   The fake opencode server loads only the `structured` recording, and the plain one is replayed through the rewrite functions.
 - The parser fixtures live in `internal/agent/testdata/`.
-- No test outside `cmd/fakeagent` launches the fake agent today, and `internal/scm/github` launches the fake gh.
+- `internal/roleturn` launches the fake agent, built in its `TestMain` and given to the runner as the program of claude and copilot, and `internal/scm/github` launches the fake gh.

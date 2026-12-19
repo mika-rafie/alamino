@@ -220,11 +220,18 @@ func TestCodexAgent_Run_ReapsGrandchildHoldingStdoutPipeOnLeaderExit(t *testing.
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
 	bin := writeFakeCodex(t, dir, `#!/bin/sh
+	[ "$1" = `+standInWarmUp+` ] && exit 0
 	( sleep 120 ) &
 	echo $! > "`+pidFile+`"
 	printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}'
 	exit 0
 	`, "")
+	// macOS checks a program the first time it runs, which takes most of
+	// a second and more on a busy machine. Run the stand-in once so the
+	// window below measures the run and not that check.
+	if out, err := exec.Command(bin, standInWarmUp).CombinedOutput(); err != nil {
+		t.Fatalf("warm the stand-in: %v\n%s", err, out)
+	}
 
 	ca := &codexAgent{bin: bin}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -270,6 +277,9 @@ func TestCodexAgent_Run_ReapsGrandchildHoldingStdoutPipeOnLeaderExit(t *testing.
 		t.Fatalf("grandchild pid %d still alive after leader exit with inherited stdout", grandchild)
 	}
 }
+
+// standInWarmUp is the argument that makes a stand-in program exit at once.
+const standInWarmUp = "--alamino-test-warm-up"
 
 func waitForPidFile(t *testing.T, path string, timeout time.Duration) int {
 	t.Helper()

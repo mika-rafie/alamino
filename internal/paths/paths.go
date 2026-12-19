@@ -161,6 +161,16 @@ func (p *Paths) CLILog() string { return filepath.Join(p.root, "logs", "cli.log"
 // AppLog is the log of the desktop app.
 func (p *Paths) AppLog() string { return filepath.Join(p.root, "logs", "app.log") }
 
+// TurnLogsDir holds the live logs of the role runs.
+func (p *Paths) TurnLogsDir() string { return filepath.Join(p.root, "logs", "turns") }
+
+// TurnLog is the live log of one role run: what the agent printed as it
+// worked, and how the run ended. A second call of the same run, its audit
+// step or the answer to its question, writes on after the first.
+func (p *Paths) TurnLog(turnID string) string {
+	return filepath.Join(p.root, "logs", "turns", turnID+".log")
+}
+
 // ServerPIDsDir holds one file per agent server the app started (opencode,
 // rovodev), so a later start can stop the ones a crash left behind.
 func (p *Paths) ServerPIDsDir() string { return filepath.Join(p.root, "servers") }

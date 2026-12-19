@@ -31,7 +31,8 @@ A measurement (`alamino quality measure`, or Measure in the app) runs them on a 
 - `internal/cli/tools.go`: `alamino tools status` and `alamino tools setup`.
 - `internal/qualitytools/run.go`: `Environment.Run`, one run of a tool in a working tree, and `Offline`, what every run has in its environment.
 - `internal/quality`: reads `crap.edn`, `dry.edn`, the records of mutator (a small EDN reader), Go cover profiles and LCOV, and works out `Scores`. It runs nothing.
-- `internal/survey/scope.go`: `Survey.Measured` and `Generated`, which files the tools are given.
+- `internal/survey/scope.go`: `Survey.Measured` and `Generated`, which files the tools are given, and `Survey.MeasuredLanguages`, the languages they measure.
+- `internal/roleprompt/project.go`: the project article that tells a role the tools of each language and how to run them, from the top of the worktree as a measurement does (`packs` skill).
 - `internal/lang/tool.go`: `Offline`, the variables that keep the tools of each ecosystem from fetching.
 - `internal/lang/coverage.go`: `CoverageReports`, the one list of the places crapper reads coverage reports from, the unit an LCOV report is of, and `CoverageReport.Named`, which turns the name a report gives a file into its path (from the report's unit for a relative LCOV path, by the module a `go.mod` names for a cover profile).
 - `internal/clone/clone.go`: `Changed`, the files a commit changed against its first parent, which mutator changes by default.

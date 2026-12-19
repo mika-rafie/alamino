@@ -41,6 +41,8 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"CLILog":           p.CLILog(),
 		"AppLog":           p.AppLog(),
 		"ServerPIDsDir":    p.ServerPIDsDir(),
+		"TurnLogsDir":      p.TurnLogsDir(),
+		"TurnLog":          p.TurnLog("turn1"),
 	} {
 		if !Contains(root, got) || got == root {
 			t.Errorf("%s = %q, want a path below %q", name, got, root)

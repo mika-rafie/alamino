@@ -1,5 +1,5 @@
 // fakeagent is a deterministic stand-in for the real Claude, Codex, Grok,
-// OpenCode, Pi, and Antigravity CLIs, and for `gh`, for tests that must not
+// OpenCode, Pi, Copilot, and Antigravity CLIs, and for `gh`, for tests that must not
 // reach a real agent or github.com. As gh it answers for the repository of
 // internal/fakegh, and for nothing without one. One binary is compiled and
 // then symlinked (or copied) under each dispatch name; Antigravity is linked as both
@@ -63,6 +63,10 @@ func run(argv []string) int {
 		return runAgy(args, scenario)
 	case "opencode":
 		return runOpencode(args, scenario)
+	case "copilot":
+		return runCopilot(args, os.Stdin, scenario)
+	case backgroundName:
+		return runBackground(args)
 	case "gh":
 		return fakegh.Run(args, os.Stdin, os.Stdout, os.Stderr)
 	default:
