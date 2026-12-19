@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/atomicfile"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/shellenv"
@@ -425,11 +426,7 @@ func (e Environment) writeState(s state) error {
 	if err := os.WriteFile(next, append(text, '\n'), 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(next, e.home.ToolsState()); err != nil {
-		os.Remove(next)
-		return err
-	}
-	return nil
+	return atomicfile.Replace(next, e.home.ToolsState())
 }
 
 func digestOf(text []byte) string {

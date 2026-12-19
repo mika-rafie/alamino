@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/mika-rafie/alamino/internal/atomicfile"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
 
@@ -87,8 +88,7 @@ func writeFile(path, text string) error {
 		os.Remove(next)
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
-	if err := os.Rename(next, path); err != nil {
-		os.Remove(next)
+	if err := atomicfile.Replace(next, path); err != nil {
 		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
 	}
 	return nil
