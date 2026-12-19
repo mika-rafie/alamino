@@ -670,3 +670,16 @@ func TestTwoTurnsInOneWorktreeAreRefused(t *testing.T) {
 	stop()
 	<-done
 }
+
+func TestATurnStoppedBeforeItIsRunStartsNoAgent(t *testing.T) {
+	f := newFixture(t, 1)
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	out := f.run(ctx, f.request("turn-1", types.AgentClaude, ""))
+	if out.Kind != Stopped {
+		t.Errorf("Kind = %s (%s), want stopped", out.Kind, out.Reason)
+	}
+	if len(f.agentCalls()) != 0 {
+		t.Error("the agent was started for a turn stopped before it was run")
+	}
+}

@@ -164,6 +164,9 @@ func (r *Runner) claim(req Request) (*turnState, error) {
 // acquire waits for a slot. It reports the turn queued, with its reason,
 // when no slot is free, and gives up when ctx ends first.
 func (r *Runner) acquire(ctx context.Context, t *turnState) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	if r.running < r.max && len(r.queue) == 0 {
 		r.startLocked(t)
