@@ -167,15 +167,17 @@ func TestExcludedFilesAreNotSeenAsNewInAWorktree(t *testing.T) {
 	// Folders named as the tools name theirs, where the tools write
 	// nothing, are the project's own and are seen.
 	others := []string{"web/.env", "api/.envx", "sub/api/.env", "api/it's 1", "notes",
-		"pkg/target/new.go", "target/new.go", "web/.metrics/notes.md", "web/target/coverage/lcov.info"}
+		"pkg/target/new.go", "target/new.go", "web/.metrics/notes.md", "web/target/coverage/lcov.info", "web/tmp/draft.txt"}
 	for _, file := range append(append([]string{}, excluded...), others...) {
 		put(file)
 	}
 	// What the quality tools write is passed over whatever the list: at the
-	// top, and the cover profile of a Go module in its folder.
+	// top, and the cover profile of a Go module in its folder. So is the
+	// scratch folder of a role's drafts, at the top only.
 	for _, file := range []string{".metrics/crap.edn", ".metrics/mutate/a.edn", "target/coverage/go/coverage.out",
 		"target/coverage/python/api/lcov.info", "target/mutator-backup/api/app/main.py", "target/mutation-workers/run-1/api/app/main.py",
-		"api/target/coverage/go/coverage.out", "services/billing/api/target/coverage/go/coverage.out"} {
+		"api/target/coverage/go/coverage.out", "services/billing/api/target/coverage/go/coverage.out",
+		"tmp/handoff.txt", "tmp/question.txt"} {
 		put(file)
 	}
 
@@ -220,5 +222,50 @@ func TestExcludedFilesAreNotSeenAsNewInAWorktree(t *testing.T) {
 		if err := c.SetExcluded([]string{bad}); err == nil {
 			t.Errorf("%q was written as a file git passes over", bad)
 		}
+	}
+}
+
+func TestABranchWorktreeIsMadeAtItsCommitAndComesBackWithWhatWasCommitted(t *testing.T) {
+	c, _, head := fetched(t)
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "cards", "1")
+
+	if err := c.AddBranchWorktree(ctx, dir, "alamino/1-total", head); err != nil {
+		t.Fatalf("AddBranchWorktree: %v", err)
+	}
+	if got := gittest.Run(t, dir, "symbolic-ref", "HEAD"); got != "refs/heads/alamino/1-total" {
+		t.Errorf("the working tree is on %s", got)
+	}
+	if got, err := c.BranchHead(ctx, "alamino/1-total"); err != nil || got != head {
+		t.Errorf("BranchHead = %q, %v, want %s", got, err, head)
+	}
+	gittest.Run(t, dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+		"commit", "--quiet", "--allow-empty", "-m", "work")
+	worked := gittest.Run(t, dir, "rev-parse", "HEAD")
+	if got, _ := c.BranchHead(ctx, "alamino/1-total"); got != worked {
+		t.Errorf("a commit in the working tree left the branch at %s, want %s", got, worked)
+	}
+
+	// A working tree that went missing comes back on its branch, where it
+	// was, whatever commit is given.
+	if err := c.RemoveWorktree(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddBranchWorktree(ctx, dir, "alamino/1-total", head); err != nil {
+		t.Fatalf("AddBranchWorktree again: %v", err)
+	}
+	if got := gittest.Run(t, dir, "rev-parse", "HEAD"); got != worked {
+		t.Errorf("the working tree came back at %s, want %s", got, worked)
+	}
+	for _, bad := range []string{"", "-b", "a..b", "a b"} {
+		if err := c.AddBranchWorktree(ctx, filepath.Join(t.TempDir(), "x"), bad, head); err == nil {
+			t.Errorf("a working tree was made on the branch %q", bad)
+		}
+		if _, err := c.BranchHead(ctx, bad); err == nil {
+			t.Errorf("the branch %q has a head", bad)
+		}
+	}
+	if _, err := c.BranchHead(ctx, "no-such-branch"); err == nil {
+		t.Error("a branch the clone does not have has a head")
 	}
 }

@@ -71,6 +71,13 @@ var toolState = []string{
 	"**/target/coverage/go/",
 }
 
+// roleScratch is where a role of a card writes the drafts and the questions
+// it gives its helper commands: tmp at the top of the working tree, as the
+// role files say.
+var roleScratch = []string{
+	"/tmp/",
+}
+
 // SetExcluded makes git pass over the given files in every working tree of
 // the clone, in place of the ones given before. Each is an exact path from
 // the top of the repository, with slashes.
@@ -78,11 +85,15 @@ var toolState = []string{
 // They are the files a recipe copies into a working tree. Git does not show
 // them as new and does not add them, so a copy does not end up in a commit
 // by an "add everything". Git also passes over what the quality tools write,
-// in every list.
+// and the drafts a role writes for its helper commands, in every list.
 func (c Clone) SetExcluded(files []string) error {
 	var b strings.Builder
 	b.WriteString("# Written by alamino: what the quality tools write in a working tree.\n")
 	for _, folder := range toolState {
+		b.WriteString(folder + "\n")
+	}
+	b.WriteString("# Written by alamino: what a role writes for its helper commands.\n")
+	for _, folder := range roleScratch {
 		b.WriteString(folder + "\n")
 	}
 	b.WriteString("# The files a recipe copies into a working tree.\n")
@@ -126,4 +137,56 @@ func excludeLine(file string) string {
 	// Git drops the spaces at the end of a line unless each is escaped.
 	trimmed := strings.TrimRight(line, " ")
 	return trimmed + strings.Repeat(`\ `, len(line)-len(trimmed))
+}
+
+// AddBranchWorktree checks a branch of the clone out into a folder that does
+// not exist yet. A branch the clone does not have is made first, at the
+// commit given; a branch it has is checked out where it is, so a working
+// tree that went missing comes back with what was committed in it.
+func (c Clone) AddBranchWorktree(ctx context.Context, dir, branch, commit string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("the folder of a working tree is given whole, and %q is not", dir)
+	}
+	if err := checkBranchName(ctx, branch); err != nil {
+		return err
+	}
+	_, has, err := git.ExactRefTarget(ctx, c.dir, "refs/heads/"+branch)
+	if err != nil {
+		return fmt.Errorf("look for the branch %s: %w", branch, err)
+	}
+	args := []string{"worktree", "add", "--quiet", dir, branch}
+	if !has {
+		if !isObjectID(commit) {
+			return fmt.Errorf("%q is not the id of a commit", commit)
+		}
+		args = []string{"worktree", "add", "--quiet", "--no-track", "-b", branch, dir, commit}
+	}
+	if _, err := git.RunBare(ctx, c.dir, args...); err != nil {
+		return fmt.Errorf("check the branch %s out into a working tree: %w", branch, err)
+	}
+	return nil
+}
+
+// BranchHead returns the commit a branch of the clone is at.
+func (c Clone) BranchHead(ctx context.Context, branch string) (string, error) {
+	if err := checkBranchName(ctx, branch); err != nil {
+		return "", err
+	}
+	commit, err := git.ResolveRef(ctx, c.dir, "refs/heads/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("read the commit of the branch %s: %w", branch, err)
+	}
+	return commit, nil
+}
+
+// checkBranchName refuses a name git would not take for a branch, or would
+// read as an option.
+func checkBranchName(ctx context.Context, branch string) error {
+	if branch == "" || strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("%q is not the name of a branch", branch)
+	}
+	if _, err := git.Run(ctx, "", "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("%q is not the name of a branch", branch)
+	}
+	return nil
 }
