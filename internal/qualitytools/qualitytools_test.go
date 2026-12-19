@@ -23,6 +23,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/qualitytools/toolstest"
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestMain(m *testing.M) {
@@ -232,9 +233,7 @@ func fakePython(t *testing.T, dir, name, version string) string {
 	t.Helper()
 	file := filepath.Join(dir, name)
 	script := "#!/bin/sh\necho " + version + "\necho " + file + "\n"
-	if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, file, script)
 	return file
 }
 

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestRun_TrimsOutputWithLifecycleAwareRunner(t *testing.T) {
@@ -89,9 +91,7 @@ func installFakeGit(t *testing.T, body string) {
 	binDir := t.TempDir()
 	gitPath := filepath.Join(binDir, "git")
 	script := "#!/bin/sh\n" + body + "\n"
-	if err := os.WriteFile(gitPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake git: %v", err)
-	}
+	standin.Write(t, gitPath, script)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

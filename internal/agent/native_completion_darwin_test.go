@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,11 +14,9 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agent"
+	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/types"
 )
-
-// warmUp is the argument that makes a stand-in program exit at once.
-const warmUp = "--alamino-test-warm-up"
 
 // Exercise the public native invocation, including the CLI's successful exit,
 // output parsing, child settling, inspection deadlines and group cleanup.
@@ -33,7 +30,6 @@ func TestNativeCompletionWithSlowHostInspection(t *testing.T) {
 			t.Setenv("COMMAND_MODE", "legacy")
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			inspector := fmt.Sprintf(`#!/bin/sh
-[ "$1" = %s ] && exit 0
 printf '%%s\n' "$COMMAND_MODE" "$*" >> %q
 if [ "$1" = -eo ] || [ %q = slow-first ]; then
   sleep 5
@@ -42,10 +38,8 @@ elif [ %q = slow-later ]; then
   touch %q
 fi
 exec /bin/ps "$@"
-`, warmUp, argsFile, mode, mode, firstProbe, firstProbe)
-			if err := os.WriteFile(filepath.Join(dir, "ps"), []byte(inspector), 0o700); err != nil {
-				t.Fatal(err)
-			}
+`, argsFile, mode, mode, firstProbe, firstProbe)
+			standin.Write(t, filepath.Join(dir, "ps"), inspector)
 			child := "sleep 0.4 >/dev/null 2>&1 &\n"
 			if mode == "clean" {
 				child = ""
@@ -54,18 +48,8 @@ exec /bin/ps "$@"
 				child = "sleep 30 >/dev/null 2>&1 &\n"
 			}
 			bin := filepath.Join(dir, "codex")
-			script := "#!/bin/sh\n[ \"$1\" = " + warmUp + " ] && exit 0\ncat >/dev/null\n" + child + `printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}'` + "\nexit 0\n"
-			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			// macOS checks a program the first time it runs, which can take
-			// seconds on a busy machine. Run both stand-ins once so the
-			// inspection's window measures the inspection and not that check.
-			for _, program := range []string{filepath.Join(dir, "ps"), bin} {
-				if out, err := exec.Command(program, warmUp).CombinedOutput(); err != nil {
-					t.Fatalf("warm %s: %v\n%s", program, err, out)
-				}
-			}
+			script := "#!/bin/sh\ncat >/dev/null\n" + child + `printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}'` + "\nexit 0\n"
+			standin.Write(t, bin, script)
 			native, err := agent.New(types.AgentCodex, bin, nil)
 			if err != nil {
 				t.Fatal(err)

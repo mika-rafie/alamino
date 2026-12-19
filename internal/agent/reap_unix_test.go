@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/shellenv"
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 const nativeAgentEscapedPipeHelperEnv = "ALAMINO_AGENT_NATIVE_PIPE_HELPER"
@@ -219,18 +220,11 @@ func TestCodexAgent_Run_ReapsGrandchildHoldingStdoutPipeOnLeaderExit(t *testing.
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
 	bin := writeFakeCodex(t, dir, `#!/bin/sh
-	[ "$1" = `+standInWarmUp+` ] && exit 0
 	( sleep 120 ) &
 	echo $! > "`+pidFile+`"
 	printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}'
 	exit 0
 	`, "")
-	// macOS checks a program the first time it runs, which takes most of
-	// a second and more on a busy machine. Run the stand-in once so the
-	// window below measures the run and not that check.
-	if out, err := exec.Command(bin, standInWarmUp).CombinedOutput(); err != nil {
-		t.Fatalf("warm the stand-in: %v\n%s", err, out)
-	}
 
 	ca := &codexAgent{bin: bin}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -276,9 +270,6 @@ func TestCodexAgent_Run_ReapsGrandchildHoldingStdoutPipeOnLeaderExit(t *testing.
 		t.Fatalf("grandchild pid %d still alive after leader exit with inherited stdout", grandchild)
 	}
 }
-
-// standInWarmUp is the argument that makes a stand-in program exit at once.
-const standInWarmUp = "--alamino-test-warm-up"
 
 func waitForPidFile(t *testing.T, path string, timeout time.Duration) int {
 	t.Helper()
@@ -487,9 +478,7 @@ func runFakeClaudeResult(t *testing.T, dir, holder string, schema json.RawMessag
 {"type":"result","subtype":"success","is_error":false,"result":"ok","structured_output":{"ok":true}}`
 	bin := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ncat > /dev/null\n" + holder + "printf '%s\\n' '" + events + "'\nexit 0\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake claude: %v", err)
-	}
+	standin.Write(t, bin, script)
 	return (&claudeAgent{bin: bin}).runOnce(context.Background(), RunOpts{Prompt: "p", CWD: dir, JSONSchema: schema, RequireCompletedChildren: true})
 }
 

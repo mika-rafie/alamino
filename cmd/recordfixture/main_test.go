@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestSplitBinArgs(t *testing.T) {
@@ -142,9 +144,7 @@ func TestCaptureCodexPlacesForwardedFlagsBeforePrompt(t *testing.T) {
 		}, "\r\n")
 	}
 	binPath := filepath.Join(tmp, binName)
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake codex: %v", err)
-	}
+	standin.Write(t, binPath, script)
 
 	t.Setenv("ARGS_FILE", argsPath)
 	err := captureCodex(t.Context(), binPath, []string{"--model", "gpt-5.4", "--profile", "ci"}, "prompt text", outPath)
@@ -192,9 +192,7 @@ func TestCaptureAgyPlacesForwardedFlagsBeforePromptAndSchemaLast(t *testing.T) {
 		}, "\r\n")
 	}
 	binPath := filepath.Join(tmp, binName)
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agy: %v", err)
-	}
+	standin.Write(t, binPath, script)
 
 	t.Setenv("ARGS_FILE", argsPath)
 	err := captureAgy(t.Context(), binPath,
@@ -264,9 +262,7 @@ func TestCaptureAgyRejectsErrorThenSuccessResult(t *testing.T) {
 		}, "\r\n")
 	}
 	binPath := filepath.Join(tmp, binName)
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agy: %v", err)
-	}
+	standin.Write(t, binPath, script)
 
 	err := captureAgy(t.Context(), binPath, nil, "prompt text", outPath, nil)
 	if err == nil {
@@ -298,9 +294,7 @@ func TestCaptureAgyRejectsErrorResultWithoutReplacingFixture(t *testing.T) {
 		script = "@echo off\r\necho {\"event\":\"result\",\"result\":{\"status\":\"ERROR\"}}\r\n"
 	}
 	binPath := filepath.Join(tmp, binName)
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake agy: %v", err)
-	}
+	standin.Write(t, binPath, script)
 
 	if err := captureAgy(t.Context(), binPath, nil, "prompt text", outPath, nil); err == nil {
 		t.Fatal("captureAgy() error = nil, want ERROR result rejection")

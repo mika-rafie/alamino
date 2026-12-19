@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/runenv"
+	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/types"
 )
 
@@ -189,9 +190,7 @@ func writeFakePi(t *testing.T, dir, posixScript, windowsScript string) string {
 	}
 
 	bin := filepath.Join(dir, name)
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake pi: %v", err)
-	}
+	standin.Write(t, bin, script)
 	return bin
 }
 

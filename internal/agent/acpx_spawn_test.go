@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agentcfg"
+	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/types"
 )
 
@@ -29,9 +30,7 @@ else
   printf '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","text":"cursor stub reply"}}}\n'
 fi
 `
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, path, script)
 	return path
 }
 
@@ -266,9 +265,7 @@ func TestAcpxAgent_Run_SurfacesStdinWriteFailure(t *testing.T) {
 printf '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","text":"early reply"}}}\n'
 printf 'acpx: unknown option --file\n' >&2
 `
-	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, stub, script)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -300,9 +297,7 @@ printf '{"method":"session/update","params":{"update":{"sessionUpdate":"usage_up
 printf '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","text":"` + streamed + `"}}}\n'
 exit 1
 `
-	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, stub, script)
 
 	a, err := New(types.AgentCursor, stub, nil)
 	if err != nil {

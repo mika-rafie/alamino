@@ -27,6 +27,12 @@ import (
 	"github.com/mika-rafie/alamino/internal/fakegh"
 )
 
+// warmUp is standin.WarmUp. A test that builds fakeagent runs each copy once
+// with it (standin.Copy), so macOS checks the new program before the test times
+// anything. It is spelled out because a program does not link the testing
+// helpers.
+const warmUp = "--alamino-test-warm-up"
+
 func main() {
 	os.Exit(run(os.Args))
 }
@@ -34,6 +40,9 @@ func main() {
 func run(argv []string) int {
 	name := agentNameFromArgv0(argv[0])
 	args := argv[1:]
+	if len(args) == 1 && args[0] == warmUp {
+		return 0
+	}
 
 	scenario, err := loadScenario(os.Getenv("FAKEAGENT_SCENARIO"))
 	if err != nil {

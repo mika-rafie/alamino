@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestIsolateHooksPath_OverridesPoisonedSharedConfig(t *testing.T) {
@@ -133,9 +135,7 @@ func TestIsolateHooksPath_PushToBareStillRunsItsHook(t *testing.T) {
 	}
 	marker := filepath.Join(base, "hook-ran")
 	hookScript := "#!/bin/sh\necho ran > " + marker + "\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-receive"), []byte(hookScript), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, filepath.Join(hooksDir, "post-receive"), hookScript)
 
 	if err := IsolateHooksPath(ctx, bare); err != nil {
 		t.Fatalf("IsolateHooksPath: %v", err)

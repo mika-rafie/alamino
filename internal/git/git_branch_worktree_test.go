@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestWorktreeAddAndRemove(t *testing.T) {
@@ -269,9 +271,7 @@ func TestPushWithOptionsForwardsPushOptions(t *testing.T) {
 
 	marker := filepath.Join(t.TempDir(), "push-options.txt")
 	hook := "#!/bin/sh\nprintf '%s:%s\n' \"$GIT_PUSH_OPTION_COUNT\" \"$GIT_PUSH_OPTION_0\" > " + shellSingleQuote(marker) + "\n"
-	if err := os.WriteFile(filepath.Join(bare, "hooks", "post-receive"), []byte(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	standin.Write(t, filepath.Join(bare, "hooks", "post-receive"), hook)
 
 	if err := PushWithOptions(ctx, src, "dest", "refs/heads/main", "", false, []string{"example.option=a,b"}); err != nil {
 		t.Fatalf("PushWithOptions failed: %v", err)

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestDarwinGroupInspectionNoMatchesRequiresAbsentGroup(t *testing.T) {
@@ -28,9 +30,7 @@ func TestDarwinGroupInspectionNoMatchesRequiresAbsentGroup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			script := "#!/bin/sh\nprintf '%s' '" + tc.output + "'\nexit " + strconv.Itoa(tc.code) + "\n"
-			if err := os.WriteFile(filepath.Join(dir, "ps"), []byte(script), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			standin.Write(t, filepath.Join(dir, "ps"), script)
 			_, err := shellCommandGroupPS(context.Background(), tc.group)
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("inspection err=%v, want success=%t", err, tc.wantOK)
