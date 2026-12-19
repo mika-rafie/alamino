@@ -2,1809 +2,740 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/scm"
 )
 
-func TestRepoSlug(t *testing.T) {
-	t.Parallel()
+func TestMain(m *testing.M) {
+	fakegh.Main(m)
+}
 
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"https", "https://github.com/test/repo", "test/repo"},
-		{"https with .git suffix", "https://github.com/test/repo.git", "test/repo"},
-		{"pr url", "https://github.com/test/repo/pull/42", "test/repo"},
-		{"ssh scp form", "git@github.com:test/repo.git", "test/repo"},
-		{"ssh scp form no suffix", "git@github.com:test/repo", "test/repo"},
-		{"ssh url form", "ssh://git@github.com/test/repo.git", "test/repo"},
-		{"https with port", "https://github.com:8443/test/repo", "test/repo"},
-		{"already a slug", "test/repo", "test/repo"},
-		{"trailing slash", "https://github.com/test/repo/", "test/repo"},
-		{"empty", "", ""},
-		{"host only", "https://github.com/", ""},
-		{"owner only", "https://github.com/onlyowner", ""},
+const repo = "octo/widgets"
+
+var (
+	mainCommit    = fakegh.Commit("main")
+	featureCommit = fakegh.Commit("feature 1")
+)
+
+// newHost gives a test the repository octo/widgets on a fake GitHub, with a
+// branch main and a branch feature pushed to it.
+func newHost(t *testing.T) (*Host, *fakegh.Fake) {
+	t.Helper()
+	fake := fakegh.Install(t, "github.com", repo)
+	fake.Change(func(f *fakegh.Forge) {
+		f.Push("main", mainCommit)
+		f.Push("feature", featureCommit)
+	})
+	h, err := New("github.com", repo, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
+	return h, fake
+}
+
+// openPR opens a pull request from feature into main through the host.
+func openPR(t *testing.T, h *Host) int {
+	t.Helper()
+	number, err := h.CreatePR(context.Background(), scm.NewPR{Title: "feat: add widgets", Body: "Intent", Base: "main", Head: "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return number
+}
+
+// outside is text from outside with markup and shell in it. A shell that
+// ran it would create the file it names.
+func outside(t *testing.T) (text, witness string) {
+	witness = filepath.Join(t.TempDir(), "ran")
+	text = "<script>alert(1)</script> <b>bold</b> & \"quotes\" 'single'\n" +
+		"$(touch " + witness + ") `touch " + witness + "` ; touch " + witness + " | cat && echo $HOME > " + witness + "\n" +
+		"--body-file=/etc/passwd -R other/repo %s %d \\n {{.}}\n"
+	return text, witness
+}
+
+func noFile(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s exists: something ran the text: %v", path, err)
+	}
+}
+
+func TestAPullRequestIsCreatedWithItsBody(t *testing.T) {
+	h, fake := newHost(t)
+	body, witness := outside(t)
+	title := `feat: <img src=x onerror=alert(1)> $(rm -rf ~) "a" & b`
+
+	number, err := h.CreatePR(context.Background(), scm.NewPR{Title: title, Body: body, Base: "main", Head: "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if number != 1 {
+		t.Fatalf("number = %d, want 1", number)
+	}
+	pr := fake.Forge().PR(1)
+	if pr.Title != title || pr.Body != body || pr.Base != "main" || pr.Head != "feature" || pr.HeadCommit != featureCommit {
+		t.Fatalf("the forge holds %+v", pr)
+	}
+	call, _ := fake.Last("pr", "create")
+	want := []string{"pr", "create", "--repo=octo/widgets", "--base=main", "--head=feature", "--title=" + title, "--body-file=-"}
+	if !reflect.DeepEqual(call.Args, want) || call.Stdin != body {
+		t.Fatalf("gh got %q with %q on its input, want %q", call.Args, call.Stdin, want)
+	}
+	noFile(t, witness)
+
+	read, err := h.PR(context.Background(), number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Title != title || read.Body != body {
+		t.Fatalf("read back %q and %q", read.Title, read.Body)
+	}
+	noFile(t, witness)
+}
+
+func TestABodyLongerThanGitHubTakesIsCut(t *testing.T) {
+	h, fake := newHost(t)
+	body := strings.Repeat("a", scm.MaxPRBodyChars+100)
+	if _, err := h.CreatePR(context.Background(), scm.NewPR{Title: "t", Body: body, Base: "main", Head: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := fake.Forge().PR(1).Body
+	if scm.PRBodyLen(sent) > scm.MaxPRBodyChars || !strings.HasSuffix(sent, "(description truncated)") {
+		t.Fatalf("sent a body of %d units ending %q", scm.PRBodyLen(sent), sent[len(sent)-30:])
+	}
+}
+
+func TestCreatingRefusesWhatIsNotABranchOrATitle(t *testing.T) {
+	h, fake := newHost(t)
+	for _, pr := range []scm.NewPR{
+		{Title: "t", Base: "main", Head: "other-owner:feature"},
+		{Title: "t", Base: "main", Head: "--force"},
+		{Title: "t", Base: "-R", Head: "feature"},
+		{Title: "t", Base: "main", Head: "a b"},
+		{Title: "t", Base: "main", Head: "a..b"},
+		{Title: "t", Base: "main", Head: "main"},
+		{Title: "", Base: "main", Head: "feature"},
+		{Title: "two\nlines", Base: "main", Head: "feature"},
+	} {
+		if _, err := h.CreatePR(context.Background(), pr); err == nil {
+			t.Errorf("CreatePR(%+v) was not refused", pr)
+		}
+	}
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("gh was run: %q", calls)
+	}
+}
+
+func TestCreatingFromABranchThatIsNotOnGitHubFails(t *testing.T) {
+	h, _ := newHost(t)
+	_, err := h.CreatePR(context.Background(), scm.NewPR{Title: "t", Base: "main", Head: "not-pushed"})
+	if err == nil || !strings.Contains(err.Error(), "Head sha can't be blank") {
+		t.Fatalf("err = %v, want GitHub's refusal", err)
+	}
+}
+
+func TestTheOpenPullRequestOfABranchIsFound(t *testing.T) {
+	h, fake := newHost(t)
+	ctx := context.Background()
+	if _, found, err := h.OpenPR(ctx, "feature"); err != nil || found {
+		t.Fatalf("before: found %v, err %v", found, err)
+	}
+	number := openPR(t, h)
+	got, found, err := h.OpenPR(ctx, "feature")
+	if err != nil || !found || got != number {
+		t.Fatalf("found #%d %v, err %v, want #%d", got, found, err, number)
+	}
+	fake.Change(func(f *fakegh.Forge) { f.PR(number).State = "CLOSED" })
+	if _, found, err := h.OpenPR(ctx, "feature"); err != nil || found {
+		t.Fatalf("after closing: found %v, err %v", found, err)
+	}
+}
+
+func TestAnOpenPullRequestReadsBack(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	// More than one page of files.
+	var files []string
+	for i := range 150 {
+		files = append(files, fmt.Sprintf("src/file%03d.go", i))
+	}
+	fake.Change(func(f *fakegh.Forge) {
+		f.PR(number).Files = files
+		f.PR(number).MergeState = "BEHIND"
+	})
+
+	pr, err := h.PR(context.Background(), number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := scm.PullRequest{
+		Number: number, URL: "https://github.com/octo/widgets/pull/1", State: scm.PRStateOpen,
+		Title: "feat: add widgets", Body: "Intent", Base: "main", Head: "feature", HeadCommit: featureCommit,
+		Mergeable: scm.MergeableBehind, Files: files, ChangedFiles: 150,
+	}
+	if !reflect.DeepEqual(pr, want) {
+		t.Fatalf("read %+v\nwant %+v", pr, want)
+	}
+	pages := 0
+	for _, call := range fake.Calls() {
+		if call.Args[0] == "api" {
+			pages++
+		}
+	}
+	if pages != 2 {
+		t.Fatalf("read %d pages, want 2", pages)
+	}
+}
+
+func TestAPullRequestWithNoFilesReadsAnEmptyList(t *testing.T) {
+	h, _ := newHost(t)
+	pr, err := h.PR(context.Background(), openPR(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Files == nil || len(pr.Files) != 0 {
+		t.Fatalf("files = %#v, want an empty list", pr.Files)
+	}
+}
+
+func TestAClosedAndAMergedPullRequestReadBack(t *testing.T) {
+	h, fake := newHost(t)
+	closed := openPR(t, h)
+	fake.Change(func(f *fakegh.Forge) {
+		f.PR(closed).State = "CLOSED"
+		f.PR(closed).Mergeable = "UNKNOWN"
+		f.Push("second", fakegh.Commit("second"))
+	})
+	merged, err := h.CreatePR(context.Background(), scm.NewPR{Title: "fix: second", Body: "b", Base: "main", Head: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeCommit := fakegh.Commit("merged")
+	fake.Change(func(f *fakegh.Forge) {
+		f.PR(merged).State = "MERGED"
+		f.PR(merged).MergeCommit = mergeCommit
+		f.PR(merged).Mergeable = "UNKNOWN"
+	})
+
+	pr, err := h.PR(context.Background(), closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.State != scm.PRStateClosed || pr.MergeCommit != "" || pr.Mergeable != scm.MergeablePending || pr.HeadCommit != featureCommit {
+		t.Fatalf("closed reads %+v", pr)
+	}
+	pr, err = h.PR(context.Background(), merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.State != scm.PRStateMerged || pr.MergeCommit != mergeCommit || pr.Head != "second" {
+		t.Fatalf("merged reads %+v", pr)
+	}
+}
+
+func TestReadingRefusesWhatIsNotAPullRequestOfTheRepository(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	fake.Change(func(f *fakegh.Forge) { f.PR(number).CrossRepository = true })
+	if _, err := h.PR(context.Background(), number); err == nil || !strings.Contains(err.Error(), "another repository") {
+		t.Fatalf("a pull request from a fork read with err %v", err)
+	}
+	fake.Change(func(f *fakegh.Forge) {
+		f.PR(number).CrossRepository = false
+		f.PR(number).State = "DRAFTED"
+	})
+	if _, err := h.PR(context.Background(), number); err == nil {
+		t.Fatal("a state GitHub does not give was read")
+	}
+	if _, err := h.PR(context.Background(), 99); err == nil || !strings.Contains(err.Error(), "Could not resolve to a PullRequest") {
+		t.Fatalf("a pull request that does not exist read with err %v", err)
+	}
+	if _, err := h.PR(context.Background(), 0); err == nil {
+		t.Fatal("pull request 0 was read")
+	}
+}
+
+func TestMergePassesTheExactHeadCommit(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+
+	commit, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, _ := fake.Last("pr", "merge")
+	want := []string{"pr", "merge", "1", "--repo=octo/widgets", "--squash", "--delete-branch", "--match-head-commit=" + featureCommit}
+	if !reflect.DeepEqual(call.Args, want) {
+		t.Fatalf("gh got %q, want %q", call.Args, want)
+	}
+	forge := fake.Forge()
+	if pr := forge.PR(number); pr.State != "MERGED" || pr.MergeCommit != commit {
+		t.Fatalf("the forge holds %+v, and Merge returned %s", pr, commit)
+	}
+	if _, ok := forge.Branches["feature"]; ok || forge.Branches["main"] != commit {
+		t.Fatalf("branches after the merge: %v", forge.Branches)
+	}
+}
+
+func TestMergeIsRefusedWhenTheHeadHasMoved(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	moved := fakegh.Commit("feature 2")
+	fake.Change(func(f *fakegh.Forge) { f.Push("feature", moved) })
+
+	_, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"})
+	if !errors.Is(err, scm.ErrHeadChanged) {
+		t.Fatalf("err = %v, want ErrHeadChanged", err)
+	}
+	if _, merged := fake.Last("pr", "merge"); merged {
+		t.Fatal("gh pr merge ran for a head that had moved")
+	}
+	if fake.Forge().PR(number).State != "OPEN" {
+		t.Fatal("the pull request was merged")
+	}
+}
+
+// A push that lands between the read and the merge is refused by GitHub,
+// because the merge names the approved head.
+func TestMergeIsRefusedWhenTheHeadMovesAsItIsMerged(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	fake.Change(func(f *fakegh.Forge) { f.PR(number).PushBeforeMerge = fakegh.Commit("feature 2") })
+
+	_, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"})
+	if !errors.Is(err, scm.ErrHeadChanged) || !strings.Contains(err.Error(), "Head branch was modified") {
+		t.Fatalf("err = %v, want ErrHeadChanged with GitHub's refusal", err)
+	}
+	if pr := fake.Forge().PR(number); pr.State != "OPEN" || pr.HeadCommit != fakegh.Commit("feature 2") {
+		t.Fatalf("the forge holds %+v", pr)
+	}
+}
+
+func TestMergeIsRefusedForWhatWasNotApproved(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*fakegh.PR)
+		base   string
+		want   error
+	}{
+		{"conflict", func(pr *fakegh.PR) { pr.Mergeable = "CONFLICTING" }, "main", scm.ErrConflict},
+		{"closed", func(pr *fakegh.PR) { pr.State = "CLOSED" }, "main", scm.ErrNotOpen},
+		{"merged", func(pr *fakegh.PR) { pr.State = "MERGED"; pr.MergeCommit = fakegh.Commit("m") }, "main", scm.ErrNotOpen},
+		{"another base", func(pr *fakegh.PR) {}, "release", scm.ErrBaseChanged},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := RepoSlug(tc.in); got != tc.want {
-				t.Fatalf("RepoSlug(%q) = %q, want %q", tc.in, got, tc.want)
+			h, fake := newHost(t)
+			number := openPR(t, h)
+			fake.Change(func(f *fakegh.Forge) { tc.change(f.PR(number)) })
+			_, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: tc.base})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if _, merged := fake.Last("pr", "merge"); merged {
+				t.Fatal("gh pr merge ran")
 			}
 		})
 	}
 }
 
-func TestHostPrefixedSlug(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		// github.com inputs keep the plain owner/name format.
-		{"github.com https", "https://github.com/test/repo", "test/repo"},
-		{"github.com https with .git suffix", "https://github.com/test/repo.git", "test/repo"},
-		{"github.com pr url", "https://github.com/test/repo/pull/42", "test/repo"},
-		{"github.com ssh scp form", "git@github.com:test/repo.git", "test/repo"},
-		{"github.com ssh url form", "ssh://git@github.com/test/repo.git", "test/repo"},
-		{"github.com https with port", "https://github.com:8443/test/repo", "test/repo"},
-		{"github.com mixed case host", "https://GitHub.com/test/repo.git", "test/repo"},
-		{"github.com trailing slash", "https://github.com/test/repo/", "test/repo"},
-
-		// GitHub Enterprise Server inputs get the host prefix gh requires.
-		{"ghe https", "https://bbgithub.dev.bloomberg.com/org/repo", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe https with .git suffix", "https://bbgithub.dev.bloomberg.com/org/repo.git", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe ssh scp form", "git@bbgithub.dev.bloomberg.com:org/repo.git", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe ssh url form", "ssh://git@bbgithub.dev.bloomberg.com/org/repo.git", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe pr url", "https://bbgithub.dev.bloomberg.com/org/repo/pull/42", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe https with port", "https://bbgithub.dev.bloomberg.com:8443/org/repo.git", "bbgithub.dev.bloomberg.com/org/repo"},
-		{"ghe trailing slash", "https://bbgithub.dev.bloomberg.com/org/repo/", "bbgithub.dev.bloomberg.com/org/repo"},
-
-		// Empty/malformed inputs return "" so the --repo flag is omitted.
-		{"empty", "", ""},
-		{"host only ghe", "https://bbgithub.dev.bloomberg.com/", ""},
-		{"owner only ghe", "https://bbgithub.dev.bloomberg.com/onlyowner", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := HostPrefixedSlug(tc.in); got != tc.want {
-				t.Fatalf("HostPrefixedSlug(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
+func TestAMergeThatGitHubQueuesIsNotTakenForDone(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	fake.Change(func(f *fakegh.Forge) { f.PR(number).MergeQueue = true })
+	_, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"})
+	if !errors.Is(err, scm.ErrNotMerged) {
+		t.Fatalf("err = %v, want ErrNotMerged", err)
 	}
 }
 
-func TestHostPrefixedSlugForHost_SSHAlias(t *testing.T) {
-	remote := "git@github-personal:owner/repo.git"
-	if got := HostPrefixedSlugForHost(remote, "github.com"); got != "owner/repo" {
-		t.Fatalf("HostPrefixedSlugForHost() = %q, want owner/repo", got)
+func TestMergeRefusesWhatIsNotACommit(t *testing.T) {
+	h, fake := newHost(t)
+	for _, approved := range []scm.Approved{
+		{Number: 1, Head: "main", Base: "main"},
+		{Number: 1, Head: featureCommit[:12], Base: "main"},
+		{Number: 1, Head: strings.ToUpper(featureCommit), Base: "main"},
+		{Number: 0, Head: featureCommit, Base: "main"},
+		{Number: 1, Head: featureCommit, Base: "--admin"},
+	} {
+		if _, err := h.Merge(context.Background(), approved); err == nil {
+			t.Errorf("Merge(%+v) was not refused", approved)
+		}
 	}
-	if got := HostPrefixedSlugForHost(remote, "ghe.example.com"); got != "ghe.example.com/owner/repo" {
-		t.Fatalf("HostPrefixedSlugForHost() = %q, want ghe.example.com/owner/repo", got)
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("gh was run: %q", calls)
 	}
 }
 
-func TestGetChecksPassesRepoFlag(t *testing.T) {
-	t.Parallel()
+func TestACommentGoesThroughUnchanged(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	body, witness := outside(t)
+	if err := h.Comment(context.Background(), number, body); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.Forge().PR(number).Comments; len(got) != 1 || got[0] != body {
+		t.Fatalf("comments = %q", got)
+	}
+	call, _ := fake.Last("pr", "comment")
+	if want := []string{"pr", "comment", "1", "--repo=octo/widgets", "--body-file=-"}; !reflect.DeepEqual(call.Args, want) {
+		t.Fatalf("gh got %q, want %q", call.Args, want)
+	}
+	noFile(t, witness)
+	if err := h.Comment(context.Background(), number, " \n"); err == nil {
+		t.Fatal("an empty comment was sent")
+	}
+}
 
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"SUCCESS","bucket":"pass"}]` + "\n",
-		},
-	}), nil, "", "test/repo")
+func run(id int64, workflow int64, name, status, conclusion, started string) fakegh.WorkflowRun {
+	return fakegh.WorkflowRun{ID: id, WorkflowID: workflow, Name: name, Title: "feat: add widgets", Event: "pull_request", Status: status, Conclusion: conclusion, StartedAt: started}
+}
 
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
+func job(name string, runID int64, status, conclusion, started string) fakegh.Check {
+	return fakegh.Check{
+		Name: name, RunStatus: status, Conclusion: conclusion, StartedAt: started, App: "github-actions",
+		Link: fmt.Sprintf("https://github.com/octo/widgets/actions/runs/%d/job/%d", runID, runID*10),
+	}
+}
+
+func buckets(checks []scm.Check) map[string]scm.CheckBucket {
+	got := map[string]scm.CheckBucket{}
+	for _, c := range checks {
+		got[c.Name] = c.Bucket
+	}
+	return got
+}
+
+func TestChecksArePendingFailingOrPassingByName(t *testing.T) {
+	h, fake := newHost(t)
+	fake.Change(func(f *fakegh.Forge) {
+		f.Checks[featureCommit] = []fakegh.Check{
+			job("lint", 7, "COMPLETED", "SUCCESS", "2026-12-01T10:00:00Z"),
+			job("test", 7, "IN_PROGRESS", "", "2026-12-01T10:00:00Z"),
+			job("build", 7, "COMPLETED", "FAILURE", "2026-12-01T10:00:00Z"),
+			{Name: "deploy/preview", Status: true, State: "PENDING"},
+			{Name: "license", Status: true, State: "SUCCESS"},
+		}
+		f.Runs[featureCommit] = []fakegh.WorkflowRun{run(7, 70, "CI", "in_progress", "", "2026-12-01T10:00:00Z")}
+	})
+
+	checks, err := h.Checks(context.Background(), featureCommit)
 	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(checks) != 1 || checks[0].Name != "build" {
-		t.Fatalf("checks = %+v, want single build check", checks)
+	want := map[string]scm.CheckBucket{
+		"lint": scm.CheckBucketPass, "test": scm.CheckBucketPending, "build": scm.CheckBucketFail,
+		"deploy/preview": scm.CheckBucketPending, "license": scm.CheckBucketPass,
 	}
-}
-
-// A failing gh must surface its stderr in the error: a broken gh (e.g. < v2.50
-// rejecting `pr checks --json`) is only diagnosable if the provider message
-// survives the error.
-func TestGetChecksSurfacesGHErrorStderr(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stderr: "flag needs an argument: --json",
-			code:   1,
-		},
-	}), nil, "", "test/repo")
-
-	_, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
-	if err == nil {
-		t.Fatal("GetChecks() expected the gh failure to propagate")
-	}
-	if !strings.Contains(err.Error(), "flag needs an argument: --json") {
-		t.Fatalf("GetChecks() error = %v, want gh stderr in the error", err)
-	}
-}
-
-func TestGetChecksIncludesFailedWorkflowRunMissingFromPRRollup(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[
-				{"name":"clippy","state":"SUCCESS","bucket":"pass"},
-				{"name":"request-owner-review","state":"SUCCESS","bucket":"pass"}
-			]` + "\n",
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[
-				{"id":101,"name":"workflow-validation","display_title":"","status":"completed","conclusion":"failure","updated_at":"2026-07-30T12:34:56Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 3 {
-		t.Fatalf("GetChecks() returned %d checks, want 3: %+v", len(checks), checks)
-	}
-	got := checks[2]
-	if got.Name != "workflow-validation" || got.Bucket != scm.CheckBucketFail {
-		t.Fatalf("workflow run check = %+v, want workflow-validation/fail", got)
-	}
-	wantCompletedAt := time.Date(2026, 7, 30, 12, 34, 56, 0, time.UTC)
-	if !got.CompletedAt.Equal(wantCompletedAt) {
-		t.Fatalf("workflow run CompletedAt = %v, want %v", got.CompletedAt, wantCompletedAt)
-	}
-}
-
-func TestGetChecksIncludesFailedWorkflowRunWhenPRHasNoChecks(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stderr: "no checks reported on the 'feature' branch\n",
-			code:   1,
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[
-				{"id":101,"name":"workflow-validation","display_title":"","status":"completed","conclusion":"failure","updated_at":"2026-07-30T12:34:56Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 {
-		t.Fatalf("GetChecks() returned %d checks, want 1: %+v", len(checks), checks)
-	}
-	if got := checks[0]; got.Name != "workflow-validation" || got.Bucket != scm.CheckBucketFail {
-		t.Fatalf("workflow run check = %+v, want workflow-validation/fail", got)
-	}
-}
-
-func TestGetChecksUsesLivePRHeadForWorkflowDiscovery(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "live-head\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"SUCCESS","bucket":"pass"}]` + "\n",
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=live-head -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":0,"workflow_runs":[]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	pr := &scm.PR{Number: "123", HeadSHA: "stale-head"}
-	checks, err := host.GetChecks(context.Background(), pr)
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 || checks[0].Name != "build" {
-		t.Fatalf("checks = %+v, want live-head build rollup", checks)
-	}
-	if pr.HeadSHA != "stale-head" || pr.ObservedHeadSHA != "live-head" {
-		t.Fatalf("requested head = %q, observed head = %q", pr.HeadSHA, pr.ObservedHeadSHA)
-	}
-}
-
-func TestGetChecksBindsRollupAcrossABAHeadMovement(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "h1\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"h2-build","state":"SUCCESS","bucket":"pass"}]` + "\n",
-		},
-		githubCommitChecksCommand("", "test/repo", "h1"): {
-			stdout: githubCommitChecksResponse(`[{"__typename":"CheckRun","name":"h1-build","status":"COMPLETED","conclusion":"FAILURE"}]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=h1 -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":0,"workflow_runs":[]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "stale"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 || checks[0].Name != "h1-build" || checks[0].Bucket != scm.CheckBucketFail {
-		t.Fatalf("checks = %+v, want exact-H1 failed rollup", checks)
-	}
-}
-
-func TestGetChecksWorkflowCancellationKeepsRunIdentity(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: "[]\n",
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[{"id":101,"name":"build","status":"completed","conclusion":"cancelled"}]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	pr := &scm.PR{Number: "123", HeadSHA: "deadbeef"}
-	checks, err := host.GetChecks(context.Background(), pr)
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 {
-		t.Fatalf("checks = %+v, want one cancelled workflow", checks)
-	}
-	check := checks[0]
-	if check.Bucket != scm.CheckBucketCancel || check.State != "CANCELLED" || check.Link != "https://github.com/test/repo/actions/runs/101" {
-		t.Fatalf("workflow check = %+v, want cancelled run with its run link", check)
-	}
-}
-
-func TestGetChecksDoesNotDuplicateWorkflowRunsRepresentedByRollup(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"CANCELLED","bucket":"cancel","link":"https://github.com/test/repo/actions/runs/101/job/201"}]` + "\n",
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":101,"name":"represented-workflow","status":"completed","conclusion":"cancelled"},
-				{"id":102,"name":"workflow-only","status":"completed","conclusion":"failure"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("checks = %+v, want rollup job plus unrepresented workflow", checks)
-	}
-	if checks[0].Name != "build" || checks[1].Name != "workflow-only" {
-		t.Fatalf("checks = %+v, want build and workflow-only", checks)
-	}
-}
-
-// The raw commit statusCheckRollup keeps every check run a commit ever had,
-// including a same-named run a later run has already superseded (e.g. a
-// workflow re-triggered at the same head). Without a latest-wins collapse the
-// stale FAILURE stays visible forever even though a later SUCCESS at the same
-// head replaced it, so the commit could never read as passing. GetChecks must
-// collapse to the newest startedAt so the caller sees zero failing checks.
-func TestGetChecksCollapsesSupersededSameNameCheckToLatestAtOneHead(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"},
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":101,"workflow_id":1001,"name":"gate","status":"completed","conclusion":"failure","run_started_at":"2026-08-26T08:25:50Z"},
-				{"id":102,"workflow_id":1001,"name":"gate","status":"completed","conclusion":"success","run_started_at":"2026-08-26T08:39:44Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "stale"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 {
-		t.Fatalf("GetChecks() returned %d checks, want the superseded run collapsed away: %+v", len(checks), checks)
-	}
-	if got := checks[0]; got.Name != "gate" || got.Bucket != scm.CheckBucketPass {
-		t.Fatalf("checks[0] = %+v, want the latest SUCCESS run to win", got)
+	if got := buckets(checks); !reflect.DeepEqual(got, want) {
+		t.Fatalf("checks = %v, want %v", got, want)
 	}
 	for _, c := range checks {
-		if c.Bucket == scm.CheckBucketFail {
-			t.Fatalf("checks = %+v, want zero failing checks after collapse", checks)
+		if c.Kind == scm.CheckKindRun && (c.App != "github-actions" || c.WorkflowID != 70) {
+			t.Fatalf("check %+v lost its app or its workflow", c)
 		}
 	}
 }
 
-// Order matters: appendUnrepresentedWorkflowRuns dedupes the Actions-run
-// union against the checks slice by run ID. If collapseLatestByName ran
-// BEFORE that union, the superseded run's ID would drop out of the
-// "represented" set and the union would re-add the exact same stale run
-// under its own workflow run name - resurrecting the failure the collapse
-// was supposed to hide. This test pins the union-then-collapse order: both
-// the superseded and the winning run are independently visible to the
-// workflow-run API (as they would be on a real repo), and the union must
-// recognize both as already represented rather than re-adding either.
-func TestGetChecksCollapseOrderingDoesNotLetWorkflowRunUnionResurrectSupersededCheck(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"},
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":101,"workflow_id":1001,"name":"gate - synchronize - event 1 (run 101)","status":"completed","conclusion":"failure"},
-				{"id":102,"workflow_id":1001,"name":"gate - edited - event 2 (run 102)","status":"completed","conclusion":"success"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 {
-		t.Fatalf("GetChecks() returned %d checks, want the union to add nothing and the collapse to leave one: %+v", len(checks), checks)
-	}
-	if got := checks[0]; got.Name != "gate" || got.Bucket != scm.CheckBucketPass {
-		t.Fatalf("checks[0] = %+v, want the latest SUCCESS run to win with no resurrected failure", got)
-	}
-}
-
-func TestGetChecksSupersedesJoblessCancelledWorkflowOnlyWithALaterReplacement(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name        string
-		replacement bool
-		withJob     bool
-		conclusion  string
-		workflowID  int64
-		startedAt   string
-		wantCancel  bool
-		wantBucket  scm.CheckBucket
-	}{
-		{name: "later success represented by jobs", replacement: true, withJob: true, conclusion: "success", workflowID: 1001, wantBucket: scm.CheckBucketPass},
-		{name: "later success without jobs", replacement: true, conclusion: "success", workflowID: 1001, wantCancel: true, wantBucket: scm.CheckBucketPass},
-		{name: "later pending run with jobs", replacement: true, withJob: true, workflowID: 1001, wantBucket: scm.CheckBucketPending},
-		{name: "later failed run with jobs", replacement: true, withJob: true, conclusion: "failure", workflowID: 1001, wantBucket: scm.CheckBucketFail},
-		{name: "no replacement", wantCancel: true},
-		{name: "another workflow with the same name", replacement: true, withJob: true, conclusion: "success", workflowID: 1002, wantCancel: true, wantBucket: scm.CheckBucketPass},
-		{name: "unknown workflow", replacement: true, withJob: true, conclusion: "success", wantCancel: true, wantBucket: scm.CheckBucketPass},
-		{name: "older success", replacement: true, withJob: true, conclusion: "success", workflowID: 1001, startedAt: "2026-08-26T08:00:00Z", wantCancel: true, wantBucket: scm.CheckBucketPass},
-		{name: "later pending run without jobs", replacement: true, workflowID: 1001, wantCancel: true, wantBucket: scm.CheckBucketPending},
-		{name: "later failed run without jobs", replacement: true, conclusion: "failure", workflowID: 1001, wantCancel: true, wantBucket: scm.CheckBucketFail},
-		{name: "later cancelled run without jobs", replacement: true, conclusion: "cancelled", workflowID: 1001, wantCancel: true, wantBucket: scm.CheckBucketCancel},
-		{name: "later skipped run without jobs", replacement: true, conclusion: "skipped", workflowID: 1001, wantCancel: true, wantBucket: scm.CheckBucketSkip},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			jobs := `[]`
-			runs := `{"id":101,"workflow_id":1001,"name":"PR Gates","status":"completed","conclusion":"cancelled","run_started_at":"2026-08-26T08:25:50Z"}`
-			count := 1
-			if tc.replacement {
-				count++
-				startedAt := tc.startedAt
-				if startedAt == "" {
-					startedAt = "2026-08-26T08:39:44Z"
-				}
-				status := "completed"
-				if tc.conclusion == "" {
-					status = "in_progress"
-				}
-				replacementName := "PR Gates"
-				if !tc.withJob {
-					replacementName = "PR Gates rerun"
-				}
-				runs += fmt.Sprintf(`,{"id":102,"workflow_id":%d,"name":%q,"status":%q,"conclusion":%q,"run_started_at":%q}`, tc.workflowID, replacementName, status, tc.conclusion, startedAt)
-				if tc.withJob {
-					jobs = fmt.Sprintf(`[{"__typename":"CheckRun","name":"validate","status":%q,"conclusion":%q,"startedAt":%q,"detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}]`, strings.ToUpper(status), strings.ToUpper(tc.conclusion), startedAt)
-				}
-			}
-			host := New(githubTestCmdFactory(map[string]githubTestResponse{
-				"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-				githubCommitChecksCommand("", "test/repo", "deadbeef"):               {stdout: githubCommitChecksResponse(jobs)},
-				"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-					stdout: fmt.Sprintf(`[{"total_count":%d,"workflow_runs":[%s]}]`, count, runs),
-				},
-			}), nil, "", "test/repo")
-
-			checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			cancelled := false
-			replacements := 0
-			for _, check := range checks {
-				if check.ProviderID == "github-workflow-run:101" {
-					cancelled = true
-					if check.Bucket != scm.CheckBucketCancel {
-						t.Fatalf("cancelled workflow changed bucket: %+v", check)
-					}
-				}
-				if (tc.withJob && check.Name == "validate") || (!tc.withJob && check.ProviderID == "github-workflow-run:102") {
-					replacements++
-					if check.Bucket != tc.wantBucket {
-						t.Fatalf("replacement bucket = %q, want %q: %+v", check.Bucket, tc.wantBucket, check)
-					}
-				}
-			}
-			if wantReplacements := map[bool]int{true: 1}[tc.replacement]; replacements != wantReplacements {
-				t.Fatalf("replacement present %d times, want %d; checks = %+v", replacements, wantReplacements, checks)
-			}
-			if cancelled != tc.wantCancel {
-				t.Fatalf("cancelled workflow present = %v, want %v; checks = %+v", cancelled, tc.wantCancel, checks)
-			}
-			wantCount := count
-			if !tc.wantCancel {
-				wantCount--
-			}
-			if len(checks) != wantCount {
-				t.Fatalf("got %d checks, want %d; replacement must stay visible: %+v", len(checks), wantCount, checks)
-			}
-		})
-	}
-}
-
-func TestGetChecksPreservesIndependentSameNameWorkflows(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":102,"workflow_id":1002,"name":"build","status":"completed","conclusion":"success","run_started_at":"2026-08-26T08:39:44Z"},
-				{"id":103,"workflow_id":1003,"name":"build","status":"completed","conclusion":"failure","run_started_at":"2026-08-26T08:25:50Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want both independent same-name workflows: %+v", len(checks), checks)
-	}
-	buckets := map[scm.CheckBucket]int{}
-	for _, check := range checks {
-		buckets[check.Bucket]++
-	}
-	if buckets[scm.CheckBucketPass] != 1 || buckets[scm.CheckBucketFail] != 1 {
-		t.Fatalf("GetChecks() buckets = %v, want independent passing and failing workflows", buckets)
-	}
-}
-
-func TestGetChecksPreservesSameNameJobsWithinOneWorkflowRun(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/201"},
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[
-				{"id":102,"workflow_id":1001,"name":"build","status":"completed","conclusion":"failure","run_started_at":"2026-08-26T08:25:50Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want both same-name jobs from one workflow run: %+v", len(checks), checks)
-	}
-	buckets := map[scm.CheckBucket]int{}
-	for _, check := range checks {
-		buckets[check.Bucket]++
-	}
-	if buckets[scm.CheckBucketPass] != 1 || buckets[scm.CheckBucketFail] != 1 {
-		t.Fatalf("GetChecks() buckets = %v, want independent passing and failing jobs", buckets)
-	}
-}
-
-func TestGetChecksPreservesIndependentSameNameExternalCheckRuns(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://ci-one.example.com/build/42"},
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://ci-two.example.com/build/99"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":0,"workflow_runs":[]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want both independent external checks: %+v", len(checks), checks)
-	}
-	buckets := map[scm.CheckBucket]int{}
-	for _, check := range checks {
-		buckets[check.Bucket]++
-	}
-	if buckets[scm.CheckBucketPass] != 1 || buckets[scm.CheckBucketFail] != 1 {
-		t.Fatalf("GetChecks() buckets = %v, want independent passing and failing external checks", buckets)
-	}
-}
-
-func TestGetChecksCollapseComparesNewestRunWithEverySameNameCandidate(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"gate","status":"QUEUED","conclusion":null,"startedAt":null,"completedAt":null,"detailsUrl":"https://checks.example.com/runs/pending"},
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"},
-				{"__typename":"CheckRun","name":"gate","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":101,"workflow_id":1001,"name":"gate","status":"completed","conclusion":"failure","run_started_at":"2026-08-26T08:25:50Z"},
-				{"id":102,"workflow_id":1001,"name":"gate","status":"completed","conclusion":"success","run_started_at":"2026-08-26T08:39:44Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want unordered pending plus newest ordered run: %+v", len(checks), checks)
-	}
-	buckets := map[scm.CheckBucket]int{}
-	for _, check := range checks {
-		buckets[check.Bucket]++
-	}
-	if buckets[scm.CheckBucketPending] != 1 || buckets[scm.CheckBucketPass] != 1 || buckets[scm.CheckBucketFail] != 0 {
-		t.Fatalf("GetChecks() buckets = %v, want pending external check plus latest passing Actions run", buckets)
-	}
-}
-
-func TestGetChecksPreservesSameNameStatusContextAndCheckRun(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:39:44Z","completedAt":"2026-08-26T08:39:50Z","detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"},
-				{"__typename":"StatusContext","context":"build","state":"FAILURE","targetUrl":"https://ci.example.com/build/42"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[
-				{"id":102,"name":"build","status":"completed","conclusion":"success","run_started_at":"2026-08-26T08:39:44Z","updated_at":"2026-08-26T08:39:50Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want both same-name records: %+v", len(checks), checks)
-	}
-	if checks[0].Kind != scm.CheckKindRun || checks[0].Bucket != scm.CheckBucketPass {
-		t.Fatalf("checks[0] = %+v, want passing check run", checks[0])
-	}
-	if checks[1].Kind != scm.CheckKindStatus || checks[1].Bucket != scm.CheckBucketFail {
-		t.Fatalf("checks[1] = %+v, want failing commit status", checks[1])
-	}
-}
-
-func TestGetChecksKeepsQueuedReplacementWithEqualStartTime(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"},
-				{"__typename":"CheckRun","name":"CI","status":"QUEUED","conclusion":null,"startedAt":null,"completedAt":null,"detailsUrl":"https://github.com/test/repo/actions/runs/102/job/202"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":2,"workflow_runs":[
-				{"id":101,"workflow_id":1001,"name":"CI","status":"completed","conclusion":"failure","created_at":"2026-08-26T08:25:45Z","updated_at":"2026-08-26T08:25:56Z"},
-				{"id":102,"workflow_id":1001,"name":"CI","status":"queued","conclusion":null,"created_at":"2026-08-26T08:25:50Z","updated_at":"2026-08-26T08:25:50Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 {
-		t.Fatalf("GetChecks() returned %d checks, want one: %+v", len(checks), checks)
-	}
-	if got := checks[0]; got.Name != "CI" || got.Bucket != scm.CheckBucketPending {
-		t.Fatalf("checks[0] = %+v, want the queued replacement to supersede the old failure", got)
-	}
-	wantStartedAt := time.Date(2026, 8, 26, 8, 25, 50, 0, time.UTC)
-	if !checks[0].StartedAt.Equal(wantStartedAt) {
-		t.Fatalf("checks[0].StartedAt = %v, want workflow creation time %v", checks[0].StartedAt, wantStartedAt)
-	}
-}
-
-func TestGetChecksPreservesUnorderedExternalPendingReplacement(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-			stdout: githubCommitChecksResponse(`[
-				{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"},
-				{"__typename":"CheckRun","name":"CI","status":"QUEUED","conclusion":null,"startedAt":null,"completedAt":null,"detailsUrl":"https://checks.example.com/runs/replacement"}
-			]`),
-		},
-		"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[{"total_count":1,"workflow_runs":[
-				{"id":101,"name":"CI","status":"completed","conclusion":"failure","run_started_at":"2026-08-26T08:25:50Z","updated_at":"2026-08-26T08:25:56Z"}
-			]}]` + "\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 2 {
-		t.Fatalf("GetChecks() returned %d checks, want both unordered records: %+v", len(checks), checks)
-	}
-	buckets := map[scm.CheckBucket]int{}
-	for _, check := range checks {
-		buckets[check.Bucket]++
-	}
-	if buckets[scm.CheckBucketFail] != 1 || buckets[scm.CheckBucketPending] != 1 {
-		t.Fatalf("GetChecks() buckets = %v, want one failure and one pending replacement", buckets)
-	}
-}
-
-func TestGetChecksUsesWorkflowRunStartTimeWhenCollapsingSameNameChecks(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name      string
-		timestamp string
-	}{
-		{name: "run_started_at", timestamp: `"run_started_at":"2026-08-26T08:39:44Z"`},
-		{name: "created_at fallback", timestamp: `"created_at":"2026-08-26T08:39:44Z"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			host := New(githubTestCmdFactory(map[string]githubTestResponse{
-				"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-				githubCommitChecksCommand("", "test/repo", "deadbeef"): {
-					stdout: githubCommitChecksResponse(`[
-						{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-08-26T08:25:50Z","completedAt":"2026-08-26T08:25:56Z","detailsUrl":"https://github.com/test/repo/actions/runs/101/job/201"}
-					]`),
-				},
-				"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-					stdout: `[{"total_count":2,"workflow_runs":[
-						{"id":101,"workflow_id":1001,"name":"CI","status":"completed","conclusion":"success","run_started_at":"2026-08-26T08:25:50Z","updated_at":"2026-08-26T08:25:56Z"},
-						{"id":102,"workflow_id":1001,"name":"CI","status":"completed","conclusion":"failure",` + tc.timestamp + `,"updated_at":"2026-08-26T08:39:50Z"}
-					]}]` + "\n",
-				},
-			}), nil, "", "test/repo")
-
-			checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-			if err != nil {
-				t.Fatalf("GetChecks() error = %v", err)
-			}
-			if len(checks) != 1 {
-				t.Fatalf("GetChecks() returned %d checks, want one: %+v", len(checks), checks)
-			}
-			if got := checks[0]; got.Name != "CI" || got.Bucket != scm.CheckBucketFail {
-				t.Fatalf("checks[0] = %+v, want the newer failed workflow run to win", got)
-			}
-			wantStartedAt := time.Date(2026, 8, 26, 8, 39, 44, 0, time.UTC)
-			if !checks[0].StartedAt.Equal(wantStartedAt) {
-				t.Fatalf("checks[0].StartedAt = %v, want %v", checks[0].StartedAt, wantStartedAt)
-			}
-		})
-	}
-}
-
-func TestGetChecksDoesNotTrustUnrelatedWorkflowRunLinks(t *testing.T) {
-	t.Parallel()
-
-	for name, link := range map[string]string{
-		"third-party host": "https://ci.example.com/test/repo/actions/runs/101/job/201",
-		"wrong repository": "https://github.com/other/repo/actions/runs/101/job/201",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			host := New(githubTestCmdFactory(map[string]githubTestResponse{
-				"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-				"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-					stdout: `[{"name":"external","state":"SUCCESS","bucket":"pass","link":"` + link + `"}]` + "\n",
-				},
-				"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-					stdout: `[{"total_count":1,"workflow_runs":[{"id":101,"name":"failed-workflow","status":"completed","conclusion":"failure"}]}]` + "\n",
-				},
-			}), nil, "", "test/repo")
-
-			checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-			if err != nil {
-				t.Fatalf("GetChecks() error = %v", err)
-			}
-			if len(checks) != 2 || checks[1].Name != "failed-workflow" || checks[1].Bucket != scm.CheckBucketFail {
-				t.Fatalf("checks = %+v, want unrelated rollup plus failed workflow", checks)
-			}
-		})
-	}
-}
-
-func TestGetChecksIncludesWorkflowRunsFromEveryPage(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo ghe.example.com/test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-		"gh pr checks 123 --repo ghe.example.com/test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"clippy","state":"SUCCESS","bucket":"pass"}]` + "\n",
-		},
-		"gh api --hostname ghe.example.com --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-			stdout: `[
-				{"total_count":2,"workflow_runs":[{"id":101,"name":"first-page","status":"completed","conclusion":"success"}]},
-				{"total_count":2,"workflow_runs":[{"id":102,"name":"second-page-failure","status":"completed","conclusion":"failure"}]}
-			]` + "\n",
-		},
-	}), nil, "ghe.example.com", "ghe.example.com/test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 3 {
-		t.Fatalf("GetChecks() returned %d checks, want 3: %+v", len(checks), checks)
-	}
-	if got := checks[2]; got.Name != "second-page-failure" || got.Bucket != scm.CheckBucketFail {
-		t.Fatalf("last workflow run check = %+v, want second-page-failure/fail", got)
-	}
-}
-
-func TestGetChecksRejectsIncompleteWorkflowPagination(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		response   string
-		wantErrSub string
-	}{
-		{
-			name:       "truncated",
-			response:   `[{"total_count":2,"workflow_runs":[{"id":101,"name":"visible","status":"completed","conclusion":"success"}]}]`,
-			wantErrSub: "returned 1 unique runs, want 2",
-		},
-		{
-			name: "inconsistent totals",
-			response: `[
-				{"total_count":2,"workflow_runs":[{"id":101,"name":"first","status":"completed","conclusion":"success"}]},
-				{"total_count":3,"workflow_runs":[{"id":102,"name":"second","status":"completed","conclusion":"success"}]}
-			]`,
-			wantErrSub: "total_count is 3, want 2",
-		},
-	}
-	for _, tc := range tests {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			host := New(githubTestCmdFactory(map[string]githubTestResponse{
-				"gh pr view 123 --repo test/repo --json headRefOid --jq .headRefOid": {stdout: "deadbeef\n"},
-				"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-					stdout: `[{"name":"clippy","state":"SUCCESS","bucket":"pass"}]` + "\n",
-				},
-				"gh api --method GET repos/test/repo/actions/runs -f head_sha=deadbeef -f per_page=100 --paginate --slurp": {
-					stdout: tc.response + "\n",
-				},
-			}), nil, "", "test/repo")
-
-			_, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", HeadSHA: "deadbeef"})
-			if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
-				t.Fatalf("GetChecks() error = %v, want containing %q", err, tc.wantErrSub)
-			}
-		})
-	}
-}
-
-func TestGetPRContentReadsTitleAndBody(t *testing.T) {
-	t.Parallel()
-
-	body := "## Pipeline\n\n" + "Updates from alamino\n"
-	encoded, err := json.Marshal(map[string]string{"title": "fix: restamp", "body": body})
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 42 --repo test/repo --json title,body": {stdout: string(encoded) + "\n"},
-	}), nil, "", "test/repo")
-
-	got, err := host.GetPRContent(context.Background(), &scm.PR{Number: "42"})
-	if err != nil {
-		t.Fatalf("GetPRContent() error = %v", err)
-	}
-	if got.Title != "fix: restamp" || got.Body != body {
-		t.Fatalf("GetPRContent() = %+v, want title and body from gh", got)
-	}
-}
-
-func TestGetPRContentFailsClosedWithoutIdentity(t *testing.T) {
-	t.Parallel()
-	host := New(githubTestCmdFactory(nil), nil, "", "test/repo")
-	if _, err := host.GetPRContent(context.Background(), &scm.PR{}); err == nil {
-		t.Fatal("GetPRContent() with no PR identity: expected error, got nil")
-	}
-}
-
-func TestGetPRStatePassesRepoFlag(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 123 --repo test/repo --json state --jq .state": {
-			stdout: "MERGED\n",
-		},
-	}), nil, "", "test/repo")
-
-	state, err := host.GetPRState(context.Background(), &scm.PR{Number: "123"})
-	if err != nil {
-		t.Fatalf("GetPRState() error = %v", err)
-	}
-	if state != scm.PRStateMerged {
-		t.Fatalf("GetPRState() = %q, want %q", state, scm.PRStateMerged)
-	}
-}
-
-func TestCreatePRStreamsBodyThroughStdin(t *testing.T) {
-	t.Parallel()
-
-	const body = "## What Changed\n\n- keep generated pull request bodies postable"
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr create --head feature/body-cap --base main --repo test/repo --title fix: cap body --body-file -": {
-			stdout:    "https://github.com/test/repo/pull/42\n",
-			wantStdin: body,
-		},
-	}), nil, "", "test/repo")
-
-	pr, err := host.CreatePR(context.Background(), "feature/body-cap", "main", scm.PRContent{
-		Title: "fix: cap body",
-		Body:  body,
+func TestAWorkflowThatRanNoJobIsAFailingCheck(t *testing.T) {
+	h, fake := newHost(t)
+	fake.Change(func(f *fakegh.Forge) {
+		f.Checks[featureCommit] = []fakegh.Check{job("lint", 7, "COMPLETED", "SUCCESS", "2026-12-01T10:00:00Z")}
+		f.Runs[featureCommit] = []fakegh.WorkflowRun{
+			run(7, 70, "CI", "completed", "success", "2026-12-01T10:00:00Z"),
+			run(8, 80, "Release", "completed", "startup_failure", "2026-12-01T10:00:00Z"),
+		}
 	})
-	if err != nil {
-		t.Fatalf("CreatePR() error = %v", err)
-	}
-	if pr == nil || pr.Number != "42" {
-		t.Fatalf("CreatePR() PR = %+v, want #42", pr)
-	}
-}
-
-// A token limited to the repo and workflow scopes cannot run `gh pr edit`: its
-// GraphQL lookup selects Team.organization through reviewRequests, which needs
-// read:org. UpdatePR therefore sends the content as a REST PATCH, streamed on
-// stdin, and must never fall back to `gh pr edit`.
-func TestUpdatePRPatchesPullRequestOverREST(t *testing.T) {
-	t.Parallel()
-
-	const body = "## What Changed\n\n- <b>update</b> & \"quote\" existing pull request bodies without long argv"
-	want, err := json.Marshal(map[string]string{"title": "fix: cap body", "body": body})
+	checks, err := h.Checks(context.Background(), featureCommit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// githubTestCmdFactory rejects every command it was not given, so a
-	// `gh pr edit` call fails this test.
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --method PATCH repos/test/repo/pulls/42 --input -": {wantStdin: string(want)},
-	}), nil, "", "test/repo")
+	want := map[string]scm.CheckBucket{"lint": scm.CheckBucketPass, "Release": scm.CheckBucketFail}
+	if got := buckets(checks); !reflect.DeepEqual(got, want) {
+		t.Fatalf("checks = %v, want %v", got, want)
+	}
+}
 
-	pr := &scm.PR{Number: "42", URL: "https://github.com/test/repo/pull/42"}
-	updated, err := host.UpdatePR(context.Background(), pr, scm.PRContent{Title: "fix: cap body", Body: body})
+func TestACheckRunAgainCountsAtItsLatestRun(t *testing.T) {
+	h, fake := newHost(t)
+	fake.Change(func(f *fakegh.Forge) {
+		f.Checks[featureCommit] = []fakegh.Check{
+			job("test", 7, "COMPLETED", "FAILURE", "2026-12-01T10:00:00Z"),
+			job("test", 9, "COMPLETED", "SUCCESS", "2026-12-01T11:00:00Z"),
+			// Another workflow's check of the same name is its own check.
+			job("test", 5, "COMPLETED", "FAILURE", "2026-12-01T09:00:00Z"),
+		}
+		f.Runs[featureCommit] = []fakegh.WorkflowRun{
+			run(7, 70, "CI", "completed", "failure", "2026-12-01T10:00:00Z"),
+			run(9, 70, "CI", "completed", "success", "2026-12-01T11:00:00Z"),
+			run(5, 50, "Nightly", "completed", "failure", "2026-12-01T09:00:00Z"),
+		}
+	})
+	checks, err := h.Checks(context.Background(), featureCommit)
 	if err != nil {
-		t.Fatalf("UpdatePR() error = %v", err)
+		t.Fatal(err)
 	}
-	if updated != pr {
-		t.Fatalf("UpdatePR() = %+v, want original PR", updated)
+	var got []string
+	for _, c := range checks {
+		got = append(got, fmt.Sprintf("%s %d %s", c.Name, c.WorkflowID, c.Bucket))
 	}
-}
-
-func TestUpdatePROmitsTitleWhenEmpty(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --method PATCH repos/test/repo/pulls/42 --input -": {wantStdin: `{"body":"marker only"}`},
-	}), nil, "", "test/repo")
-	if _, err := host.UpdatePR(context.Background(), &scm.PR{Number: "42"}, scm.PRContent{Body: "marker only"}); err != nil {
-		t.Fatalf("UpdatePR() error = %v", err)
+	if want := []string{"test 70 pass", "test 50 fail"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("checks = %q, want %q", got, want)
 	}
 }
 
-func TestUpdatePRScopesRESTCallToEnterpriseHost(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --hostname ghe.example.com --method PATCH repos/org/repo/pulls/7 --input -": {wantStdin: `{"body":"b"}`},
-	}), nil, "ghe.example.com", "ghe.example.com/org/repo")
-	if _, err := host.UpdatePR(context.Background(), &scm.PR{Number: "7"}, scm.PRContent{Body: "b"}); err != nil {
-		t.Fatalf("UpdatePR() error = %v", err)
-	}
-}
-
-func TestUpdatePRReportsRESTFailure(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --method PATCH repos/test/repo/pulls/42 --input -": {stderr: "HTTP 403: Resource not accessible", code: 1},
-	}), nil, "", "test/repo")
-	_, err := host.UpdatePR(context.Background(), &scm.PR{Number: "42"}, scm.PRContent{Body: "b"})
-	if err == nil || !strings.Contains(err.Error(), "HTTP 403: Resource not accessible") {
-		t.Fatalf("UpdatePR() error = %v, want the gh stderr in the error", err)
-	}
-}
-
-// UpdatePR shares the same explicit-PR selector boundary as the read methods:
-// when the number is absent it must target the number in the canonical PR URL,
-// never an empty selector that makes gh resolve the cwd branch and edit the
-// wrong PR.
-func TestUpdatePRTargetsKnownPRByURLWhenNumberMissing(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --method PATCH repos/test/repo/pulls/123 --input -": {wantStdin: `{"body":"body","title":"fix: cap body"}`},
-	}), nil, "", "test/repo")
-	if _, err := host.UpdatePR(context.Background(), &scm.PR{URL: "https://github.com/test/repo/pull/123"}, scm.PRContent{
-		Title: "fix: cap body",
-		Body:  "body",
-	}); err != nil {
-		t.Fatalf("UpdatePR() error = %v", err)
-	}
-}
-
-// With no configured repository the PR URL names it; the cwd is never consulted.
-func TestUpdatePRTakesRepositoryFromURLWhenHostHasNone(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh api --method PATCH repos/test/repo/pulls/123 --input -": {wantStdin: `{"body":"body"}`},
-	}), nil, "", "")
-	if _, err := host.UpdatePR(context.Background(), &scm.PR{URL: "https://github.com/test/repo/pull/123"}, scm.PRContent{Body: "body"}); err != nil {
-		t.Fatalf("UpdatePR() error = %v", err)
-	}
-}
-
-// UpdatePR must fail closed exactly like the read methods: with neither a PR
-// identity nor a repository it refuses to shell out rather than letting gh
-// expand {owner}/{repo} from the cwd and edit the inferred PR.
-func TestUpdatePRFailsClosedWithoutIdentity(t *testing.T) {
-	t.Parallel()
-
-	host := New(failIfInvokedCmdFactory(t), nil, "", "test/repo")
-	if _, err := host.UpdatePR(context.Background(), &scm.PR{}, scm.PRContent{Title: "t", Body: "b"}); err == nil {
-		t.Fatal("UpdatePR() with no PR identity: expected error, got nil")
-	}
-
-	noRepo := New(failIfInvokedCmdFactory(t), nil, "", "")
-	if _, err := noRepo.UpdatePR(context.Background(), &scm.PR{Number: "42"}, scm.PRContent{Body: "b"}); err == nil {
-		t.Fatal("UpdatePR() with no repository: expected error, got nil")
-	}
-}
-
-func TestGetChecksFallsBackToStateWhenBucketMissing(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"FAILURE","bucket":""},{"name":"tests","state":"PENDING","bucket":""}]` + "\n",
-		},
-	}), nil, "", "")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
+func TestACommitWithNoCheckHasNone(t *testing.T) {
+	h, _ := newHost(t)
+	checks, err := h.Checks(context.Background(), mainCommit)
 	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(checks) != 2 {
-		t.Fatalf("len(checks) = %d, want 2", len(checks))
+	if checks == nil || len(checks) != 0 {
+		t.Fatalf("checks = %#v, want an empty list", checks)
 	}
-	if checks[0].Name != "build" || checks[0].Bucket != scm.CheckBucketFail {
-		t.Fatalf("checks[0] = %+v, want failing build check", checks[0])
-	}
-	if checks[1].Name != "tests" || checks[1].Bucket != scm.CheckBucketPending {
-		t.Fatalf("checks[1] = %+v, want pending tests check", checks[1])
+	if _, err := h.Checks(context.Background(), fakegh.Commit("not pushed")); err == nil {
+		t.Fatal("a commit GitHub does not have read as one with no checks")
 	}
 }
 
-// recordingCmdFactory captures the argv of every gh invocation into recorded
-// and replies with a fixed successful stdout, so tests can assert exactly which
-// PR selector reached gh instead of matching a whole command string.
-func recordingCmdFactory(stdout string, recorded *[][]string) CmdFactory {
-	return func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		*recorded = append(*recorded, append([]string{name}, args...))
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=TestGitHubHelperProcess", "--", "recorded")
-		cmd.Env = append(os.Environ(),
-			"GITHUB_TEST_HELPER=1",
-			"GITHUB_TEST_STDOUT="+stdout,
-			"GITHUB_TEST_EXIT_CODE=0",
-		)
-		return cmd
+func TestTheWorkflowRunsOfAMergeCommitAreListed(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	commit, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Change(func(f *fakegh.Forge) {
+		f.Runs[commit] = []fakegh.WorkflowRun{
+			{ID: 31, WorkflowID: 3, Name: "Deploy", Title: "feat: add widgets (#1)", Event: "push", Status: "in_progress", StartedAt: "2026-12-01T12:00:00Z"},
+			{ID: 32, WorkflowID: 4, Name: "CI", Title: "feat: add widgets (#1)", Event: "push", Status: "completed", Conclusion: "success", StartedAt: "2026-12-01T12:00:01Z"},
+		}
+	})
+	runs, err := h.WorkflowRuns(context.Background(), commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []scm.WorkflowRun{
+		{ID: 31, WorkflowID: 3, Name: "Deploy", Title: "feat: add widgets (#1)", Event: "push", Status: "in_progress", Bucket: scm.CheckBucketPending, Commit: commit, URL: "https://github.com/octo/widgets/actions/runs/31", StartedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
+		{ID: 32, WorkflowID: 4, Name: "CI", Title: "feat: add widgets (#1)", Event: "push", Status: "completed", Conclusion: "success", Bucket: scm.CheckBucketPass, Commit: commit, URL: "https://github.com/octo/widgets/actions/runs/32", StartedAt: time.Date(2026, 12, 1, 12, 0, 1, 0, time.UTC)},
+	}
+	if !reflect.DeepEqual(runs, want) {
+		t.Fatalf("runs = %+v\nwant %+v", runs, want)
 	}
 }
 
-// failIfInvokedCmdFactory fails the test if gh is invoked at all. It proves that
-// a PR-targeting call fails closed (never shelling out) when the PR identity is
-// unknown, instead of running an argument-less gh that infers the cwd branch.
-func failIfInvokedCmdFactory(t *testing.T) CmdFactory {
+func TestEveryCallNamesTheRepositoryAndRunsWhereItIsTold(t *testing.T) {
+	h, fake := newHost(t)
+	// What would let gh guess another repository or report on its use.
+	t.Setenv("GH_REPO", "other/repo")
+	t.Setenv("GH_HOST", "other.example.com")
+	t.Setenv("GH_TELEMETRY", "1")
+	ctx := context.Background()
+	if err := h.Available(ctx); err != nil {
+		t.Fatal(err)
+	}
+	number := openPR(t, h)
+	if _, _, err := h.OpenPR(ctx, "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Checks(ctx, featureCommit); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Comment(ctx, number, "send back"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Merge(ctx, scm.Approved{Number: number, Head: featureCommit, Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, call := range fake.Calls() {
+		args := strings.Join(call.Args, " ")
+		switch call.Args[0] {
+		case "auth":
+			if args != "auth status --hostname=github.com" {
+				t.Errorf("gh %s", args)
+			}
+		case "api":
+			if !strings.HasPrefix(args, "api --hostname=github.com graphql ") || !strings.Contains(args, " -f owner=octo -f name=widgets ") {
+				t.Errorf("gh %s", args)
+			}
+		default:
+			if !strings.Contains(args, " --repo=octo/widgets") {
+				t.Errorf("gh %s names no repository", args)
+			}
+		}
+		if call.Dir != h.dir && !samePath(t, call.Dir, h.dir) {
+			t.Errorf("gh %s ran in %s, want %s", args, call.Dir, h.dir)
+		}
+		for key, want := range map[string]string{
+			"GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1", "GH_PROMPT_DISABLED": "1",
+			"GIT_CEILING_DIRECTORIES": h.dir, "GH_REPO": "", "GH_HOST": "",
+		} {
+			if call.Env[key] != want {
+				t.Errorf("gh %s ran with %s=%q, want %q", args, key, call.Env[key], want)
+			}
+		}
+	}
+}
+
+func samePath(t *testing.T, a, b string) bool {
 	t.Helper()
-	return func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		t.Fatalf("gh should not be invoked without a known PR identity; got: %s %s", name, strings.Join(args, " "))
-		return nil
-	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && strings.EqualFold(ra, rb)
 }
 
-// The check lookup must target the exact PR the caller already knows.
-//
-// Trigger: GetChecks is called with a PR identified by URL (Number can be
-// empty when the identity was carried as a URL only).
-// Masking condition: gh runs from a directory whose checked-out branch is not
-// the PR's branch, for example the default branch (main).
-// Symptom: appending an empty pr.Number produced an argument-less
-// `gh pr checks --repo <slug>`, so gh fell back to resolving the cwd branch
-// (main) and reported "no pull requests found for branch main" even though the
-// feature PR's exact-head checks are green.
-//
-// The fix passes the canonical PR URL as the explicit selector when the number
-// is absent, so the target is always the known PR, never an inferred branch.
-func TestGetChecksTargetsKnownPRByURLWhenNumberMissing(t *testing.T) {
-	t.Parallel()
-
-	var recorded [][]string
-	host := New(recordingCmdFactory("[]\n", &recorded), nil, "", "test/repo")
-
-	prURL := "https://github.com/test/repo/pull/123"
-	if _, err := host.GetChecks(context.Background(), &scm.PR{URL: prURL}); err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(recorded) != 1 {
-		t.Fatalf("expected exactly one gh invocation, got %d: %v", len(recorded), recorded)
-	}
-	got := recorded[0]
-	// argv is: gh pr checks <selector> --repo ...
-	if len(got) < 4 || got[1] != "pr" || got[2] != "checks" {
-		t.Fatalf("unexpected argv: %v", got)
-	}
-	selector := got[3]
-	if selector != prURL {
-		t.Fatalf("check selector = %q, want the known PR URL %q (empty selector makes gh resolve the cwd branch)", selector, prURL)
-	}
-}
-
-// Compare with the proven explicit-PR invocation: when the number is known it is
-// passed verbatim as the selector, exactly as before.
-func TestGetChecksTargetsKnownPRByNumber(t *testing.T) {
-	t.Parallel()
-
-	var recorded [][]string
-	host := New(recordingCmdFactory("[]\n", &recorded), nil, "", "test/repo")
-
-	if _, err := host.GetChecks(context.Background(), &scm.PR{Number: "123", URL: "https://github.com/test/repo/pull/123"}); err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(recorded) != 1 || len(recorded[0]) < 4 {
-		t.Fatalf("unexpected invocations: %v", recorded)
-	}
-	if selector := recorded[0][3]; selector != "123" {
-		t.Fatalf("check selector = %q, want %q", selector, "123")
-	}
-}
-
-// Missing/invalid PR identity must stop safely rather than checking main or some
-// other PR: with neither number nor URL, the PR-targeting reads refuse to shell
-// out at all.
-func TestPRTargetingReadsFailClosedWithoutIdentity(t *testing.T) {
-	t.Parallel()
-
-	host := New(failIfInvokedCmdFactory(t), nil, "", "test/repo")
-	pr := &scm.PR{}
-
-	if _, err := host.GetChecks(context.Background(), pr); err == nil {
-		t.Fatal("GetChecks() with no PR identity: expected error, got nil")
-	}
-	if _, err := host.GetPRState(context.Background(), pr); err == nil {
-		t.Fatal("GetPRState() with no PR identity: expected error, got nil")
-	}
-	if _, err := host.GetMergeableState(context.Background(), pr); err == nil {
-		t.Fatal("GetMergeableState() with no PR identity: expected error, got nil")
-	}
-}
-
-// GetPRState and GetMergeableState share the same selector boundary as
-// GetChecks, so a URL-only PR must target the URL there too.
-func TestPRStateAndMergeableTargetKnownPRByURL(t *testing.T) {
-	t.Parallel()
-
-	prURL := "https://github.com/test/repo/pull/123"
-
-	var stateArgs [][]string
-	stateHost := New(recordingCmdFactory("OPEN\n", &stateArgs), nil, "", "test/repo")
-	if _, err := stateHost.GetPRState(context.Background(), &scm.PR{URL: prURL}); err != nil {
-		t.Fatalf("GetPRState() error = %v", err)
-	}
-	if len(stateArgs) != 1 || len(stateArgs[0]) < 4 || stateArgs[0][3] != prURL {
-		t.Fatalf("GetPRState selector = %v, want %q at argv[3]", stateArgs, prURL)
-	}
-
-	var mergeArgs [][]string
-	mergeHost := New(recordingCmdFactory("MERGEABLE\n", &mergeArgs), nil, "", "test/repo")
-	if _, err := mergeHost.GetMergeableState(context.Background(), &scm.PR{URL: prURL}); err != nil {
-		t.Fatalf("GetMergeableState() error = %v", err)
-	}
-	if len(mergeArgs) != 1 || len(mergeArgs[0]) < 4 || mergeArgs[0][3] != prURL {
-		t.Fatalf("GetMergeableState selector = %v, want %q at argv[3]", mergeArgs, prURL)
-	}
-}
-
-// A conflict-free PR behind a base that requires up-to-date branches reads
-// mergeable MERGEABLE, so only mergeStateStatus says GitHub will refuse it.
-func TestGetMergeableStateReadsMergeStateStatusBehind(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		out  string
-		want scm.MergeableState
-	}{
-		{"MERGEABLE BEHIND\n", scm.MergeableBehind},
-		{"MERGEABLE CLEAN\n", scm.MergeableOK},
-		{"MERGEABLE BLOCKED\n", scm.MergeableOK},
-		{"MERGEABLE\n", scm.MergeableOK},
-		{"CONFLICTING DIRTY\n", scm.MergeableConflict},
-		{"CONFLICTING BEHIND\n", scm.MergeableConflict},
-		{"UNKNOWN UNKNOWN\n", scm.MergeablePending},
-		{"UNKNOWN BEHIND\n", scm.MergeablePending},
-		{"\n", scm.MergeablePending},
+func TestNewRefusesWhatIsNotOneRepository(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range [][2]string{
+		{"github.com", "octo"},
+		{"github.com", "octo/widgets/extra"},
+		{"github.com", "../widgets"},
+		{"github.com", "octo/.."},
+		{"github.com", "-R/widgets"},
+		{"github.com", "octo/wid gets"},
+		{"github.com", ""},
+		{"github.com/octo", "octo/widgets"},
+		{"GitHub.com", "octo/widgets"},
+		{"", "octo/widgets"},
+		{"github.com:443", "octo/widgets"},
 	} {
-		var args [][]string
-		host := New(recordingCmdFactory(tc.out, &args), nil, "", "test/repo")
-		got, err := host.GetMergeableState(context.Background(), &scm.PR{Number: "7"})
-		if err != nil {
-			t.Fatalf("GetMergeableState(%q) error = %v", tc.out, err)
-		}
-		if got != tc.want {
-			t.Errorf("GetMergeableState(%q) = %q, want %q", tc.out, got, tc.want)
-		}
-		if joined := strings.Join(args[0], " "); !strings.Contains(joined, "--json mergeable,mergeStateStatus") {
-			t.Fatalf("GetMergeableState args = %q, want mergeStateStatus requested", joined)
+		if _, err := New(tc[0], tc[1], dir); err == nil {
+			t.Errorf("New(%q, %q) was not refused", tc[0], tc[1])
 		}
 	}
+	if _, err := New("github.com", repo, "relative"); err == nil {
+		t.Error("a relative folder was taken")
+	}
 }
 
-func TestGetChecksParsesCompletedAt(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"FAILURE","bucket":"fail","completedAt":"2026-04-24T04:15:00Z"},{"name":"tests","state":"SUCCESS","bucket":"pass","completedAt":"not-a-time"}]` + "\n",
-		},
-	}), nil, "", "")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
+func TestAnEnterpriseHostIsNamedInEveryCall(t *testing.T) {
+	fake := fakegh.Install(t, "ghe.example.com", repo)
+	fake.Change(func(f *fakegh.Forge) {
+		f.Push("main", mainCommit)
+		f.Push("feature", featureCommit)
+	})
+	h, err := New("ghe.example.com", repo, t.TempDir())
 	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(checks) != 2 {
-		t.Fatalf("len(checks) = %d, want 2", len(checks))
-	}
-
-	wantCompletedAt := time.Date(2026, 4, 24, 4, 15, 0, 0, time.UTC)
-	if !checks[0].CompletedAt.Equal(wantCompletedAt) {
-		t.Fatalf("checks[0].CompletedAt = %v, want %v", checks[0].CompletedAt, wantCompletedAt)
-	}
-	if !checks[1].CompletedAt.IsZero() {
-		t.Fatalf("checks[1].CompletedAt = %v, want zero time for invalid timestamp", checks[1].CompletedAt)
-	}
-}
-
-func TestGetChecksParsesStateAndLink(t *testing.T) {
-	t.Parallel()
-
-	const link = "https://github.com/test/repo/actions/runs/900/job/901"
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"cancelled","bucket":"cancel","link":"` + link + `"}]` + "\n",
-		},
-	}), nil, "", "")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
+	number := openPR(t, h)
+	pr, err := h.PR(context.Background(), number)
 	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(checks) != 1 {
-		t.Fatalf("len(checks) = %d, want 1", len(checks))
+	if pr.URL != "https://ghe.example.com/octo/widgets/pull/1" {
+		t.Fatalf("url = %s", pr.URL)
 	}
-	// The state is what tells a cancelled check apart from a failed one, and the
-	// link is what identifies the job behind the check. Both are normalized: the
-	// state upper-cased so callers can compare it, the link trimmed.
-	if checks[0].State != "CANCELLED" {
-		t.Fatalf("checks[0].State = %q, want CANCELLED", checks[0].State)
-	}
-	if checks[0].Link != link {
-		t.Fatalf("checks[0].Link = %q, want %q", checks[0].Link, link)
+	call, _ := fake.Last("pr", "create")
+	if call.Args[2] != "--repo=ghe.example.com/octo/widgets" {
+		t.Fatalf("gh got %q", call.Args)
 	}
 }
 
-func TestFindPRFiltersByBaseBranch(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr list --head feature/refactor --base release/1.0 --state open --json number,url,baseRefName": {
-			stdout: `[{"number":42,"url":"https://github.example.com/org/repo/pull/42","baseRefName":"release/1.0"}]` + "\n",
-		},
-	}), nil, "", "")
-
-	pr, err := host.FindPR(context.Background(), "feature/refactor", "release/1.0")
+func TestAnErrorQuotesGitHubWithoutHomeFoldersOrCredentials(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	home, err := os.UserHomeDir()
 	if err != nil {
-		t.Fatalf("FindPR() error = %v", err)
+		t.Fatal(err)
 	}
-	if pr == nil {
-		t.Fatal("FindPR() = nil, want PR")
-	}
-	if pr.Number != "42" {
-		t.Fatalf("FindPR() number = %q, want %q", pr.Number, "42")
-	}
-	if pr.URL != "https://github.example.com/org/repo/pull/42" {
-		t.Fatalf("FindPR() URL = %q, want matching base PR", pr.URL)
-	}
-}
-
-func TestFindPRReturnsCLIError(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr list --head feature/refactor --base main --state open --json number,url,baseRefName": {
-			stderr: "api unavailable\n",
-			code:   1,
-		},
-	}), nil, "", "")
-
-	pr, err := host.FindPR(context.Background(), "feature/refactor", "main")
+	secret := filepath.Join(home, "private", "notes.txt")
+	fake.Change(func(f *fakegh.Forge) {
+		f.Fail = map[string]string{"pr comment": "could not post: " + secret + " via https://x-access-token:ghs_SECRET@github.com/octo/widgets.git"}
+	})
+	err = h.Comment(context.Background(), number, "hi")
 	if err == nil {
-		t.Fatal("FindPR() error = nil, want CLI error")
+		t.Fatal("the failure was not reported")
 	}
-	if !strings.Contains(err.Error(), "gh pr list") {
-		t.Fatalf("FindPR() error = %v, want gh pr list context", err)
+	if text := err.Error(); !strings.Contains(text, "could not post") || strings.Contains(text, home) || strings.Contains(text, "ghs_SECRET") {
+		t.Fatalf("err = %s", text)
 	}
-	if pr != nil {
-		t.Fatalf("FindPR() PR = %+v, want nil", pr)
-	}
-}
-
-func TestFindPRRejectsURLForDifferentRepository(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr list --head feature/refactor --base main --repo parent/repo --state open --json number,url,baseRefName": {
-			stdout: `[{"number":42,"url":"https://github.com/other/repo/pull/42","baseRefName":"main"}]` + "\n",
-		},
-	}), nil, "github.com", "parent/repo")
-
-	pr, err := host.FindPR(context.Background(), "feature/refactor", "main")
-	if err == nil {
-		t.Fatal("FindPR() error = nil, want repository mismatch error")
-	}
-	if !strings.Contains(err.Error(), "parse gh pr list") {
-		t.Fatalf("FindPR() error = %v, want parse context", err)
-	}
-	if pr != nil {
-		t.Fatalf("FindPR() PR = %+v, want nil", pr)
+	var ghErr *Error
+	if !errors.As(err, &ghErr) || ghErr.What != "pr comment" {
+		t.Fatalf("err %v is not an *Error of pr comment", err)
 	}
 }
 
-func TestFindPRReturnsJSONError(t *testing.T) {
-	t.Parallel()
+func TestGhIsStoppedWithTheCallerAndAfterItsLimit(t *testing.T) {
+	h, fake := newHost(t)
+	fake.Hang()
 
-	const findPRListCommand = "gh pr list --head feature/refactor --base main --state open --json number,url,baseRefName"
-	valid := `{"number":42,"url":"https://github.example.com/org/repo/pull/42","baseRefName":"main"}`
-	for _, output := range []string{
-		"[{\n",
-		"null\n",
-		"[{}]\n",
-		"[" + valid + ",{}]\n",
-		`[{"number":42,"url":"https://github.example.com/org/repo/pull/43","baseRefName":"main"}]` + "\n",
-		`[{"number":-1,"url":"https://github.example.com/org/repo/pull/-1","baseRefName":"main"}]` + "\n",
-		`[{"number":0,"url":"https://github.example.com/org/repo/pull/42","baseRefName":"main"}]` + "\n",
-		`[{"number":42,"url":"42","baseRefName":"main"}]` + "\n",
-		`[{"number":42,"url":"https://github.example.com/org/repo/pull/42?view=files","baseRefName":"main"}]` + "\n",
-		`[{"number":42,"url":"https://github.example.com/org/repo/pull/42#discussion","baseRefName":"main"}]` + "\n",
-		`[{"number":42,"url":"https://github.example.com/org/repo/pull/%34%32","baseRefName":"main"}]` + "\n",
-	} {
-		host := New(githubTestCmdFactory(map[string]githubTestResponse{
-			findPRListCommand: {
-				stdout: output,
-			},
-		}), nil, "", "")
-
-		pr, err := host.FindPR(context.Background(), "feature/refactor", "main")
-		if err == nil {
-			t.Fatal("FindPR() error = nil, want JSON error")
-		}
-		if !strings.Contains(err.Error(), "parse gh pr list") {
-			t.Fatalf("FindPR() error = %v, want parse context", err)
-		}
-		if pr != nil {
-			t.Fatalf("FindPR() PR = %+v, want nil", pr)
-		}
-	}
-}
-
-func TestAvailableScopesAuthToConfiguredHost(t *testing.T) {
-	t.Parallel()
-
-	// With a known host, the auth check must be scoped via --hostname so a
-	// stale credential on some other configured gh host (e.g. github.com vs
-	// a GHE instance) cannot make this repo look unauthenticated. The
-	// unscoped form is treated as a failure here to prove the scoped form
-	// is the one actually invoked.
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh auth status --hostname ghe.example.com": {},
-		"gh auth status": {stderr: "github.com: token invalid\n", code: 1},
-	}), func() bool { return true }, "ghe.example.com", "")
-
-	if err := host.Available(context.Background()); err != nil {
-		t.Fatalf("Available() error = %v, want nil (scoped auth should pass)", err)
-	}
-}
-
-func TestAvailableFallsBackToUnscopedAuthWhenHostUnknown(t *testing.T) {
-	t.Parallel()
-
-	// No host -> behave as before: a bare `gh auth status`.
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh auth status": {},
-	}), func() bool { return true }, "", "")
-
-	if err := host.Available(context.Background()); err != nil {
-		t.Fatalf("Available() error = %v, want nil", err)
-	}
-}
-
-func TestAvailableReportsDeadlineExceededInsteadOfAuthFailure(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
+	start := time.Now()
+	err := h.Available(ctx)
+	if err == nil || !strings.Contains(err.Error(), "was stopped") {
+		t.Fatalf("err = %v", err)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("stopping gh took %s", took)
+	}
 
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh auth status": {},
-	}), func() bool { return true }, "", "")
-
-	err := host.Available(ctx)
-	if err == nil {
-		t.Fatal("Available() error = nil, want timeout error")
+	h.limit = 300 * time.Millisecond
+	start = time.Now()
+	err = h.Available(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "ran longer than") {
+		t.Fatalf("err = %v", err)
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Available() error = %v, want context.DeadlineExceeded", err)
-	}
-	if !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("Available() error = %v, want timed out message", err)
-	}
-	if strings.Contains(err.Error(), "not authenticated") {
-		t.Fatalf("Available() error = %v, must not report auth failure on timeout", err)
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("stopping gh took %s", took)
 	}
 }
 
-func TestAvailableReportsCancellationInsteadOfAuthFailure(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh auth status": {},
-	}), func() bool { return true }, "", "")
-
-	err := host.Available(ctx)
-	if err == nil {
-		t.Fatal("Available() error = nil, want timeout error")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("Available() error = %v, want context.Canceled", err)
-	}
-	if !strings.Contains(err.Error(), "interrupted") {
-		t.Fatalf("Available() error = %v, want interrupted message", err)
-	}
-	if strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("Available() error = %v, must not report timeout on cancellation", err)
-	}
-	if strings.Contains(err.Error(), "not authenticated") {
-		t.Fatalf("Available() error = %v, must not report auth failure on cancellation", err)
-	}
-}
-
-func TestAvailableReportsMissingBinaryInsteadOfAuthFailure(t *testing.T) {
-	t.Parallel()
-
-	host := New(func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "alamino-missing-gh-binary")
-	}, func() bool { return true }, "", "")
-
-	err := host.Available(context.Background())
-	if err == nil {
-		t.Fatal("Available() error = nil, want missing-binary error")
-	}
-	if !errors.Is(err, exec.ErrNotFound) {
-		t.Fatalf("Available() error = %v, want exec.ErrNotFound", err)
-	}
-	if !strings.Contains(err.Error(), "not on PATH") {
-		t.Fatalf("Available() error = %v, want not on PATH message", err)
-	}
-	if strings.Contains(err.Error(), "not authenticated") {
-		t.Fatalf("Available() error = %v, must not report auth failure when gh is missing", err)
-	}
-}
-
-func TestAvailableReportsCommandFactoryMissingBinaryInsteadOfAuthFailure(t *testing.T) {
-	t.Parallel()
-
-	host := New(func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=TestGitHubHelperProcess", "--")
-		cmd.Env = append(os.Environ(), "GITHUB_TEST_HELPER=1")
-		cmd.Err = &exec.Error{Name: name, Err: fs.ErrNotExist}
-		return cmd
-	}, func() bool { return true }, "", "")
-
-	err := host.Available(context.Background())
-	if err == nil {
-		t.Fatal("Available() error = nil, want missing-binary error")
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Available() error = %v, want fs.ErrNotExist", err)
-	}
-	if !strings.Contains(err.Error(), "not on PATH") {
-		t.Fatalf("Available() error = %v, want not on PATH message", err)
-	}
-	if strings.Contains(err.Error(), "not authenticated") {
-		t.Fatalf("Available() error = %v, must not report auth failure when command factory marks gh missing", err)
-	}
-}
-
-func TestAvailableWrapsAuthFailureWithStderr(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh auth status": {stderr: "github.com\n  X Failed to log in\n", code: 1},
-	}), func() bool { return true }, "", "")
-
-	err := host.Available(context.Background())
-	if err == nil {
-		t.Fatal("Available() error = nil, want auth failure")
-	}
-	if !strings.Contains(err.Error(), "not authenticated") {
-		t.Fatalf("Available() error = %v, want not authenticated", err)
-	}
-	if !strings.Contains(err.Error(), "Failed to log in") {
-		t.Fatalf("Available() error = %v, want stderr detail", err)
-	}
-}
-
-type githubTestResponse struct {
-	stdout    string
-	stderr    string
-	wantStdin string
-	code      int
-}
-
-func githubTestCmdFactory(responses map[string]githubTestResponse) CmdFactory {
-	return func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		key := strings.TrimSpace(name + " " + strings.Join(args, " "))
-		response, ok := responses[key]
-		if !ok && strings.HasPrefix(key, "gh api ") && strings.Contains(key, " graphql ") {
-			for candidate, prResponse := range responses {
-				if strings.Contains(candidate, "gh pr checks ") {
-					response = normalizedChecksResponse(prResponse)
-					ok = true
-					break
-				}
-			}
-		}
-		if !ok {
-			response = githubTestResponse{stderr: "unexpected command: " + key, code: 1}
-		}
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=TestGitHubHelperProcess", "--", key)
-		cmd.Env = append(os.Environ(),
-			"GITHUB_TEST_HELPER=1",
-			"GITHUB_TEST_STDOUT="+response.stdout,
-			"GITHUB_TEST_STDERR="+response.stderr,
-			"GITHUB_TEST_WANT_STDIN="+response.wantStdin,
-			fmt.Sprintf("GITHUB_TEST_EXIT_CODE=%d", response.code),
-		)
-		return cmd
-	}
-}
-
-func githubCommitChecksCommand(host, repo, headSHA string) string {
-	parts := strings.Split(repo, "/")
-	args := []string{"gh", "api"}
-	if host != "" {
-		args = append(args, "--hostname", host)
-	}
-	args = append(args, "graphql", "-f", "query="+commitChecksQuery,
-		"-F", "owner="+parts[0], "-F", "name="+parts[1], "-F", "oid="+headSHA)
-	return strings.Join(args, " ")
-}
-
-func githubCommitChecksResponse(nodes string) string {
-	response := map[string]any{
-		"data": map[string]any{
-			"repository": map[string]any{
-				"object": map[string]any{
-					"statusCheckRollup": map[string]any{
-						"contexts": map[string]any{
-							"nodes":    json.RawMessage(nodes),
-							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
-						},
-					},
-				},
-			},
-		},
-	}
-	encoded, err := json.Marshal(response)
+func TestWithoutGhTheHostSaysSo(t *testing.T) {
+	h, err := New("github.com", repo, t.TempDir())
 	if err != nil {
-		return nodes
+		t.Fatal(err)
 	}
-	return string(encoded) + "\n"
+	t.Setenv("PATH", t.TempDir())
+	if err := h.Available(context.Background()); err == nil || !strings.Contains(err.Error(), "gh is not installed") {
+		t.Fatalf("err = %v", err)
+	}
 }
 
-func normalizedChecksResponse(response githubTestResponse) githubTestResponse {
-	if response.code != 0 && strings.Contains(response.stderr, "no checks reported") {
-		return githubTestResponse{stdout: githubCommitChecksResponse("[]")}
+func TestOutputPastTheLimitIsRefused(t *testing.T) {
+	c := &capped{limit: 4}
+	if n, err := c.Write([]byte("abcdef")); err == nil || n != 0 || !c.over || c.String() != "abcd" {
+		t.Fatalf("wrote %d, err %v, kept %q", n, err, c.String())
 	}
-	if response.code != 0 {
-		return response
+	quiet := &capped{limit: 4, quiet: true}
+	if n, err := quiet.Write([]byte("abcdef")); err != nil || n != 6 || quiet.String() != "abcd" {
+		t.Fatalf("wrote %d, err %v, kept %q", n, err, quiet.String())
 	}
-	var raw []struct {
-		Name        string `json:"name"`
-		State       string `json:"state"`
-		Bucket      string `json:"bucket"`
-		CompletedAt string `json:"completedAt"`
-		Link        string `json:"link"`
-	}
-	if err := json.Unmarshal([]byte(response.stdout), &raw); err != nil {
-		return githubTestResponse{stdout: response.stdout}
-	}
-	nodes := make([]map[string]string, 0, len(raw))
-	for _, check := range raw {
-		status := "COMPLETED"
-		conclusion := check.State
-		if check.Bucket == "pending" {
-			status = "IN_PROGRESS"
-			conclusion = ""
-		}
-		nodes = append(nodes, map[string]string{
-			"__typename": "CheckRun", "name": check.Name, "status": status,
-			"conclusion": conclusion, "completedAt": check.CompletedAt, "detailsUrl": check.Link,
-		})
-	}
-	encoded, err := json.Marshal(nodes)
-	if err != nil {
-		return githubTestResponse{stdout: response.stdout}
-	}
-	return githubTestResponse{stdout: githubCommitChecksResponse(string(encoded))}
 }
 
-func TestGitHubHelperProcess(t *testing.T) {
-	if os.Getenv("GITHUB_TEST_HELPER") != "1" {
-		return
+func TestDecodeIsStrict(t *testing.T) {
+	var v struct {
+		A int `json:"a"`
 	}
-
-	if want := os.Getenv("GITHUB_TEST_WANT_STDIN"); want != "" {
-		got, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "read stdin: %v", err)
-			os.Exit(1)
-		}
-		if string(got) != want {
-			fmt.Fprintf(os.Stderr, "stdin = %q, want %q", string(got), want)
-			os.Exit(1)
+	for _, out := range []string{`{"a":1,"b":2}`, `{"a":"1"}`, `{"a":1} {"a":2}`, `{"a":1`, ``} {
+		if err := decode([]byte(out), &v); err == nil {
+			t.Errorf("decode(%q) took it", out)
 		}
 	}
-	if _, err := fmt.Fprint(os.Stdout, os.Getenv("GITHUB_TEST_STDOUT")); err != nil {
-		os.Exit(1)
-	}
-	if _, err := fmt.Fprint(os.Stderr, os.Getenv("GITHUB_TEST_STDERR")); err != nil {
-		os.Exit(1)
-	}
-	if code := os.Getenv("GITHUB_TEST_EXIT_CODE"); code != "" && code != "0" {
-		os.Exit(1)
-	}
-	os.Exit(0)
-}
-
-func TestGetPRContentRequiresExplicitStrings(t *testing.T) {
-	t.Parallel()
-	for _, payload := range []string{`{}`, `null`, `{"title":"Author"}`, `{"body":"Author text"}`, `{"title":"Author","body":null}`, `{"title":null,"body":"Author text"}`, `{"title":"Author","body":42}`, `{"title":false,"body":"text"}`, `[]`, `{"title":`} {
-		t.Run(payload, func(t *testing.T) {
-			host := New(githubTestCmdFactory(map[string]githubTestResponse{
-				"gh pr view 42 --repo test/repo --json title,body": {stdout: payload},
-			}), nil, "", "test/repo")
-			got, err := host.GetPRContent(context.Background(), &scm.PR{Number: "42"})
-			if err == nil || got != (scm.PRContent{}) {
-				t.Fatalf("invalid response accepted: %+v, %v", got, err)
-			}
-		})
-	}
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr view 42 --repo test/repo --json title,body": {stdout: `{"title":"Author title","body":""}`},
-	}), nil, "", "test/repo")
-	got, err := host.GetPRContent(context.Background(), &scm.PR{Number: "42"})
-	if err != nil || got.Title != "Author title" || got.Body != "" {
-		t.Fatalf("explicit empty body rejected: %+v, %v", got, err)
+	if err := decode([]byte("{\"a\":1}\n"), &v); err != nil || v.A != 1 {
+		t.Fatalf("decode of one value: %v", err)
 	}
 }
 
-func TestFindPRIgnoresStderrNoticeOnSuccess(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr list --head feature/refactor --base main --state open --json number,url,baseRefName": {
-			stdout: `[{"number":42,"url":"https://github.example.com/org/repo/pull/42","baseRefName":"main"}]` + "\n",
-			stderr: "wrapper: using cached credentials\n",
-		},
-	}), nil, "", "")
-
-	pr, err := host.FindPR(context.Background(), "feature/refactor", "main")
-	if err != nil {
-		t.Fatalf("FindPR() error = %v", err)
+func TestCheckBranch(t *testing.T) {
+	for _, name := range []string{"main", "feature/x", "revamp/phase-3-scm", "a.b", "v1_2"} {
+		if err := checkBranch(name); err != nil {
+			t.Errorf("checkBranch(%q) = %v", name, err)
+		}
 	}
-	if pr == nil || pr.Number != "42" {
-		t.Fatalf("FindPR() PR = %+v, want #42", pr)
-	}
-}
-
-func TestCreatePRIgnoresStderrNoticeOnSuccess(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr create --head feature/notice --base main --repo test/repo --title fix: notice --body-file -": {
-			stdout:    "https://github.com/test/repo/pull/42\n",
-			stderr:    "wrapper: using cached credentials\n",
-			wantStdin: "body",
-		},
-	}), nil, "", "test/repo")
-
-	pr, err := host.CreatePR(context.Background(), "feature/notice", "main", scm.PRContent{Title: "fix: notice", Body: "body"})
-	if err != nil {
-		t.Fatalf("CreatePR() error = %v", err)
-	}
-	if pr == nil || pr.URL != "https://github.com/test/repo/pull/42" || pr.Number != "42" {
-		t.Fatalf("CreatePR() PR = %+v, want the bare PR URL and #42", pr)
-	}
-}
-
-func TestGetChecksIgnoresStderrNoticeOnSuccess(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stdout: `[{"name":"build","state":"SUCCESS","bucket":"pass"}]` + "\n",
-			stderr: "wrapper: using cached credentials\n",
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 1 || checks[0].Name != "build" {
-		t.Fatalf("checks = %+v, want single build check", checks)
-	}
-}
-
-func TestGetChecksTreatsNoChecksReportedOnStderrAsEmpty(t *testing.T) {
-	t.Parallel()
-
-	host := New(githubTestCmdFactory(map[string]githubTestResponse{
-		"gh pr checks 123 --repo test/repo --json name,state,bucket,completedAt,link": {
-			stderr: "no checks reported on the 'feature' branch\n",
-			code:   1,
-		},
-	}), nil, "", "test/repo")
-
-	checks, err := host.GetChecks(context.Background(), &scm.PR{Number: "123"})
-	if err != nil {
-		t.Fatalf("GetChecks() error = %v", err)
-	}
-	if len(checks) != 0 {
-		t.Fatalf("checks = %+v, want none", checks)
-	}
-}
-
-func TestStdoutOnlyFailureDetail(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		stdout string
-		stderr string
-		want   string
-	}{
-		{name: "stderr only", stderr: "  stderr failure \n", want: "stderr failure"},
-		{name: "stdout only", stdout: "\n stdout failure  \n", want: "stdout failure"},
-		{name: "both prefers stderr", stdout: "stdout noise\n", stderr: "stderr failure\n", want: "stderr failure"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			cmd := githubTestCmdFactory(map[string]githubTestResponse{
-				"gh probe": {stdout: tt.stdout, stderr: tt.stderr, code: 1},
-			})(context.Background(), "gh", "probe")
-			_, detail, err := stdoutOnly(cmd)
-			if err == nil {
-				t.Fatal("stdoutOnly() error = nil, want the exit error")
-			}
-			if detail != tt.want {
-				t.Fatalf("detail = %q, want %q", detail, tt.want)
-			}
-		})
+	for _, name := range []string{"", "@", "-x", "/x", "x/", "x.", "a..b", "a//b", "a@{1}", "a b", "a:b", "a~1", "a^", "a?", "a*", "a[", `a\b`, "a\tb", ".x", "a/.x", "x.lock", "a/x.lock/b"} {
+		if err := checkBranch(name); err == nil {
+			t.Errorf("checkBranch(%q) took it", name)
+		}
 	}
 }

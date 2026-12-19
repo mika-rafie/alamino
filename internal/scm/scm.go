@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/shellenv"
-	"github.com/mika-rafie/alamino/internal/winproc"
 	"gopkg.in/yaml.v3"
 )
 
@@ -169,45 +168,4 @@ func ghConfigPath() string {
 		return ""
 	}
 	return filepath.Join(home, ".config", "gh", "hosts.yml")
-}
-
-// CLIName returns the name of the provider's command-line client, or "" when
-// the provider has none.
-func (p Provider) CLIName() string {
-	if p == ProviderGitHub {
-		return "gh"
-	}
-	return ""
-}
-
-// AuthCheckCommand returns the command that exits zero when the provider's
-// CLI is authenticated, or nil when the provider has no CLI.
-func (p Provider) AuthCheckCommand() []string {
-	if p == ProviderGitHub {
-		return []string{"gh", "auth", "status"}
-	}
-	return nil
-}
-
-// CLIAvailable reports whether the provider's CLI is resolvable on PATH.
-func CLIAvailable(provider Provider) bool {
-	name := provider.CLIName()
-	if name == "" {
-		return false
-	}
-	_, err := exec.LookPath(name)
-	return err == nil
-}
-
-// AuthConfigured reports whether the provider's CLI is authenticated, by
-// running its auth check command in workDir.
-func AuthConfigured(ctx context.Context, provider Provider, workDir string) bool {
-	args := provider.AuthCheckCommand()
-	if len(args) == 0 {
-		return false
-	}
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	cmd.Dir = workDir
-	winproc.Harden(cmd)
-	return cmd.Run() == nil
 }

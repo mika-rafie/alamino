@@ -1,4 +1,11 @@
-// Package github implements scm.Host backed by the gh CLI.
+// Package github is the repository of a project on GitHub, reached through
+// gh with the person's own login.
+//
+// A Host is bound to one repository when it is made, and no method takes a
+// repository: every gh command it runs names that one with --repo or
+// --hostname and the owner and name, so gh never guesses one from its
+// folder. Every value from outside reaches gh as one argument or on standard
+// input, and gh runs with no shell.
 package github
 
 import (
@@ -7,1073 +14,225 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net/url"
+	"io"
+	"os"
 	"os/exec"
-	"strconv"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/safepath"
+	"github.com/mika-rafie/alamino/internal/safeurl"
 	"github.com/mika-rafie/alamino/internal/scm"
+	"github.com/mika-rafie/alamino/internal/shellenv"
 )
 
-// CmdFactory builds an exec.Cmd in the caller's workdir with the caller's env.
-type CmdFactory func(ctx context.Context, name string, args ...string) *exec.Cmd
+const (
+	// callLimit is how long one gh command may run before it is stopped.
+	callLimit = 2 * time.Minute
+	// outputLimit is the most a gh command may print. A pull request with
+	// its body and 3000 files fits many times over.
+	outputLimit = 16 << 20
+	// detailLimit is how much of what gh printed on its standard error an
+	// error quotes.
+	detailLimit = 2000
+)
 
-// Host talks to GitHub through the gh CLI.
+// Host is one repository on GitHub.
 type Host struct {
-	cmd          CmdFactory
-	cliAvailable func() bool
-	host         string // repo's GitHub hostname; scopes the auth check
-	repo         string // "owner/name" slug for --repo; empty when unknown
+	host  string
+	owner string
+	name  string
+	dir   string
+	limit time.Duration
 }
 
-// New builds a Host. cliAvailable reports whether the gh binary is
-// resolvable on the caller's PATH (possibly overridden by env). host is the
-// repo's GitHub hostname; when set the availability check is scoped to it via
-// --hostname so a stale credential for an unrelated configured gh host cannot
-// make this repo look unauthenticated. repo is the "owner/name" slug; when set
-// it is passed via --repo to every PR/run command so they resolve the right
-// repository regardless of the process working directory. A caller whose
-// working directory is not a checkout of the repository gives gh nothing to
-// infer the repo (or branch) from, so without this every such command fails.
-// host is optional; empty reproduces the legacy unscoped auth-check behavior.
-func New(cmd CmdFactory, cliAvailable func() bool, host, repo string) *Host {
-	return &Host{
-		cmd:          cmd,
-		cliAvailable: cliAvailable,
-		host:         strings.TrimSpace(host),
-		repo:         strings.TrimSpace(repo),
+var _ scm.Host = (*Host)(nil)
+
+var (
+	hostPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+	ownerPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$`)
+	namePattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+)
+
+// New returns the repository repo, given as owner/name, on the GitHub host
+// host, as a project records them. gh runs in dir, which must be a folder of
+// the app's own and never a checkout: gh looks at the git repository of the
+// folder it runs in for some commands, and the person's checkout is only
+// read.
+func New(host, repo, dir string) (*Host, error) {
+	if !hostPattern.MatchString(host) {
+		return nil, fmt.Errorf("%q is not the name of a GitHub host", host)
 	}
-}
-
-// RepoSlug extracts the "owner/name" identifier from a GitHub remote or PR
-// URL. Longer paths such as PR links are reduced to their leading two segments.
-func RepoSlug(remoteURL string) string {
-	parts := strings.Split(scm.RepoPath(remoteURL), "/")
-	if len(parts) < 2 {
-		return ""
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !ownerPattern.MatchString(owner) || !namePattern.MatchString(name) || name == "." || name == ".." {
+		return nil, fmt.Errorf("%q is not a repository on GitHub, given as owner/name", repo)
 	}
-	return parts[0] + "/" + parts[1]
-}
-
-// HostPrefixedSlug returns "host/owner/name" for GitHub Enterprise Server
-// instances and plain "owner/name" for github.com. This is the format that
-// the gh CLI's --repo flag requires for GHE.
-func HostPrefixedSlug(remoteURL string) string {
-	return HostPrefixedSlugForHost(remoteURL, scm.ExtractHost(remoteURL))
-}
-
-// HostPrefixedSlugForHost is HostPrefixedSlug using an already-resolved host.
-// This lets callers honor SSH HostName aliases without rewriting the remote.
-func HostPrefixedSlugForHost(remoteURL, host string) string {
-	slug := RepoSlug(remoteURL)
-	if slug == "" {
-		return ""
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("gh needs a folder given by its full path to run in, not %q", dir)
 	}
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || strings.EqualFold(host, "github.com") {
-		return slug
+	return &Host{host: host, owner: owner, name: name, dir: dir, limit: callLimit}, nil
+}
+
+// Repo returns the repository as owner/name.
+func (h *Host) Repo() string { return h.owner + "/" + h.name }
+
+// repoFlag names the repository to a gh command that is not gh api: owner/name
+// on github.com, and host/owner/name on any other host.
+func (h *Host) repoFlag() string {
+	if h.host == "github.com" {
+		return "--repo=" + h.Repo()
 	}
-	return host + "/" + slug
+	return "--repo=" + h.host + "/" + h.Repo()
 }
 
-// repoArgs returns the --repo flag pair when the slug is known, so gh commands
-// resolve the right repository regardless of the process working directory.
-func (h *Host) repoArgs() []string {
-	if h.repo == "" {
-		return nil
-	}
-	return []string{"--repo", h.repo}
-}
-
-// prSelector returns the explicit gh PR selector for pr, preferring the numeric
-// PR number and falling back to the canonical PR URL; both name the exact pull
-// request to gh regardless of the process working directory. It fails closed
-// when neither is known: an empty positional makes `gh pr <verb>` fall back to
-// resolving the current branch of the cwd, and that directory need not be a
-// checkout of the PR's branch, so an inferred selector silently targets the
-// wrong PR (or none - "no pull requests found for branch main") instead of the
-// feature PR the caller already knows.
-func prSelector(pr *scm.PR) (string, error) {
-	if pr != nil {
-		if n := strings.TrimSpace(pr.Number); n != "" {
-			return n, nil
-		}
-		if u := strings.TrimSpace(pr.URL); u != "" {
-			return u, nil
-		}
-	}
-	return "", errors.New("no PR number or URL known; refusing to run gh with a cwd-inferred branch")
-}
-
-func repoOwner(slug string) string {
-	owner, _, ok := strings.Cut(strings.TrimSpace(slug), "/")
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(owner)
-}
-
-func (h *Host) Provider() scm.Provider { return scm.ProviderGitHub }
-
-func (h *Host) Capabilities() scm.Capabilities {
-	return scm.Capabilities{MergeableState: true}
-}
-
+// Available returns nil when gh is installed and logged in to the host.
 func (h *Host) Available(ctx context.Context) error {
-	if h.cliAvailable != nil && !h.cliAvailable() {
-		return errors.New("gh CLI is not installed")
-	}
-	// Scope the auth check to this repo's host. Unscoped `gh auth status`
-	// checks every authenticated account and exits non-zero if ANY of them has
-	// a stale/expired token, even when this repo's own host is fully
-	// authenticated. Passing --hostname keeps an unrelated bad credential from
-	// poisoning availability for this repo. When the host is unknown we fall
-	// back to the unscoped check (fail-safe: same behavior as before).
-	authArgs := []string{"auth", "status"}
-	if h.host != "" {
-		authArgs = append(authArgs, "--hostname", h.host)
-	}
-	cmd := h.cmd(ctx, "gh", authArgs...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		// Keep timeout / missing-binary failures distinct from auth failure so a
-		// cancelled context is not reported as "log in again".
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("gh auth status timed out: %w", ctx.Err())
-		}
-		if ctx.Err() != nil {
-			return fmt.Errorf("gh auth status interrupted: %w", ctx.Err())
-		}
-		if isMissingExecutable(err) {
-			return fmt.Errorf("gh CLI is not on PATH: %w", err)
-		}
-		detail := strings.TrimSpace(stderr.String())
-		if detail != "" {
-			return fmt.Errorf("gh CLI is not authenticated: %s: %w", detail, err)
-		}
-		return fmt.Errorf("gh CLI is not authenticated: %w", err)
-	}
-	return nil
+	_, err := h.run(ctx, "auth status", nil, "auth", "status", "--hostname="+h.host)
+	return err
 }
 
-func isMissingExecutable(err error) bool {
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return true
+// environment is the person's, with what would let gh guess another
+// repository or host, print for a terminal, ask a question, check for an
+// update of itself or send telemetry taken out.
+func (h *Host) environment() []string {
+	drop := []string{
+		"GH_REPO", "GH_HOST", "GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE",
+		"GH_PAGER", "PAGER", "GH_EDITOR", "GH_BROWSER", "GIT_DIR", "GIT_WORK_TREE",
+		"GH_TELEMETRY", "DO_NOT_TRACK",
 	}
-	var execErr *exec.Error
-	if errors.As(err, &execErr) {
-		return errors.Is(execErr.Err, exec.ErrNotFound) || errors.Is(execErr.Err, fs.ErrNotExist)
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if !dropped(key, drop) {
+			env = append(env, kv)
+		}
+	}
+	return append(env,
+		"GH_TELEMETRY=0",
+		"DO_NOT_TRACK=1",
+		"GH_NO_UPDATE_NOTIFIER=1",
+		"GH_NO_EXTENSION_UPDATE_NOTIFIER=1",
+		"GH_PROMPT_DISABLED=1",
+		"GH_SPINNER_DISABLED=1",
+		"NO_COLOR=1",
+		"CLICOLOR=0",
+		// Git finds no repository above the folder gh runs in, even when the
+		// home of the app is inside one.
+		"GIT_CEILING_DIRECTORIES="+h.dir,
+	)
+}
+
+func dropped(key string, drop []string) bool {
+	for _, d := range drop {
+		if key == d || (runtime.GOOS == "windows" && strings.EqualFold(key, d)) {
+			return true
+		}
 	}
 	return false
 }
 
-func parsePullRequestURL(raw, expectedHost, expectedRepo string) (int, error) {
-	trimmed := strings.TrimSpace(raw)
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return 0, errors.New("expected absolute GitHub pull request URL")
-	}
-	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
-		return 0, errors.New("expected HTTP GitHub pull request URL")
-	}
-	if expectedHost != "" && !strings.EqualFold(parsed.Hostname(), expectedHost) {
-		return 0, fmt.Errorf("URL host %q does not match GitHub host %q", parsed.Hostname(), expectedHost)
-	}
-	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(segments) != 4 || segments[2] != "pull" {
-		return 0, errors.New("expected GitHub /owner/repo/pull/number URL")
-	}
-	for _, segment := range segments[:2] {
-		if segment == "" || segment == "." || segment == ".." {
-			return 0, errors.New("expected unambiguous GitHub owner/repository path")
-		}
-	}
-	actualRepo := segments[0] + "/" + segments[1]
-	expectedRepo = strings.Trim(strings.TrimSpace(expectedRepo), "/")
-	if expectedRepo != "" && !strings.EqualFold(actualRepo, expectedRepo) {
-		return 0, fmt.Errorf("URL repository %q does not match GitHub repository %q", actualRepo, expectedRepo)
-	}
-	number, err := strconv.Atoi(segments[3])
-	if err != nil || number <= 0 {
-		return 0, errors.New("expected positive GitHub pull request number")
-	}
-	escapedSegments := strings.Split(strings.Trim(parsed.EscapedPath(), "/"), "/")
-	if len(escapedSegments) != len(segments) || escapedSegments[len(escapedSegments)-1] != strconv.Itoa(number) {
-		return 0, errors.New("expected canonical GitHub pull request number path")
-	}
-	if parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(trimmed, "#") {
-		return 0, errors.New("expected GitHub pull request URL without query or fragment")
-	}
-	return number, nil
-}
-
-// stdoutOnly runs cmd and returns its stdout alone, so notices a gh wrapper
-// writes to stderr never become part of the data. On failure, detail carries
-// the trimmed stderr, or stdout when stderr is empty.
-func stdoutOnly(cmd *exec.Cmd) (out []byte, detail string, err error) {
-	out, err = cmd.Output()
-	if err == nil {
-		return out, "", nil
-	}
-	detail = strings.TrimSpace(string(out))
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
-			detail = stderr
-		}
-	}
-	return out, detail, err
-}
-
-func (h *Host) FindPR(ctx context.Context, branch, base string) (*scm.PR, error) {
-	args := []string{"pr", "list", "--head", branch}
-	if strings.TrimSpace(base) != "" {
-		args = append(args, "--base", base)
-	}
-	args = append(args, h.repoArgs()...)
-	args = append(args, "--state", "open", "--json", "number,url,baseRefName")
-	cmd := h.cmd(ctx, "gh", args...)
-	out, detail, err := stdoutOnly(cmd)
+// run runs gh with args and what is given on its standard input, and
+// returns what it printed. It stops gh and everything gh started when ctx
+// ends or after the call limit. what names the command in an error, which
+// quotes what gh printed on its standard error with home folders and
+// credentials taken out, and never the arguments.
+func (h *Host) run(ctx context.Context, what string, stdin []byte, args ...string) ([]byte, error) {
+	path, err := exec.LookPath("gh")
 	if err != nil {
-		return nil, fmt.Errorf("gh pr list: %s: %w", detail, err)
+		return nil, fmt.Errorf("gh is not installed, or not on the PATH: %w", err)
 	}
-	var prs []struct {
-		Number      int    `json:"number"`
-		URL         string `json:"url"`
-		BaseRefName string `json:"baseRefName"`
+	limited, cancel := context.WithTimeout(ctx, h.limit)
+	defer cancel()
+
+	cmd := exec.CommandContext(limited, path, args...)
+	cmd.Dir = h.dir
+	cmd.Env = h.environment()
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	if err := json.Unmarshal(out, &prs); err != nil {
-		return nil, fmt.Errorf("parse gh pr list JSON: %w", err)
-	}
-	if prs == nil {
-		return nil, errors.New("parse gh pr list JSON: expected array")
-	}
-	if len(prs) == 0 {
-		return nil, nil
-	}
-	prNumbers := make([]string, len(prs))
-	for i, candidate := range prs {
-		if candidate.Number <= 0 {
-			return nil, fmt.Errorf("parse gh pr list JSON: entry %d missing positive PR number", i)
+	stdout := &capped{limit: outputLimit}
+	stderr := &capped{limit: detailLimit, quiet: true}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	shellenv.ConfigureShellCommand(cmd)
+
+	err = shellenv.RunShellCommand(cmd)
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("gh %s was stopped: %w", what, ctx.Err())
+	case errors.Is(limited.Err(), context.DeadlineExceeded):
+		return nil, fmt.Errorf("gh %s ran longer than %s and was stopped", what, h.limit)
+	case stdout.over:
+		return nil, fmt.Errorf("gh %s printed more than %d bytes", what, outputLimit)
+	case err != nil:
+		if detail := redact(stderr.String()); detail != "" {
+			return nil, &Error{What: what, Detail: detail, err: err}
 		}
-		url := strings.TrimSpace(candidate.URL)
-		if url == "" {
-			return nil, fmt.Errorf("parse gh pr list JSON: entry %d missing PR URL", i)
-		}
-		number, err := parsePullRequestURL(url, h.host, h.repoSlug())
-		if err != nil {
-			return nil, fmt.Errorf("parse gh pr list JSON: entry %d invalid PR URL: %w", i, err)
-		}
-		if candidate.Number != number {
-			return nil, fmt.Errorf("parse gh pr list JSON: entry %d PR number %d does not match URL number %d", i, candidate.Number, number)
-		}
-		prNumbers[i] = strconv.Itoa(candidate.Number)
+		return nil, &Error{What: what, err: err}
 	}
-	// Every entry was validated above; the first one is the PR for the branch.
-	return &scm.PR{
-		Number:     prNumbers[0],
-		URL:        strings.TrimSpace(prs[0].URL),
-		BaseBranch: strings.TrimSpace(prs[0].BaseRefName),
-	}, nil
+	return stdout.Bytes(), nil
 }
 
-func (h *Host) CreatePR(ctx context.Context, branch, base string, content scm.PRContent) (*scm.PR, error) {
-	args := append([]string{"pr", "create",
-		"--head", branch,
-		"--base", base,
-	}, h.repoArgs()...)
-	args = append(args, "--title", content.Title, "--body-file", "-")
-	cmd := h.cmd(ctx, "gh", args...)
-	cmd.Stdin = strings.NewReader(content.Body)
-	out, detail, err := stdoutOnly(cmd)
-	if err != nil {
-		return nil, fmt.Errorf("gh pr create: %s: %w", detail, err)
-	}
-	url := strings.TrimSpace(string(out))
-	pr := &scm.PR{URL: url}
-	if num, nerr := scm.ExtractPRNumber(url); nerr == nil {
-		pr.Number = num
-	}
-	return pr, nil
+// Error is a gh command that failed, with what it printed on its standard
+// error.
+type Error struct {
+	What   string
+	Detail string
+	err    error
 }
 
-// UpdatePR rewrites the PR title (when non-empty) and body with a REST PATCH
-// instead of `gh pr edit`. `gh pr edit` first runs a GraphQL lookup that selects
-// reviewRequests, including Team.organization, which a token limited to the
-// repo and workflow scopes cannot read (it needs read:org), so a pure content
-// rewrite failed for those tokens. The PATCH sends only the fields it changes.
-func (h *Host) UpdatePR(ctx context.Context, pr *scm.PR, content scm.PRContent) (*scm.PR, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return nil, err
+func (e *Error) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("gh %s: %v", e.What, e.err)
 	}
-	number := selector
-	if _, convErr := strconv.Atoi(number); convErr != nil {
-		if number, err = scm.ExtractPRNumber(selector); err != nil {
-			return nil, err
-		}
-	}
-	// Fail closed like prSelector: without a known repository `gh api` would
-	// expand {owner}/{repo} from the cwd, which need not be this repository.
-	slug := h.repoSlug()
-	if slug == "" {
-		slug = RepoSlug(pr.URL)
-	}
-	if slug == "" {
-		return nil, errors.New("no repository known for PR update; refusing to let gh infer one from the cwd")
-	}
-	fields := map[string]string{"body": content.Body}
-	if strings.TrimSpace(content.Title) != "" {
-		fields["title"] = content.Title
-	}
-	payload, err := json.Marshal(fields)
-	if err != nil {
-		return nil, fmt.Errorf("encode PR update: %w", err)
-	}
-	args := []string{"api"}
-	if h.host != "" {
-		args = append(args, "--hostname", h.host)
-	}
-	args = append(args, "--method", "PATCH", "repos/"+slug+"/pulls/"+number, "--input", "-")
-	cmd := h.cmd(ctx, "gh", args...)
-	cmd.Stdin = bytes.NewReader(payload)
-	if _, detail, err := stdoutOnly(cmd); err != nil {
-		return nil, fmt.Errorf("gh api PATCH pull request: %s: %w", detail, err)
-	}
-	return pr, nil
+	return fmt.Sprintf("gh %s: %s", e.What, e.Detail)
 }
 
-var (
-	_ scm.Host               = (*Host)(nil)
-	_ scm.PRContentReader    = (*Host)(nil)
-	_ scm.PRBaseBranchReader = (*Host)(nil)
-	_ scm.PRHeadVerifier     = (*Host)(nil)
-)
+func (e *Error) Unwrap() error { return e.err }
 
-func (h *Host) GetPRContent(ctx context.Context, pr *scm.PR) (scm.PRContent, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return scm.PRContent{}, err
-	}
-	args := append([]string{"pr", "view", selector}, h.repoArgs()...)
-	args = append(args, "--json", "title,body")
-	out, err := h.cmd(ctx, "gh", args...).Output()
-	if err != nil {
-		return scm.PRContent{}, fmt.Errorf("gh pr view: %w", err)
-	}
-	var parsed struct {
-		Title *string `json:"title"`
-		Body  *string `json:"body"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return scm.PRContent{}, fmt.Errorf("parse gh pr view: %w", err)
-	}
-	if parsed.Title == nil || parsed.Body == nil {
-		return scm.PRContent{}, fmt.Errorf("parse gh pr view: missing or null title/body")
-	}
-	return scm.PRContent{Title: *parsed.Title, Body: *parsed.Body}, nil
+// redact takes home folders and the credentials of addresses out of what gh
+// printed, and makes it one trimmed text.
+func redact(text string) string {
+	return strings.TrimSpace(safeurl.RedactText(safepath.RedactText(text)))
 }
 
-func (h *Host) GetPRState(ctx context.Context, pr *scm.PR) (scm.PRState, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return "", err
-	}
-	args := append([]string{"pr", "view", selector}, h.repoArgs()...)
-	args = append(args, "--json", "state", "--jq", ".state")
-	cmd := h.cmd(ctx, "gh", args...)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("gh pr view: %w", err)
-	}
-	return normalizePRState(strings.TrimSpace(string(out))), nil
+// capped keeps what a command prints up to a limit. Past the limit it
+// refuses more, which stops the command, unless it is quiet, when it drops
+// the rest: an error quotes the start of what gh printed.
+type capped struct {
+	bytes.Buffer
+	limit int
+	quiet bool
+	over  bool
 }
 
-func (h *Host) GetPRBaseBranch(ctx context.Context, pr *scm.PR) (string, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return "", err
+func (c *capped) Write(p []byte) (int, error) {
+	room := c.limit - c.Len()
+	if len(p) <= room {
+		return c.Buffer.Write(p)
 	}
-	args := append([]string{"pr", "view", selector}, h.repoArgs()...)
-	args = append(args, "--json", "baseRefName", "--jq", ".baseRefName")
-	out, err := h.cmd(ctx, "gh", args...).Output()
-	if err != nil {
-		return "", fmt.Errorf("gh pr view base branch: %w", err)
+	c.over = true
+	if room > 0 {
+		c.Buffer.Write(p[:room])
 	}
-	return strings.TrimSpace(string(out)), nil
+	if c.quiet {
+		return len(p), nil
+	}
+	return 0, io.ErrShortWrite
 }
 
-func (h *Host) GetChecks(ctx context.Context, pr *scm.PR) ([]scm.Check, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return nil, err
+// decode reads one JSON value from what gh printed into v, refusing a field
+// v does not have, a value of the wrong type and anything after the value.
+func decode(out []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(out))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
-	pr.ObservedHeadSHA = ""
-	headSHA := ""
-	if strings.TrimSpace(pr.HeadSHA) != "" {
-		headSHA, err = h.getPRHeadSHA(ctx, selector)
-		if err != nil {
-			return nil, err
-		}
-		pr.ObservedHeadSHA = headSHA
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one value")
 	}
-	var checks []scm.Check
-	if headSHA != "" {
-		checks, err = h.getCommitChecks(ctx, headSHA)
-	} else {
-		checks, err = h.getPRChecks(ctx, selector)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if headSHA != "" {
-		runs, err := h.getWorkflowRunChecks(ctx, headSHA)
-		if err != nil {
-			return nil, err
-		}
-		checks = h.appendUnrepresentedWorkflowRuns(checks, runs)
-		checks = h.collapseLatestByName(checks)
-		currentHeadSHA, err := h.getPRHeadSHA(ctx, selector)
-		if err != nil {
-			return nil, err
-		}
-		pr.ObservedHeadSHA = currentHeadSHA
-		if currentHeadSHA != headSHA {
-			return nil, fmt.Errorf("%w: PR head changed during check discovery from %s to %s", scm.ErrHeadChanged, headSHA, currentHeadSHA)
-		}
-	}
-	return checks, nil
-}
-
-func (h *Host) getPRChecks(ctx context.Context, selector string) ([]scm.Check, error) {
-	args := append([]string{"pr", "checks", selector}, h.repoArgs()...)
-	args = append(args, "--json", "name,state,bucket,completedAt,link")
-	cmd := h.cmd(ctx, "gh", args...)
-	out, detail, err := stdoutOnly(cmd)
-	if err != nil {
-		if strings.Contains(detail, "no checks reported") {
-			out = []byte("[]")
-		} else {
-			return nil, fmt.Errorf("gh pr checks: %s: %w", detail, err)
-		}
-	}
-	var raw []struct {
-		Name        string `json:"name"`
-		State       string `json:"state"`
-		Bucket      string `json:"bucket"`
-		CompletedAt string `json:"completedAt"`
-		Link        string `json:"link"`
-	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parse CI checks: %w", err)
-	}
-	checks := make([]scm.Check, 0, len(raw))
-	for _, r := range raw {
-		var completedAt time.Time
-		if r.CompletedAt != "" {
-			if parsed, parseErr := time.Parse(time.RFC3339, r.CompletedAt); parseErr == nil {
-				completedAt = parsed
-			}
-		}
-		checks = append(checks, scm.Check{
-			Name:        r.Name,
-			Bucket:      normalizeCheckBucket(r.Bucket, r.State),
-			State:       strings.ToUpper(strings.TrimSpace(r.State)),
-			CompletedAt: completedAt,
-			Link:        strings.TrimSpace(r.Link),
-		})
-	}
-	return checks, nil
-}
-
-// commitChecksQuery reads the head commit's check rollup. A CheckRun also
-// carries its check suite's app slug and ID: that is the structural identity
-// that tells a third-party app's check from the repository's own Actions jobs,
-// without matching check names.
-const commitChecksQuery = `query($owner:String!,$name:String!,$oid:String!,$cursor:String){repository(owner:$owner,name:$name){object(expression:$oid){... on Commit{statusCheckRollup{contexts(first:100,after:$cursor){nodes{__typename ... on CheckRun{databaseId name status conclusion completedAt startedAt detailsUrl checkSuite{app{slug databaseId}}} ... on StatusContext{id context state targetUrl}} pageInfo{hasNextPage endCursor}}}}}}}`
-
-func (h *Host) getCommitChecks(ctx context.Context, headSHA string) ([]scm.Check, error) {
-	repo := h.repoSlug()
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, fmt.Errorf("resolve GitHub repository for commit checks: invalid repository %q", repo)
-	}
-	var checks []scm.Check
-	cursor := ""
-	for {
-		args := []string{"api"}
-		if h.host != "" {
-			args = append(args, "--hostname", h.host)
-		}
-		args = append(args, "graphql", "-f", "query="+commitChecksQuery,
-			"-F", "owner="+parts[0], "-F", "name="+parts[1], "-F", "oid="+strings.TrimSpace(headSHA))
-		if cursor != "" {
-			args = append(args, "-F", "cursor="+cursor)
-		}
-		out, detail, err := stdoutOnly(h.cmd(ctx, "gh", args...))
-		if err != nil {
-			return nil, fmt.Errorf("gh api checks for head commit: %s: %w", detail, err)
-		}
-		var response struct {
-			Data struct {
-				Repository *struct {
-					Object *struct {
-						Rollup *struct {
-							Contexts struct {
-								Nodes []struct {
-									Type        string `json:"__typename"`
-									DatabaseID  int64  `json:"databaseId"`
-									ID          string `json:"id"`
-									Name        string `json:"name"`
-									Status      string `json:"status"`
-									Conclusion  string `json:"conclusion"`
-									CompletedAt string `json:"completedAt"`
-									StartedAt   string `json:"startedAt"`
-									DetailsURL  string `json:"detailsUrl"`
-									CheckSuite  *struct {
-										App *struct {
-											Slug       string `json:"slug"`
-											DatabaseID int64  `json:"databaseId"`
-										} `json:"app"`
-									} `json:"checkSuite"`
-									Context   string `json:"context"`
-									State     string `json:"state"`
-									TargetURL string `json:"targetUrl"`
-								} `json:"nodes"`
-								PageInfo struct {
-									HasNextPage bool   `json:"hasNextPage"`
-									EndCursor   string `json:"endCursor"`
-								} `json:"pageInfo"`
-							} `json:"contexts"`
-						} `json:"statusCheckRollup"`
-					} `json:"object"`
-				} `json:"repository"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(out, &response); err != nil {
-			return nil, fmt.Errorf("parse checks for head commit: %w", err)
-		}
-		if response.Data.Repository == nil || response.Data.Repository.Object == nil {
-			return nil, errors.New("head commit check discovery returned no commit")
-		}
-		if response.Data.Repository.Object.Rollup == nil {
-			return checks, nil
-		}
-		contexts := response.Data.Repository.Object.Rollup.Contexts
-		for _, node := range contexts.Nodes {
-			check := scm.Check{}
-			switch node.Type {
-			case "CheckRun":
-				check.Kind = scm.CheckKindRun
-				check.Name = strings.TrimSpace(node.Name)
-				if node.DatabaseID != 0 {
-					check.ProviderID = fmt.Sprintf("github-check-run:%d", node.DatabaseID)
-				}
-				check.State = strings.ToUpper(strings.TrimSpace(node.Conclusion))
-				if check.State == "" {
-					check.State = strings.ToUpper(strings.TrimSpace(node.Status))
-				}
-				check.Bucket = normalizeCheckBucket("", node.Conclusion)
-				if check.Bucket == "" {
-					check.Bucket = normalizeCheckBucket("", node.Status)
-				}
-				check.Link = strings.TrimSpace(node.DetailsURL)
-				if node.CheckSuite != nil && node.CheckSuite.App != nil {
-					check.App = strings.TrimSpace(node.CheckSuite.App.Slug)
-					check.AppID = node.CheckSuite.App.DatabaseID
-				}
-				if parsed, parseErr := time.Parse(time.RFC3339, node.CompletedAt); parseErr == nil {
-					check.CompletedAt = parsed
-				}
-				if parsed, parseErr := time.Parse(time.RFC3339, node.StartedAt); parseErr == nil {
-					check.StartedAt = parsed
-				}
-			case "StatusContext":
-				check.Kind = scm.CheckKindStatus
-				check.Name = strings.TrimSpace(node.Context)
-				if node.ID != "" {
-					check.ProviderID = "github-status:" + node.ID
-				}
-				check.State = strings.ToUpper(strings.TrimSpace(node.State))
-				check.Bucket = normalizeCheckBucket("", node.State)
-				check.Link = strings.TrimSpace(node.TargetURL)
-			default:
-				return nil, fmt.Errorf("head commit check discovery returned unsupported context type %q", node.Type)
-			}
-			if check.Name == "" || check.Bucket == "" {
-				return nil, errors.New("head commit check discovery returned an incomplete context")
-			}
-			checks = append(checks, check)
-		}
-		if !contexts.PageInfo.HasNextPage {
-			return checks, nil
-		}
-		if contexts.PageInfo.EndCursor == "" || contexts.PageInfo.EndCursor == cursor {
-			return nil, errors.New("head commit check discovery returned an invalid page cursor")
-		}
-		cursor = contexts.PageInfo.EndCursor
-	}
-}
-
-func (h *Host) repoSlug() string {
-	repo := strings.TrimSpace(h.repo)
-	if prefix := strings.TrimSpace(h.host) + "/"; h.host != "" && len(repo) > len(prefix) && strings.EqualFold(repo[:len(prefix)], prefix) {
-		repo = repo[len(prefix):]
-	}
-	return repo
-}
-
-func (h *Host) appendUnrepresentedWorkflowRuns(checks, runs []scm.Check) []scm.Check {
-	represented := make(map[string][]int, len(checks))
-	jobRuns := make(map[string]bool, len(checks))
-	for i, check := range checks {
-		if runID := h.actionsRunID(check.Link); runID != "" {
-			represented[runID] = append(represented[runID], i)
-			if check.Kind == scm.CheckKindRun {
-				jobRuns[runID] = true
-			}
-		}
-	}
-	for _, run := range runs {
-		runID := h.actionsRunID(run.Link)
-		if indices := represented[runID]; runID != "" && len(indices) > 0 {
-			for _, i := range indices {
-				if checks[i].StartedAt.IsZero() && !run.StartedAt.IsZero() {
-					checks[i].StartedAt = run.StartedAt
-				}
-				checks[i].WorkflowID = run.WorkflowID
-			}
-			continue
-		}
-		// A jobless cancellation has no job name to match during collapse.
-		// Both API inputs belong to the same head. Suppress only its summary
-		// when a later run of the same workflow is represented by jobs.
-		if run.Bucket == scm.CheckBucketCancel && run.WorkflowID != 0 && runID != "" {
-			superseded := false
-			for _, replacement := range runs {
-				replacementID := h.actionsRunID(replacement.Link)
-				if replacement.WorkflowID != run.WorkflowID || replacementID == "" || replacementID == runID {
-					continue
-				}
-				if !jobRuns[replacementID] {
-					continue
-				}
-				if after, ordered := h.checkStartedAfter(replacement, run); ordered && after {
-					superseded = true
-					break
-				}
-			}
-			if superseded {
-				continue
-			}
-		}
-		checks = append(checks, run)
-		if runID != "" {
-			represented[runID] = []int{len(checks) - 1}
-		}
-	}
-	return checks
-}
-
-// collapseLatestByName collapses orderable same-name reruns of one workflow
-// to the most recently started one. Independent workflows and records whose
-// provider metadata cannot establish an order remain visible. GitHub's raw
-// commit statusCheckRollup returns every check run ever attached to the commit,
-// including runs a later same-named run has
-// already superseded - e.g. a workflow that is re-triggered at the same head
-// keeps both its old FAILURE and its new SUCCESS in the rollup forever.
-// Without this collapse the superseded failure stays visible even after the
-// later run at the same head turns green, so the commit could never read as
-// passing. This restores the semantics `gh pr checks` already applies
-// (collapse by startedAt) to the commit-rollup path, which never had it.
-//
-// Must run AFTER appendUnrepresentedWorkflowRuns, never before: that call
-// dedupes by Actions run ID against the FULL uncollapsed rollup. Collapsing
-// first would drop a superseded run's ID out of the "represented" set the
-// union checks against, letting the union re-add the same stale run under
-// its own workflow run name - resurrecting exactly the failure this is
-// meant to hide.
-func (h *Host) collapseLatestByName(checks []scm.Check) []scm.Check {
-	collapsed := make([]scm.Check, 0, len(checks))
-	for _, check := range checks {
-		keep := true
-		for i := 0; i < len(collapsed); {
-			other := collapsed[i]
-			if !h.sameCheckReplacementGroup(check, other) {
-				i++
-				continue
-			}
-			after, ordered := h.checkStartedAfter(check, other)
-			if !ordered {
-				i++
-				continue
-			}
-			if !after {
-				keep = false
-				break
-			}
-			collapsed = append(collapsed[:i], collapsed[i+1:]...)
-		}
-		if keep {
-			collapsed = append(collapsed, check)
-		}
-	}
-	return collapsed
-}
-
-func (h *Host) sameCheckReplacementGroup(a, b scm.Check) bool {
-	if a.Kind != scm.CheckKindRun || b.Kind != scm.CheckKindRun || a.Name != b.Name {
-		return false
-	}
-	// Only distinct runs of the same known workflow establish rerun identity.
-	// Missing workflow/run identities may be independent external checks, while
-	// equal run identities may be independent same-name jobs within one run.
-	// Collapsing either case could hide a failing requirement.
-	aRunID := h.actionsRunID(a.Link)
-	bRunID := h.actionsRunID(b.Link)
-	return a.WorkflowID != 0 && a.WorkflowID == b.WorkflowID &&
-		aRunID != "" && bRunID != "" && aRunID != bRunID
-}
-
-// checkStartedAfter reports whether a is newer and whether the available
-// provider metadata establishes an order between the checks.
-func (h *Host) checkStartedAfter(a, b scm.Check) (bool, bool) {
-	if !a.StartedAt.IsZero() && !b.StartedAt.IsZero() && !a.StartedAt.Equal(b.StartedAt) {
-		return a.StartedAt.After(b.StartedAt), true
-	}
-	if aID, aErr := strconv.ParseUint(h.actionsRunID(a.Link), 10, 64); aErr == nil {
-		if bID, bErr := strconv.ParseUint(h.actionsRunID(b.Link), 10, 64); bErr == nil && aID != bID {
-			return aID > bID, true
-		}
-	}
-	if a.StartedAt.IsZero() != b.StartedAt.IsZero() {
-		return false, false
-	}
-	if !a.CompletedAt.IsZero() && !b.CompletedAt.IsZero() && !a.CompletedAt.Equal(b.CompletedAt) {
-		return a.CompletedAt.After(b.CompletedAt), true
-	}
-	return false, false
-}
-
-func (h *Host) getPRHeadSHA(ctx context.Context, selector string) (string, error) {
-	args := append([]string{"pr", "view", selector}, h.repoArgs()...)
-	args = append(args, "--json", "headRefOid", "--jq", ".headRefOid")
-	out, err := h.cmd(ctx, "gh", args...).Output()
-	if err != nil {
-		return "", fmt.Errorf("gh pr view head commit: %w", err)
-	}
-	headSHA := strings.TrimSpace(string(out))
-	if headSHA == "" {
-		return "", errors.New("gh pr view returned an empty head commit")
-	}
-	return headSHA, nil
-}
-
-func (h *Host) getWorkflowRunChecks(ctx context.Context, headSHA string) ([]scm.Check, error) {
-	repo := h.repoSlug()
-	endpoint := "repos/{owner}/{repo}/actions/runs"
-	if repo != "" {
-		endpoint = "repos/" + repo + "/actions/runs"
-	}
-	args := []string{"api"}
-	if h.host != "" {
-		args = append(args, "--hostname", h.host)
-	}
-	args = append(args, "--method", "GET", endpoint,
-		"-f", "head_sha="+strings.TrimSpace(headSHA),
-		"-f", "per_page=100",
-		"--paginate", "--slurp",
-	)
-	out, detail, err := stdoutOnly(h.cmd(ctx, "gh", args...))
-	if err != nil {
-		return nil, fmt.Errorf("gh api workflow runs for head commit: %s: %w", detail, err)
-	}
-	type workflowRun struct {
-		ID           int64  `json:"id"`
-		WorkflowID   int64  `json:"workflow_id"`
-		Name         string `json:"name"`
-		DisplayName  string `json:"display_title"`
-		Status       string `json:"status"`
-		Conclusion   string `json:"conclusion"`
-		RunStartedAt string `json:"run_started_at"`
-		CreatedAt    string `json:"created_at"`
-		UpdatedAt    string `json:"updated_at"`
-		HTMLURL      string `json:"html_url"`
-	}
-	var pages []struct {
-		TotalCount   *int          `json:"total_count"`
-		WorkflowRuns []workflowRun `json:"workflow_runs"`
-	}
-	if err := json.Unmarshal(out, &pages); err != nil {
-		return nil, fmt.Errorf("parse workflow runs for head commit: %w", err)
-	}
-	if len(pages) == 0 {
-		return nil, errors.New("workflow run discovery returned no pages")
-	}
-	var raw []workflowRun
-	totalCount := -1
-	runIDs := make(map[int64]struct{})
-	for pageIndex, page := range pages {
-		if page.TotalCount == nil || *page.TotalCount < 0 {
-			return nil, fmt.Errorf("workflow run page %d has no valid total_count", pageIndex+1)
-		}
-		if totalCount == -1 {
-			totalCount = *page.TotalCount
-		} else if *page.TotalCount != totalCount {
-			return nil, fmt.Errorf("workflow run page %d total_count is %d, want %d", pageIndex+1, *page.TotalCount, totalCount)
-		}
-		for _, run := range page.WorkflowRuns {
-			if run.ID == 0 {
-				return nil, fmt.Errorf("workflow run page %d contains a run without an id", pageIndex+1)
-			}
-			if _, exists := runIDs[run.ID]; exists {
-				return nil, fmt.Errorf("workflow run id %d appears more than once", run.ID)
-			}
-			runIDs[run.ID] = struct{}{}
-			raw = append(raw, run)
-		}
-	}
-	if len(runIDs) != totalCount {
-		return nil, fmt.Errorf("workflow run discovery returned %d unique runs, want %d", len(runIDs), totalCount)
-	}
-	checks := make([]scm.Check, 0, len(raw))
-	for _, run := range raw {
-		name := strings.TrimSpace(run.Name)
-		if name == "" {
-			name = strings.TrimSpace(run.DisplayName)
-		}
-		if name == "" {
-			name = "GitHub Actions workflow"
-		}
-		var startedAt time.Time
-		for _, timestamp := range []string{run.RunStartedAt, run.CreatedAt} {
-			if parsed, parseErr := time.Parse(time.RFC3339, timestamp); parseErr == nil {
-				startedAt = parsed
-				break
-			}
-		}
-		var completedAt time.Time
-		if run.UpdatedAt != "" {
-			if parsed, parseErr := time.Parse(time.RFC3339, run.UpdatedAt); parseErr == nil {
-				completedAt = parsed
-			}
-		}
-		bucket := normalizeCheckBucket("", run.Conclusion)
-		if bucket == "" {
-			bucket = normalizeCheckBucket("", run.Status)
-		}
-		if bucket == "" {
-			// An unrecognized or incomplete run state must not report the
-			// commit as green. It stays pending until GitHub reports a terminal
-			// state that can be classified.
-			bucket = scm.CheckBucketPending
-		}
-		state := strings.ToUpper(strings.TrimSpace(run.Conclusion))
-		if state == "" {
-			state = strings.ToUpper(strings.TrimSpace(run.Status))
-		}
-		// GitHub holds a first-time contributor's workflows for maintainer
-		// approval by concluding the run ACTION_REQUIRED without running a
-		// single job. That hold is a wait on a human, not a verdict on the
-		// commit: reported as a failing check it blames the branch for work
-		// that never executed, and no amount of repairing the branch can
-		// clear something only a maintainer can approve.
-		//
-		// The job list is what separates the hold from a run that concluded
-		// ACTION_REQUIRED after executing jobs, which keeps its failing
-		// classification. It is read from the run itself, and only for a run
-		// already reporting ACTION_REQUIRED, so no other conclusion pays for
-		// it. The read is positive evidence, and only a PRESENT and empty job
-		// list is that evidence: a failed read, and a response carrying no job
-		// list at all, are unreadable job data and leave the run a failure
-		// rather than being guessed as a hold.
-		awaitingApproval := false
-		if bucket == scm.CheckBucketFail && state == "ACTION_REQUIRED" {
-			if jobs, present, jobsErr := h.runJobs(ctx, strconv.FormatInt(run.ID, 10)); jobsErr == nil && present && len(jobs) == 0 {
-				awaitingApproval = true
-				bucket = scm.CheckBucketPending
-			}
-		}
-		link := strings.TrimSpace(run.HTMLURL)
-		if link == "" {
-			host := strings.TrimSpace(h.host)
-			if host == "" {
-				host = "github.com"
-			}
-			link = fmt.Sprintf("https://%s/%s/actions/runs/%d", host, repo, run.ID)
-		}
-		checks = append(checks, scm.Check{Name: name, ProviderID: fmt.Sprintf("github-workflow-run:%d", run.ID), Bucket: bucket, Kind: scm.CheckKindRun, State: state, CompletedAt: completedAt, StartedAt: startedAt, WorkflowID: run.WorkflowID, Link: link, AwaitingApproval: awaitingApproval})
-	}
-	return checks, nil
-}
-
-func (h *Host) actionsRunID(link string) string {
-	segments, ok := h.actionsRunSegments(link)
-	if !ok {
-		return ""
-	}
-	return segments[0]
-}
-
-func (h *Host) actionsRunSegments(link string) ([]string, bool) {
-	parsed, err := url.Parse(strings.TrimSpace(link))
-	if err != nil {
-		return nil, false
-	}
-	host := strings.TrimSpace(h.host)
-	if host == "" {
-		host = "github.com"
-	}
-	if !strings.EqualFold(parsed.Hostname(), host) {
-		return nil, false
-	}
-	repo := h.repoSlug()
-	if repo == "" {
-		return nil, false
-	}
-	runsPrefix := "/" + strings.Trim(repo, "/") + "/actions/runs/"
-	if len(parsed.Path) <= len(runsPrefix) || !strings.EqualFold(parsed.Path[:len(runsPrefix)], runsPrefix) {
-		return nil, false
-	}
-	segments := strings.Split(strings.Trim(parsed.Path[len(runsPrefix):], "/"), "/")
-	if len(segments) == 0 || !isNumericID(segments[0]) {
-		return nil, false
-	}
-	return segments, true
-}
-
-// runJobs reads a run's jobs from Actions, reporting both why a read failed
-// and whether the response carried a job list at all. A caller that must tell
-// "this run executed no jobs" from "this run's job data is not there" reads
-// this one: an error, an absent list, and a present empty list are three
-// different answers that all look like an empty slice.
-//
-// present is true only for a job array the response actually carried. A
-// missing "jobs" key and an explicit null both decode to a nil pointer and
-// report false, so absent job data is never mistaken for a run that ran
-// nothing.
-func (h *Host) runJobs(ctx context.Context, runID string) (jobs []githubRunJob, present bool, err error) {
-	viewArgs := append([]string{"run", "view", runID}, h.repoArgs()...)
-	viewArgs = append(viewArgs, "--json", "jobs")
-	out, err := h.cmd(ctx, "gh", viewArgs...).Output()
-	if err != nil {
-		return nil, false, fmt.Errorf("gh run view %s: %w", runID, err)
-	}
-	var payload githubRunJobsView
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return nil, false, fmt.Errorf("parse jobs for run %s: %w", runID, err)
-	}
-	if payload.Jobs == nil {
-		return nil, false, nil
-	}
-	return *payload.Jobs, true, nil
-}
-
-func isNumericID(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func (h *Host) GetMergeableState(ctx context.Context, pr *scm.PR) (scm.MergeableState, error) {
-	selector, err := prSelector(pr)
-	if err != nil {
-		return "", err
-	}
-	args := append([]string{"pr", "view", selector}, h.repoArgs()...)
-	args = append(args, "--json", "mergeable,mergeStateStatus", "--jq", `.mergeable + " " + .mergeStateStatus`)
-	cmd := h.cmd(ctx, "gh", args...)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("gh pr view mergeable: %w", err)
-	}
-	return parseMergeableState(string(out)), nil
-}
-
-// parseMergeableState reads "<mergeable> <mergeStateStatus>". mergeable alone
-// is MERGEABLE for a conflict-free PR that is behind its base, so a merge the
-// base's "require branches to be up to date" rule refuses looked mergeable.
-// GitHub reports mergeStateStatus BEHIND only under that rule; without it a
-// behind PR reads CLEAN, so BEHIND alone is the signal.
-func parseMergeableState(out string) scm.MergeableState {
-	fields := strings.Fields(out)
-	if len(fields) == 0 {
-		return normalizeMergeableState("")
-	}
-	state := normalizeMergeableState(fields[0])
-	if state == scm.MergeableOK && len(fields) > 1 && strings.EqualFold(fields[1], "BEHIND") {
-		return scm.MergeableBehind
-	}
-	return state
-}
-
-// githubRunJobsView decodes the jobs of `gh run view --json jobs` and keeps
-// whether the "jobs" key was there. The pointer is nil for both a missing key
-// and an explicit null, and non-nil for a present array including an empty
-// one, which is the distinction runJobs reports as present.
-type githubRunJobsView struct {
-	Jobs *[]githubRunJob `json:"jobs"`
-}
-
-type githubRunJob struct {
-	DatabaseID int    `json:"databaseId"`
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
-	Status     string `json:"status"`
-}
-
-func normalizePRState(raw string) scm.PRState {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "OPEN":
-		return scm.PRStateOpen
-	case "MERGED":
-		return scm.PRStateMerged
-	case "CLOSED":
-		return scm.PRStateClosed
-	default:
-		return scm.PRState(raw)
-	}
-}
-
-func normalizeMergeableState(raw string) scm.MergeableState {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "MERGEABLE":
-		return scm.MergeableOK
-	case "CONFLICTING":
-		return scm.MergeableConflict
-	case "UNKNOWN", "":
-		return scm.MergeablePending
-	default:
-		return scm.MergeableState(raw)
-	}
-}
-
-func normalizeCheckBucket(bucket, state string) scm.CheckBucket {
-	if normalized := scm.CheckBucket(strings.TrimSpace(bucket)); normalized != "" {
-		return normalized
-	}
-
-	switch strings.ToUpper(strings.TrimSpace(state)) {
-	case "SUCCESS":
-		return scm.CheckBucketPass
-	case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-		return scm.CheckBucketFail
-	case "PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "EXPECTED":
-		return scm.CheckBucketPending
-	case "CANCELLED":
-		return scm.CheckBucketCancel
-	case "SKIPPED", "NEUTRAL", "STALE":
-		return scm.CheckBucketSkip
-	default:
-		return ""
-	}
+	return nil
 }
