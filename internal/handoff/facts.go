@@ -29,13 +29,19 @@ func (e *Engine) Next(ctx context.Context, cardID int64) (Turn, bool, error) {
 	if err != nil {
 		return Turn{}, false, err
 	}
+	turn, ok := next(r)
+	return turn, ok, nil
+}
+
+// next is Next for the records of a card as they were read.
+func next(r db.CardRecords) (Turn, bool) {
 	if busy := inProcess(r, ""); len(busy) > 0 {
-		return Turn{Card: r.Card, Role: busy[0].Role, Resume: true}, true, nil
+		return Turn{Card: r.Card, Role: busy[0].Role, Resume: true}, true
 	}
 	if next := waiting(r, ""); len(next) > 0 {
-		return Turn{Card: r.Card, Role: next[0].Role}, true, nil
+		return Turn{Card: r.Card, Role: next[0].Role}, true
 	}
-	return Turn{}, false, nil
+	return Turn{}, false
 }
 
 // Turns is Next for every card whose task is open, in the order the cards
