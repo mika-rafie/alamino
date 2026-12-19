@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 func TestMain(m *testing.M) {
@@ -29,4 +31,20 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(globalConfigDir)
 	os.Exit(code)
+}
+
+func TestTheWarmUpRunDoesNothing(t *testing.T) {
+	if warmUp != standin.WarmUp {
+		t.Fatalf("warmUp = %q, want standin.WarmUp %q", warmUp, standin.WarmUp)
+	}
+	log := filepath.Join(t.TempDir(), "calls.jsonl")
+	t.Setenv("FAKEAGENT_LOG", log)
+	for _, name := range []string{"claude", "codex", "grok", "pi", "agy", "opencode", "gh", "unknown"} {
+		if code := run([]string{name, standin.WarmUp}); code != 0 {
+			t.Errorf("the warm-up run as %s exited %d, want 0", name, code)
+		}
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("the warm-up run logged a call: %v", err)
+	}
 }
