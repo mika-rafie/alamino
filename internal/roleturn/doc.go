@@ -16,6 +16,9 @@
 //
 // The agent's output goes to the turn's live log under the home, readable by
 // its owner only, and nowhere else. The Outcome holds how the turn ended,
-// its session, its tokens and its wall time, and the question the agent
-// asked, if it asked one through the file QuestionFileEnv names.
+// its session, its tokens and its wall time.
+//
+// A role asks the person a question through a helper command of the handoff
+// engine, which records it. Whether a turn asked one is read by the caller
+// from those records once Run returns, never from the runner.
 package roleturn

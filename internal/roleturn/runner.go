@@ -22,8 +22,8 @@ const DefaultMaxWallTime = time.Hour
 
 // Config is what a runner is made with.
 type Config struct {
-	// Home is the app's home. The live logs and the question files are
-	// written under it, and a role runs only in a card's worktree under it.
+	// Home is the app's home. The live logs are written under it, and a
+	// role runs only in a card's worktree under it.
 	Home *paths.Paths
 	// MaxRunning is the most role runs that go on at one time.
 	// DefaultMaxRunning when it is not above zero.

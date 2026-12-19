@@ -743,7 +743,7 @@ What the role pipeline adds when it lands, in phase 3:
   The contents never enter the database, the pull request or the window, and the copies are removed with the worktree, but the agent working there can read them.
 - **What a role agent prints is kept in the log of its run, and nowhere else.**
   Each run has a log under `logs/turns/` in the data folder, readable by your user only.
-  Of the run itself the app keeps how it ended, its tokens and its time, and a question the agent asks you.
+  Of the run itself the app keeps how it ended, its tokens and its time.
 - **The app acts on GitHub with your login.**
   It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
 

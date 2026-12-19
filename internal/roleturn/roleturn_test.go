@@ -508,28 +508,6 @@ func TestAResumeWithNoSessionStartsANewSession(t *testing.T) {
 	}
 }
 
-func TestAQuestionEndsTheTurnAsAsked(t *testing.T) {
-	f := newFixture(t, 1)
-	question := "Which <b>table</b> holds the rows?\n$(rm -rf /)"
-	scenario := fmt.Sprintf("actions:\n  - env_files:\n      %s: %q\n", QuestionFileEnv, question)
-	out := f.run(context.Background(), f.request("turn-1", types.AgentClaude, scenario))
-
-	if out.Kind != Asked || out.Kind.IsFailure() {
-		t.Fatalf("Kind = %s (%s), want asked", out.Kind, out.Reason)
-	}
-	if out.Question != question {
-		t.Errorf("Question = %q, want %q as it was written", out.Question, question)
-	}
-	if _, err := os.Stat(f.home.TurnQuestion("turn-1")); !os.IsNotExist(err) {
-		t.Errorf("the question file is left after the turn: %v", err)
-	}
-
-	again := f.run(context.Background(), f.request("turn-1", types.AgentClaude, ""))
-	if again.Kind != Ended || again.Question != "" {
-		t.Errorf("the next call ended %s with the question %q, want ended with none", again.Kind, again.Question)
-	}
-}
-
 func TestStoppingATurnLeavesNoProcess(t *testing.T) {
 	f := newFixture(t, 1)
 	beat := filepath.Join(t.TempDir(), "beat")
@@ -637,7 +615,6 @@ func TestAWrongRequestIsRefusedAndRunsNothing(t *testing.T) {
 		"an unknown agent":             func(r *Request) { r.Agent.Name = "unknown" },
 		"a provider on copilot":        func(r *Request) { r.Agent = Agent{Name: types.AgentCopilot, Provider: "other"} },
 		"the runner's PATH":            func(r *Request) { r.Env["PATH"] = "/bin" },
-		"the runner's question file":   func(r *Request) { r.Env[QuestionFileEnv] = "/tmp/q" },
 		"an effort claude cannot take": func(r *Request) { r.Agent.Effort = "extreme" },
 	} {
 		req := f.request("turn-1", types.AgentClaude, "")

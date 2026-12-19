@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,20 +20,10 @@ import (
 	"github.com/mika-rafie/alamino/internal/runenv"
 )
 
-// QuestionFileEnv names, in the environment of the agent and of every
-// command it runs, the file in which the run leaves a question for the
-// person. A helper command the agent calls writes the question there, and
-// the run then ends as Asked.
-const QuestionFileEnv = "ALAMINO_QUESTION_FILE"
-
-// maxQuestionBytes bounds the question a run hands on. A longer one is cut.
-const maxQuestionBytes = 64 << 10
-
 // Request is one call of the runner: a role's agent, the prompt to send, and
 // where and how long it may run.
 type Request struct {
-	// ID names the turn: its live log and its question file are named after
-	// it. The caller keeps it with its record of the run. A second call of
+	// ID names the turn: its live log is named after it. The caller keeps it with its record of the run. A second call of
 	// the same run, the audit step or the answer to a question, may give
 	// the same ID once the first call returned, and its log writes on.
 	ID string
@@ -54,7 +43,7 @@ type Request struct {
 	// commands of the quality tools. At least one is given.
 	PathDirs []string
 	// Env are more variables for the agent and its commands, for the helper
-	// commands to read. PATH and QuestionFileEnv are the runner's own.
+	// commands to read. PATH is the runner's own.
 	Env map[string]string
 	// MaxWallTime is how long the agent may run. A run that passes it is
 	// stopped and ends TimedOut. DefaultMaxWallTime when it is not above
@@ -91,9 +80,6 @@ type Kind string
 const (
 	// Ended is a run whose agent finished its turn.
 	Ended Kind = "ended"
-	// Asked is a run whose agent finished its turn with a question for the
-	// person, left in the file QuestionFileEnv names.
-	Asked Kind = "asked"
 	// Failed is a run that could not start, or whose agent ended with an
 	// error.
 	Failed Kind = "failed"
@@ -108,16 +94,16 @@ const (
 // did.
 func (k Kind) IsFailure() bool { return k == Failed || k == TimedOut }
 
-// Outcome is how a turn ended. It holds nothing the agent said but the
-// question it asked: what the agent printed is in the live log only.
+// Outcome is how a turn ended. It holds nothing the agent said: what the
+// agent printed is in the live log only. Whether the role asked the person
+// a question is not the runner's to tell: the role asks through a helper
+// command of the handoff engine, and the caller reads its records once Run
+// returns.
 type Outcome struct {
 	Kind Kind
 	// Reason says why a run failed, timed out or was stopped, in the
 	// runner's words.
 	Reason string
-	// Question is the question the agent left, as text from outside: shown
-	// as text and never as markup.
-	Question string
 	// SessionID is the session to resume this run in, empty when the agent
 	// reported none.
 	SessionID string
@@ -216,7 +202,7 @@ func (r *Runner) check(req *Request) error {
 		switch {
 		case !envKey.MatchString(key):
 			return fmt.Errorf("roleturn: %q cannot name a variable", key)
-		case strings.EqualFold(key, "PATH") || strings.EqualFold(key, QuestionFileEnv):
+		case strings.EqualFold(key, "PATH"):
 			return fmt.Errorf("roleturn: the variable %s is the runner's own", key)
 		}
 	}
@@ -267,17 +253,8 @@ func (r *Runner) run(ctx context.Context, req Request, t *turnState) (Outcome, e
 		return Outcome{}, fmt.Errorf("roleturn: open the log of the turn: %w", err)
 	}
 	defer log.Close()
-	question := r.home.TurnQuestion(req.ID)
-	if err := os.MkdirAll(r.home.TurnsDir(), 0o700); err != nil {
-		return Outcome{}, fmt.Errorf("roleturn: %w", err)
-	}
-	if err := os.Remove(question); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Outcome{}, fmt.Errorf("roleturn: empty the question file: %w", err)
-	}
-	defer os.Remove(question)
-
 	out := Outcome{Log: logPath}
-	a, c, err := r.start(req, question)
+	a, c, err := r.start(req)
 	if err != nil {
 		log.Event("could not start %s: %v", req.Agent.Name, err)
 		out.Kind, out.Reason = Failed, startReason(req.Agent, err)
@@ -332,20 +309,12 @@ func (r *Runner) run(ctx context.Context, req Request, t *turnState) (Outcome, e
 	default:
 		out.Kind = Ended
 	}
-	if q, err := readQuestion(question); err != nil {
-		log.Event("the question file could not be read: %v", err)
-	} else if q != "" {
-		out.Question = q
-		if out.Kind == Ended {
-			out.Kind = Asked
-		}
-	}
 	log.End(out)
 	return out, nil
 }
 
 // start makes the agent of a turn and decides what the call sends it.
-func (r *Runner) start(req Request, questionFile string) (agent.Agent, call, error) {
+func (r *Runner) start(req Request) (agent.Agent, call, error) {
 	args, err := req.Agent.args(req.Worktree)
 	if err != nil {
 		return nil, call{}, err
@@ -355,8 +324,7 @@ func (r *Runner) start(req Request, questionFile string) (agent.Agent, call, err
 		return nil, call{}, err
 	}
 	env := map[string]string{
-		"PATH":          strings.Join(append(slices.Clone(req.PathDirs), os.Getenv("PATH")), string(os.PathListSeparator)),
-		QuestionFileEnv: questionFile,
+		"PATH": strings.Join(append(slices.Clone(req.PathDirs), os.Getenv("PATH")), string(os.PathListSeparator)),
 	}
 	for key, value := range req.Env {
 		env[key] = value
@@ -426,29 +394,4 @@ func tokens(out *Outcome, res *agent.Result, c call) {
 	out.Tokens.CacheReadTokens = agent.PerRoundTokens(res.Usage.CacheReadTokens, prior.CacheReadTokens, true)
 	out.Tokens.CacheCreationTokens = agent.PerRoundTokens(res.Usage.CacheCreationTokens, prior.CacheCreationTokens, true)
 	out.Tokens.ReasoningTokens = agent.PerRoundTokens(res.Usage.ReasoningTokens, prior.ReasoningTokens, true)
-}
-
-// readQuestion reads the question a run left, or nothing when it left none.
-func readQuestion(path string) (string, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxQuestionBytes+1))
-	if err != nil {
-		return "", err
-	}
-	cut := len(data) > maxQuestionBytes
-	if cut {
-		data = data[:maxQuestionBytes]
-	}
-	question := strings.TrimSpace(strings.ToValidUTF8(string(data), "\uFFFD"))
-	if cut && question != "" {
-		question += " [cut]"
-	}
-	return question, nil
 }

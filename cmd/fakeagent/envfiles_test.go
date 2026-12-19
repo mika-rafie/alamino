@@ -7,18 +7,18 @@ import (
 )
 
 func TestAnActionWritesEachTextToTheFileItsVariableNames(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "question")
+	file := filepath.Join(t.TempDir(), "written")
 	t.Setenv("FAKEAGENT_TEST_FILE", file)
 
-	if err := applyActionInDir(t.TempDir(), Action{EnvFiles: map[string]string{"FAKEAGENT_TEST_FILE": "Which one?"}}); err != nil {
+	if err := applyActionInDir(t.TempDir(), Action{EnvFiles: map[string]string{"FAKEAGENT_TEST_FILE": "from the agent"}}); err != nil {
 		t.Fatalf("applyActionInDir: %v", err)
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "Which one?" {
-		t.Errorf("file holds %q, want %q", data, "Which one?")
+	if string(data) != "from the agent" {
+		t.Errorf("file holds %q, want %q", data, "from the agent")
 	}
 }
 

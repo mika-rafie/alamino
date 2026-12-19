@@ -90,9 +90,6 @@ func (l *turnLog) End(out Outcome) {
 	if out.Reason != "" {
 		b.WriteString(": " + out.Reason)
 	}
-	if out.Question != "" {
-		b.WriteString(", with a question")
-	}
 	if out.TokensReported {
 		fmt.Fprintf(&b, ", tokens in %d out %d", out.Tokens.InputTokens, out.Tokens.OutputTokens)
 	}

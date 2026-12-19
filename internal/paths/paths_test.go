@@ -41,8 +41,6 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"CLILog":           p.CLILog(),
 		"AppLog":           p.AppLog(),
 		"ServerPIDsDir":    p.ServerPIDsDir(),
-		"TurnsDir":         p.TurnsDir(),
-		"TurnQuestion":     p.TurnQuestion("turn1"),
 		"TurnLogsDir":      p.TurnLogsDir(),
 		"TurnLog":          p.TurnLog("turn1"),
 	} {

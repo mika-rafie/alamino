@@ -1,6 +1,6 @@
 ---
 name: roleturn
-description: Use when changing how one turn of a role runs (internal/roleturn), its agent and the default agent, its live log, its question file, its session resume and the new run in the place of one, its maximum wall time, the cap on turns at one time and its queue, or the cleanup of its processes.
+description: Use when changing how one turn of a role runs (internal/roleturn), its agent and the default agent, its live log, its session resume and the new run in the place of one, its maximum wall time, the cap on turns at one time and its queue, or the cleanup of its processes.
 user-invocable: false
 metadata:
   internal: true
@@ -16,18 +16,18 @@ Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it ass
 
 - `internal/roleturn/agent.go`: `Agent` (the role's agent, model, effort, extra arguments and provider), `ForRole`, which resolves `pack.DefaultAgent` to the app's default and refuses a provider on any agent but claude, `ProviderSettings`, `Resumes`, `Agents` and `Program`.
 - `internal/roleturn/runner.go`: `Config`, `New`, `Runner` with its cap (`DefaultMaxRunning`, `SetMaxRunning`), its queue and `Turns`, the turns going on, held in memory only.
-- `internal/roleturn/turn.go`: `Request`, `Resume`, `Outcome`, `Kind`, `QuestionFileEnv` and `Runner.Run`.
+- `internal/roleturn/turn.go`: `Request`, `Resume`, `Outcome`, `Kind` and `Runner.Run`.
 - `internal/roleturn/log.go`: the live log of a turn.
-- `internal/paths`: `TurnLog` (`logs/turns/<id>.log`) and `TurnQuestion` (`turns/<id>.question`).
+- `internal/paths`: `TurnLog` (`logs/turns/<id>.log`).
 
 ## A turn
 
-- `Run` refuses a request it cannot run with an error and starts nothing: an ID that cannot name a file, a worktree that is not under `CardsDir`, no folder for the `PATH`, or one that is not an absolute folder, an empty prompt, a resume with no prompt for a new run, an agent alamino does not know or `default`, a provider on an agent but claude, a model or effort the agent cannot express, and a variable of the request named `PATH` or `QuestionFileEnv`.
+- `Run` refuses a request it cannot run with an error and starts nothing: an ID that cannot name a file, a worktree that is not under `CardsDir`, no folder for the `PATH`, or one that is not an absolute folder, an empty prompt, a resume with no prompt for a new run, an agent alamino does not know or `default`, a provider on an agent but claude, a model or effort the agent cannot express, and a variable of the request named `PATH`.
   Regression: `TestAWrongRequestIsRefusedAndRunsNothing`.
 - A turn the person can fix ends `Failed` with a reason and starts no agent: a program that is not found, and a provider whose `.claude/providers/NAME.json` is not in the worktree.
   A provider's file reaches claude as `--settings <file>`, after the pack's arguments.
   Regression: `TestAProviderNeedsItsSettingsFileInTheWorktree`, `TestAnAgentThatCannotStartFails`.
-- The agent's environment is set through `agent.Options.Environment`, which reaches every adapter's subprocess: `PATH` with the request's `PathDirs` first, in their order, `QuestionFileEnv`, and the request's own variables.
+- The agent's environment is set through `agent.Options.Environment`, which reaches every adapter's subprocess: `PATH` with the request's `PathDirs` first, in their order, and the request's own variables.
   Regression: `TestTheFoldersOfTheRequestAreFirstOnThePathAndTheVariablesReachTheAgent`.
 - The prompt goes to the adapter as it is, which sends it on standard input or as an argument, never through a shell.
   The runner adds no text of its own to it: the framing and `agent.WorktreeSteering` are the caller's to put in.
@@ -35,13 +35,12 @@ Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it ass
 
 ## How a turn ends
 
-- `Ended`, `Asked`, `Failed`, `TimedOut` or `Stopped`, and `Kind.IsFailure` is true for the two failures.
-- A run whose agent left a question in the file `QuestionFileEnv` names, and ended without an error, is `Asked`, with the question cut at 64 KiB and made valid UTF-8.
-  The runner empties the file before the run and removes it after.
-  A helper command writes the question there: the fake agent does it with `env_files`.
-  Regression: `TestAQuestionEndsTheTurnAsAsked`.
+- `Ended`, `Failed`, `TimedOut` or `Stopped`, and `Kind.IsFailure` is true for the two failures.
+- The runner does not tell whether a role asked the person a question.
+  A role asks through the helper command its role file names (`pack_dashboard_request.sh clarify`), which the handoff engine records, and the caller reads whether a turn asked from those records once `Run` returns.
+  The answer comes back as a `Resume`, with `FreshPrompt` for an agent that cannot resume.
 - `Reason` is a sentence of the runner's.
-  The error of an agent can quote what it printed, so it goes to the log only, and `Outcome` holds nothing the agent said but its question.
+  The error of an agent can quote what it printed, so it goes to the log only, and `Outcome` holds nothing the agent said.
 - `Tokens` is what the call spent and `SessionTokens` what the session spent so far: for an agent that counts the whole session (`Result.SessionUsageCumulative`, codex) the call is the difference from `Resume.SessionTokens`.
   Regression: `TestTheTokensOfAResumedCallAreItsOwn`.
 - `WallTime` is how long the agent ran, and `Queued` how long the turn waited for a slot.

@@ -161,16 +161,6 @@ func (p *Paths) CLILog() string { return filepath.Join(p.root, "logs", "cli.log"
 // AppLog is the log of the desktop app.
 func (p *Paths) AppLog() string { return filepath.Join(p.root, "logs", "app.log") }
 
-// TurnsDir holds what the role runs going on keep outside the worktree of
-// their card: the file in which a run leaves the question it asks.
-func (p *Paths) TurnsDir() string { return filepath.Join(p.root, "turns") }
-
-// TurnQuestion is the file in which one role run leaves the question it asks
-// the person. The runner empties it before the run and reads it after.
-func (p *Paths) TurnQuestion(turnID string) string {
-	return filepath.Join(p.root, "turns", turnID+".question")
-}
-
 // TurnLogsDir holds the live logs of the role runs.
 func (p *Paths) TurnLogsDir() string { return filepath.Join(p.root, "logs", "turns") }
 
