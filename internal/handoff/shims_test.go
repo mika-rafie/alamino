@@ -60,7 +60,12 @@ func TestTheHelperCommandsAreWrittenUnderTheNamesTheRoleFilesGive(t *testing.T) 
 	}
 
 	sh, err := exec.LookPath("sh")
-	if err != nil {
+	switch {
+	case err != nil && os.Getenv("CI") != "":
+		// Every runner of CI has a POSIX shell, Git Bash on Windows, so a
+		// run there proves the helpers run through one.
+		t.Fatalf("no POSIX shell to run the helper commands with in CI: %v", err)
+	case err != nil:
 		t.Skip("no POSIX shell to run the helper commands with")
 	}
 	for _, h := range Helpers {
