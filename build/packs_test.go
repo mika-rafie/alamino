@@ -35,6 +35,48 @@ func readTree(t *testing.T, root string) map[string][]byte {
 	return files
 }
 
+// The vendored folder is what the step writes: each file is the git blob
+// MANIFEST names, nothing is there that MANIFEST does not name, and the
+// README and MANIFEST are written as the step writes them.
+func TestTheVendoredPacksAreWhatTheStepWrote(t *testing.T) {
+	files := readTree(t, filepath.Join("..", packsFolder))
+	manifest, ok := files[packsManifest]
+	if !ok {
+		t.Fatalf("%s has no %s", packsFolder, packsManifest)
+	}
+	var listed []vendoredFile
+	for _, line := range strings.Split(strings.TrimSuffix(string(manifest), "\n"), "\n") {
+		blob, name, ok := strings.Cut(line, "  ")
+		if !ok {
+			t.Fatalf("%s holds %q", packsManifest, line)
+		}
+		listed = append(listed, vendoredFile{path: name, blob: blob})
+	}
+	if got := packsManifestText(listed); !bytes.Equal(got, manifest) {
+		t.Errorf("%s is not written as the step writes it", packsManifest)
+	}
+	if got := packsReadmeText(pack.Sources); !bytes.Equal(got, files[packsReadme]) {
+		t.Errorf("%s is not what the step writes from pack.Sources:\n%s", packsReadme, got)
+	}
+	for _, f := range listed {
+		data, ok := files[f.path]
+		switch {
+		case !ok:
+			t.Errorf("%s names %s, which is not there", packsManifest, f.path)
+		case gitBlob(data) != f.blob:
+			t.Errorf("%s is not the file that was copied (blob %s, want %s): run go run ./build vendorpacks", f.path, gitBlob(data), f.blob)
+		}
+		if !slices.ContainsFunc(pack.Sources, func(s pack.Source) bool { return strings.HasPrefix(f.path, s.Into+"/") }) {
+			t.Errorf("%s is in no folder of pack.Sources", f.path)
+		}
+	}
+	for name := range files {
+		if name != packsManifest && name != packsReadme && !slices.ContainsFunc(listed, func(f vendoredFile) bool { return f.path == name }) {
+			t.Errorf("%s is in %s and %s does not name it", name, packsFolder, packsManifest)
+		}
+	}
+}
+
 func TestTheStepCopiesEachFolderAtItsPinUnchanged(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	repo.Write("swarmforge/constitution/articles/common.prompt", "shared at the pin\n")
@@ -106,5 +148,28 @@ func TestTheStepCopiesEachFolderAtItsPinUnchanged(t *testing.T) {
 	empty := []pack.Source{{Into: "packs/none", Branch: "duo", Commit: duo, From: "nothing-here"}}
 	if err := writeBuiltin(repo.Dir, empty, dest); err == nil || !strings.Contains(err.Error(), "holds no file") {
 		t.Errorf("a folder with no file gave %v", err)
+	}
+}
+
+// With ALAMINO_SWARMFORGE naming a swarm-forge repository that holds the
+// pins, the step writes exactly what is vendored. CI has none, and the
+// blobs of MANIFEST stand in for it there.
+func TestTheStepWritesTheVendoredPacksAgain(t *testing.T) {
+	repo := os.Getenv("ALAMINO_SWARMFORGE")
+	if repo == "" {
+		t.Skip("ALAMINO_SWARMFORGE names no swarm-forge repository")
+	}
+	dest := filepath.Join(t.TempDir(), "builtin")
+	if err := writeBuiltin(repo, pack.Sources, dest); err != nil {
+		t.Fatal(err)
+	}
+	got, want := readTree(t, dest), readTree(t, filepath.Join("..", packsFolder))
+	if len(got) != len(want) {
+		t.Errorf("the step writes %d files, and %d are vendored", len(got), len(want))
+	}
+	for name, data := range want {
+		if !bytes.Equal(got[name], data) {
+			t.Errorf("%s differs from what the step writes", name)
+		}
 	}
 }
