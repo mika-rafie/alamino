@@ -120,10 +120,10 @@ func (e *Engine) EnsureWorktree(ctx context.Context, card db.Card) (err error) {
 		return err
 	}
 	repo := e.cloneOf(task)
-	if _, err := os.Lstat(dir); err == nil {
-		if err := repo.RemoveWorktree(ctx, dir); err != nil {
-			return err
-		}
+	// What is left there goes, and the clone forgets a worktree whose
+	// folder is gone, or it would refuse to make it again.
+	if err := repo.RemoveWorktree(ctx, dir); err != nil {
+		return err
 	}
 	return repo.AddBranchWorktree(ctx, dir, card.Branch, card.BaseCommit)
 }
