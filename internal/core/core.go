@@ -15,6 +15,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/agentsession"
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/pack"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/runenv"
@@ -32,6 +33,9 @@ type Core struct {
 	// toolSources is where a setup of the quality tools fetches from: the
 	// real places, which tests replace with folders of their own.
 	toolSources qualitytools.Sources
+	// packs opens the packs a card can go down: the ones the programs
+	// carry, which tests replace with packs of their own.
+	packs func() (*pack.Library, error)
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex
@@ -61,6 +65,7 @@ func Open(home *paths.Paths) (*Core, error) {
 	}
 	return &Core{
 		db: database, home: home, now: time.Now,
+		packs:   pack.Builtin,
 		readers: agentsession.Readers(),
 		// Where the agents keep their sessions is settled once, here, from
 		// the environment the program was started in.
