@@ -13,17 +13,45 @@ import (
 
 func TestWriteRunsTheStandInOnceAndLeavesItWorking(t *testing.T) {
 	dir := t.TempDir()
-	runs := filepath.Join(dir, "runs")
-	path, script := filepath.Join(dir, "tool"), "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$1\"\n"
-	if runtime.GOOS == "windows" {
-		path, script = filepath.Join(dir, "tool.cmd"), "@echo off\r\necho %~2>> \"%~1\"\r\n"
-	}
+	path, script := recorder(dir, "tool")
 	if got := Write(t, path, script); got != path {
 		t.Fatalf("Write = %q, want %q", got, path)
 	}
-	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+	assertRunsOnlyWhenAsked(t, path)
+}
+
+func TestCopyRunsTheCopyOnceAndLeavesItWorking(t *testing.T) {
+	dir := t.TempDir()
+	path, script := recorder(dir, "built")
+	copied := filepath.Join(dir, filepath.Base(path)+"-copy"+filepath.Ext(path))
+	if err := Copy(Write(t, path, script), copied); err != nil {
+		t.Fatal(err)
+	}
+	assertRunsOnlyWhenAsked(t, copied)
+	if err := Copy(filepath.Join(dir, "missing"), filepath.Join(dir, "other")); err == nil {
+		t.Fatal("Copy of a program that is not there succeeded")
+	}
+}
+
+// recorder is a stand-in that appends its second argument to the file its
+// first argument names.
+func recorder(dir, name string) (path, script string) {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, name+".cmd"), "@echo off\r\necho %~2>> \"%~1\"\r\n"
+	}
+	return filepath.Join(dir, name), "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$1\"\n"
+}
+
+// assertRunsOnlyWhenAsked checks that the warm-up run of a recorder did
+// nothing and that the recorder still records when run for real.
+func assertRunsOnlyWhenAsked(t *testing.T, path string) {
+	t.Helper()
+	// Past its first line, the warm-up run would have recorded into a file
+	// named WarmUp in the folder it ran from.
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), WarmUp)); !os.IsNotExist(err) {
 		t.Fatalf("the warm-up run did more than exit: %v", err)
 	}
+	runs := filepath.Join(t.TempDir(), "runs")
 	out, err := exec.Command(path, runs, "after").CombinedOutput()
 	if err != nil {
 		t.Fatalf("run the stand-in: %v\n%s", err, out)
@@ -94,6 +122,11 @@ type fatalRecorder struct {
 }
 
 func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatal(args ...any) {
+	r.message = fmt.Sprint(args...)
+	runtime.Goexit()
+}
 
 func (r *fatalRecorder) Fatalf(format string, args ...any) {
 	r.message = fmt.Sprintf(format, args...)

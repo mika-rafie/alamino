@@ -6,12 +6,14 @@
 // new program inside a time window it measures would measure that check and
 // fail at random. Write runs every stand-in once, with WarmUp as its only
 // argument, so the check is paid where the stand-in is written and not where
-// it is timed. TestEveryStandInIsWrittenByWrite keeps a test from writing a
-// program another way.
+// it is timed. Copy does the same for a built program, such as cmd/fakeagent,
+// which exits on WarmUp itself. TestEveryStandInIsWrittenByWrite keeps a test
+// from writing a program another way.
 package standin
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +23,8 @@ import (
 )
 
 // WarmUp is the argument that makes a stand-in exit at once. Write puts a
-// line at the top of every stand-in that does so.
+// line at the top of every script that does so, and a built stand-in checks
+// for it itself.
 const WarmUp = "--alamino-test-warm-up"
 
 // Write writes script as a program at path, runs it once with WarmUp, and
@@ -41,12 +44,34 @@ func Write(t testing.TB, path, script string) string {
 	if runtime.GOOS == "windows" && strings.HasPrefix(script, "#!") {
 		return path
 	}
+	if err := runOnce(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Copy puts a copy of the built program at from at to, and runs it once with
+// WarmUp. It returns an error and takes no test, so a TestMain that builds a
+// stand-in for a whole package can call it.
+func Copy(from, to string) error {
+	program, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, program, 0o700); err != nil {
+		return err
+	}
+	return runOnce(to)
+}
+
+// runOnce runs the stand-in at path with WarmUp, from the folder it is in.
+func runOnce(path string) error {
 	warm := exec.Command(path, WarmUp)
 	warm.Dir = filepath.Dir(path)
 	if out, err := warm.CombinedOutput(); err != nil {
-		t.Fatalf("run stand-in %s once: %v\n%s", path, err, out)
+		return fmt.Errorf("run stand-in %s once: %w\n%s", path, err, out)
 	}
-	return path
+	return nil
 }
 
 // withWarmUpExit returns script with a first line that exits when WarmUp is
