@@ -323,9 +323,14 @@ func TestTheWatchTellsWhenASetupOrAMeasurementStartsAndEnds(t *testing.T) {
 	// The watch looks first, so what is held after it started is a change.
 	time.Sleep(2 * changeCheck)
 
-	lock, held, err := filelock.TryLock(home.ToolsRunning())
-	if err != nil || !held {
-		t.Fatalf("TryLock: %v %v", held, err)
+	// The watch holds a share of the lock for a moment each time it looks,
+	// so the lock is taken as a setup or a check takes it: by waiting for
+	// that moment to pass.
+	taking, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	lock, err := filelock.Wait(taking, home.ToolsRunning())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
 	}
 	told("a setup started")
 	if err := lock.Unlock(); err != nil {

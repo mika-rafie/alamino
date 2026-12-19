@@ -42,6 +42,7 @@ Owners: `internal/agent` (one adapter per harness CLI), `internal/agentcfg` (mod
 - `RunOpts.Session` asks an adapter to start or resume a native session, and an adapter without support ignores it and runs cold.
   The caller detects that by an empty `Result.SessionID`.
 - `agent.SupportsSessionResume` is true for claude, codex, grok, antigravity, and pi, and false for rovodev, opencode, copilot, and ACP targets (`TestSupportsSessionResume_PerAdapter`).
+  `roleturn.Resumes` reads it, so the settings and the role runner say the same (`roleturn` skill).
 - claude resumes with `--resume <id>` (`claudeAgent.buildArgs`).
 - codex resumes with `codex exec resume <extraArgs> <id> - --json` (`codexAgent.buildArgs`).
   `codex exec resume` accepts fewer flags than `codex exec` (no `--color`, no `-s` or `--sandbox`), so `--color never` is added only on a fresh session.
@@ -63,6 +64,7 @@ Owners: `internal/agent` (one adapter per harness CLI), `internal/agentcfg` (mod
 ## Environment
 
 - `Options.Environment` (`runenv.Overlay`) reaches every adapter subprocess through `subprocessContext`.
+  `RunOpts.Env` does not reach antigravity, so a caller that must reach every agent, as `internal/roleturn` does with `PATH`, sets `Options.Environment`.
 - `runenv.Overlay.String` and `GoString` print variable names only, because a value can be a credential.
 
 ## Managed servers

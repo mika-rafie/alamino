@@ -53,9 +53,15 @@ func runClaude(args []string, promptReader io.Reader, scenario *Scenario) int {
 	// emits init + assistant + result events; alamino's parser ignores
 	// any type it doesn't know, so init is optional. We emit one assistant
 	// event with the text content + a result event with the structured
-	// output and final usage.
+	// output and final usage. Every event carries the session, as real
+	// claude's do: the one --resume names, or a new one.
+	sessionID := argAfter(args, "--resume")
+	if sessionID == "" {
+		sessionID = newSessionID("fake-claude-")
+	}
 	_ = enc.Encode(map[string]any{
-		"type": "assistant",
+		"type":       "assistant",
+		"session_id": sessionID,
 		"message": map[string]any{
 			"usage": map[string]int{
 				"input_tokens":  100,
@@ -68,6 +74,7 @@ func runClaude(args []string, promptReader io.Reader, scenario *Scenario) int {
 	})
 	_ = enc.Encode(map[string]any{
 		"type":              "result",
+		"session_id":        sessionID,
 		"subtype":           "success",
 		"is_error":          false,
 		"structured_output": json.RawMessage(action.structuredJSON()),
