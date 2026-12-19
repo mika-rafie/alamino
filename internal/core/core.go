@@ -33,15 +33,20 @@ type Core struct {
 	// real places, which tests replace with folders of their own.
 	toolSources qualitytools.Sources
 
-	// checking guards checks and closing.
-	checking sync.Mutex
+	// runs guards checks, tooling and closing.
+	runs sync.Mutex
 	// checks is the checks of a recipe this program runs, by the id of the
 	// project.
 	checks map[int64]*runningCheck
-	// closing says the core is closing, so no check starts.
+	// tooling is the setup of the tools or the measurement this program
+	// runs, and nil when it runs none. One runs at a time, in either
+	// program.
+	tooling *runningTools
+	// closing says the core is closing, so nothing starts.
 	closing bool
-	// checksRunning counts the checks of this program that have not ended.
-	checksRunning sync.WaitGroup
+	// running counts the checks, setups and measurements of this program
+	// that have not ended.
+	running sync.WaitGroup
 }
 
 // Open makes the folders of the app's home, opens the database and brings
@@ -69,11 +74,12 @@ func Open(home *paths.Paths) (*Core, error) {
 const changeCheck = 500 * time.Millisecond
 
 // WatchChanges calls changed soon after anything is written to the database,
-// by this program or by the other one, and soon after a check of a recipe
-// starts or ends in either, and returns when ctx ends. The window reads again
-// what it shows when it is told, so a task added on the command line appears
-// there without a restart, and so does a check started there. changed is
-// called once at a time.
+// by this program or by the other one, and soon after a check of a recipe, a
+// setup of the tools or a measurement starts or ends in either, and returns
+// when ctx ends. The window reads again what it shows when it is told, so a
+// task added on the command line appears there without a restart, and so
+// does a check or a measurement started there. changed is called once at a
+// time.
 func (c *Core) WatchChanges(ctx context.Context, changed func()) error {
 	var once sync.Mutex
 	tell := func() {
@@ -86,7 +92,7 @@ func (c *Core) WatchChanges(ctx context.Context, changed func()) error {
 	checks := make(chan struct{})
 	go func() {
 		defer close(checks)
-		c.watchChecks(ctx, changeCheck, tell)
+		c.watchRuns(ctx, changeCheck, tell)
 	}()
 	err := c.db.Watch(ctx, changeCheck, tell)
 	cancel()
@@ -94,12 +100,13 @@ func (c *Core) WatchChanges(ctx context.Context, changed func()) error {
 	return err
 }
 
-// watchChecks calls changed soon after a check of a recipe starts or ends,
-// in this program or the other one, until ctx ends. A check writes nothing
-// before it ends, and a stopped one nothing at all, so the lock it holds
-// while it runs is what tells of it.
-func (c *Core) watchChecks(ctx context.Context, every time.Duration, changed func()) {
-	last := c.checksRunningNow()
+// watchRuns calls changed soon after a check of a recipe, a setup of the
+// tools or a measurement starts or ends, in this program or the other one,
+// until ctx ends. None writes to the database before it ends, and a stopped
+// one or a setup nothing at all, so the lock each holds while it runs is
+// what tells of it.
+func (c *Core) watchRuns(ctx context.Context, every time.Duration, changed func()) {
+	last := c.runningNow()
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -108,17 +115,18 @@ func (c *Core) watchChecks(ctx context.Context, every time.Duration, changed fun
 			return
 		case <-ticker.C:
 		}
-		if now := c.checksRunningNow(); !maps.Equal(now, last) {
+		if now := c.runningNow(); !maps.Equal(now, last) {
 			last = now
 			changed()
 		}
 	}
 }
 
-// Close stops the checks this program runs, waits until their working trees
-// are gone, and closes the database.
+// Close stops the checks, the setup of the tools and the measurement this
+// program runs, waits until each has ended and its working tree is gone, and
+// closes the database.
 func (c *Core) Close() error {
-	c.stopChecks()
+	c.stopRuns()
 	return c.db.Close()
 }
 
