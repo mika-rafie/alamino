@@ -175,7 +175,7 @@ func shapeLines(p *pack.Pack, s survey.Survey) []string {
 			for _, f := range u.Frameworks {
 				names = append(names, f.Name)
 			}
-			line += "; built with " + strings.Join(names, ", ")
+			line += "; it uses " + strings.Join(names, ", ")
 		}
 		lines = append(lines, line+".")
 	}
