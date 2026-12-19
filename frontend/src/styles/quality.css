@@ -55,8 +55,15 @@
 }
 
 .quality-facts .fact-path {
-  margin-left: var(--space-1);
   color: var(--color-text-muted);
+}
+
+/* The version, then its path, which goes under it with no leading space when the line is full. */
+.quality-python {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+  align-items: baseline;
 }
 
 .quality-missing {

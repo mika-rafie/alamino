@@ -154,12 +154,12 @@ function ToolsSection({ runs }: { runs: ToolRuns }) {
       <dl className="quality-facts">
         <div>
           <dt>Python</dt>
-          <dd>
+          <dd className={tools.python === null ? undefined : "quality-python"}>
             {tools.python === null ? (
               <span className="fact-note">None that the tools run on</span>
             ) : (
               <>
-                {tools.python.version} <span className="fact-path">{tools.python.path}</span>
+                <span>{tools.python.version}</span> <span className="fact-path">{tools.python.path}</span>
               </>
             )}
           </dd>
