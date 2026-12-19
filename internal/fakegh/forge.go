@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"os"
 	"sort"
+
+	"github.com/mika-rafie/alamino/internal/atomicfile"
 )
 
 // Forge is one repository on GitHub.
@@ -169,5 +171,5 @@ func (f *Forge) Save(path string) error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return atomicfile.Replace(tmp, path)
 }

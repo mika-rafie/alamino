@@ -75,6 +75,7 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 
 - `RotatingWriter.rotateLocked` copies the current file into the backup chain and truncates it in place with `os.Truncate(path, 0)`, so a subprocess that still holds a descriptor for the path keeps writing to the live file (`TestRotationKeepsCurrentInodeForHeldDescriptors`).
 - A log and the folder it is in are readable by their owner only (`fileMode`, `dirMode`), and opening a log that was readable by others narrows it (`TestOpenNarrowsALogThatWasReadableByOthers`).
+- Backups are moved and removed with `atomicfile.Rename` and `atomicfile.Remove`, which on Windows try again for a few seconds while another handle (a person's editor, a reader of the log) holds the file, as Windows refuses to move or remove an open file.
 - `ProgramLogPolicy` is the one policy: the app's log and the command-line program's log rotate the same way.
 
 ## Not wired today

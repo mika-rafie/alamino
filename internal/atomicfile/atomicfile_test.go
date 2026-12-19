@@ -57,3 +57,46 @@ func TestANextFileThatCannotBeMovedIsRemoved(t *testing.T) {
 		t.Errorf("the next file is left: %v", err)
 	}
 }
+
+// held opens a file for a moment, as a reader does, and closes it after a
+// while in the background.
+func heldFor(t *testing.T, path string, d time.Duration) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(d, func() { f.Close() })
+	t.Cleanup(func() {
+		timer.Stop()
+		f.Close()
+	})
+}
+
+func TestAFileIsMovedAndRemovedWhileItIsRead(t *testing.T) {
+	dir := t.TempDir()
+	older := filepath.Join(dir, "app.log.1")
+	oldest := filepath.Join(dir, "app.log.2")
+	for _, path := range []string{older, oldest} {
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heldFor(t, oldest, 200*time.Millisecond)
+	if err := Remove(oldest); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	heldFor(t, older, 200*time.Millisecond)
+	if err := Rename(older, oldest); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	if text, err := os.ReadFile(oldest); err != nil || string(text) != "app.log.1" {
+		t.Errorf("the moved file holds %q, %v", text, err)
+	}
+	if _, err := os.Stat(older); !os.IsNotExist(err) {
+		t.Errorf("the file moved is still at its old name: %v", err)
+	}
+	if err := Rename(older, oldest); !os.IsNotExist(err) {
+		t.Errorf("moving a file that is not there: %v", err)
+	}
+}

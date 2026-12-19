@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mika-rafie/alamino/internal/atomicfile"
 	"github.com/mika-rafie/alamino/internal/git"
 )
 
@@ -114,8 +115,7 @@ func (c Clone) SetExcluded(files []string) error {
 	if err := os.WriteFile(next, []byte(b.String()), 0o600); err != nil {
 		return fmt.Errorf("write what git passes over: %w", err)
 	}
-	if err := os.Rename(next, filepath.Join(info, "exclude")); err != nil {
-		os.Remove(next)
+	if err := atomicfile.Replace(next, filepath.Join(info, "exclude")); err != nil {
 		return fmt.Errorf("write what git passes over: %w", err)
 	}
 	return nil
