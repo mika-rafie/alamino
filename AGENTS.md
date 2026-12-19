@@ -52,7 +52,7 @@ Safest local verification sequence after non-trivial changes:
   The one line a shell runs is a command of a setup recipe that a person confirmed.
 - No telemetry, no update check and no analytics client.
   The programs contact the origin of a registered project, and only to fetch (`internal/clone`).
-  The one other place is reached only by the setup of the quality tools a person asks for (`alamino tools setup`): PyPI for the two packages pinned by hash in `internal/qualitytools/requirements.txt`, and the release host of the grammars.
+  The one other place is reached only by the setup of the quality tools a person asks for (`alamino tools setup`, or Quality in the app): PyPI for the two packages pinned by hash in `internal/qualitytools/requirements.txt`, and the release host of the grammars.
   The tools fetch nothing when they measure, though the commands of a confirmed recipe reach what they reach.
   The README's "Security notes" say so, and a change that adds another place updates them.
 - The quality tools (crapper, dryer, mutator) are vendored at a pinned commit under `internal/qualitytools/vendored` by `go run ./build vendortools`, with their licences and the patches of `internal/qualitytools/patches`, and are never edited by hand.
