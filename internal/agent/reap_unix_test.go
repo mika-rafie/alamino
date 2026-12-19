@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/shellenv"
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 const nativeAgentEscapedPipeHelperEnv = "ALAMINO_AGENT_NATIVE_PIPE_HELPER"
@@ -477,9 +478,7 @@ func runFakeClaudeResult(t *testing.T, dir, holder string, schema json.RawMessag
 {"type":"result","subtype":"success","is_error":false,"result":"ok","structured_output":{"ok":true}}`
 	bin := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ncat > /dev/null\n" + holder + "printf '%s\\n' '" + events + "'\nexit 0\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake claude: %v", err)
-	}
+	standin.Write(t, bin, script)
 	return (&claudeAgent{bin: bin}).runOnce(context.Background(), RunOpts{Prompt: "p", CWD: dir, JSONSchema: schema, RequireCompletedChildren: true})
 }
 

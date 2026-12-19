@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mika-rafie/alamino/internal/standin"
 )
 
 // deliveryTestPrompt is a multi-line prompt with the characters that a wrong
@@ -64,9 +66,7 @@ done`, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`}
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "fake-agent")
 			script := "#!/bin/sh\nset -eu\n" + tc.capture + "\nprintf '%s\\n' '" + tc.response + "'\n"
-			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			standin.Write(t, bin, script)
 			prompt := deliveryTestPrompt(dir)
 			a := WithSteering(tc.newAgent(bin))
 			t.Cleanup(func() { _ = a.Close() })
