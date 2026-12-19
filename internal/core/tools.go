@@ -97,7 +97,7 @@ func (c *Core) Tools(ctx context.Context) (Tools, error) {
 // or a measurement runs, from this program or the other one. progress is
 // told how it goes. StopSetup stops it, and so does closing the core; what
 // it finished is kept, and the next setup does the rest.
-func (c *Core) SetUpTools(ctx context.Context, progress SetupProgress) (tools Tools, err error) {
+func (c *Core) SetUpTools(ctx context.Context, progress SetupProgress) (Tools, error) {
 	facts, err := c.tools().Inspect(ctx)
 	if err != nil {
 		return Tools{}, err
@@ -106,15 +106,24 @@ func (c *Core) SetUpTools(ctx context.Context, progress SetupProgress) (tools To
 	if err := toolsAllow(c.toolsView(facts, use), status.SetUpTools); err != nil {
 		return Tools{}, err
 	}
+	if err := c.setUp(ctx, facts, progress); err != nil {
+		return Tools{}, err
+	}
+	// The setup has ended, so the tools are read with none running.
+	return c.Tools(ctx)
+}
+
+// setUp runs a setup the status allows.
+func (c *Core) setUp(ctx context.Context, facts qualitytools.Facts, progress SetupProgress) (err error) {
 	ctx, release, err := c.lockTools(ctx, &runningTools{use: status.SettingUpHere})
 	if errors.Is(err, errToolsTaken) {
 		// One started between the look of the status and the lock, so the
 		// refusal is the one the status gives now.
 		use, _ := c.usedNow()
-		return Tools{}, toolsAllow(c.toolsView(facts, use), status.SetUpTools)
+		return toolsAllow(c.toolsView(facts, use), status.SetUpTools)
 	}
 	if err != nil {
-		return Tools{}, err
+		return err
 	}
 	defer func() {
 		if err != nil && ctx.Err() != nil {
@@ -125,16 +134,16 @@ func (c *Core) SetUpTools(ctx context.Context, progress SetupProgress) (tools To
 
 	log, err := c.openLog(c.home.ToolsLog())
 	if err != nil {
-		return Tools{}, err
+		return err
 	}
 	defer log.Close()
 	if progress.Started != nil {
 		progress.Started(c.home.ToolsLog())
 	}
 	if err := c.tools().Setup(ctx, log, qualitytools.Progress{Running: progress.Running, Ran: progress.Ran}); err != nil {
-		return Tools{}, fmt.Errorf("the tools were not set up: %w. What it printed is in %s", err, c.home.ToolsLog())
+		return fmt.Errorf("the tools were not set up: %w. What it printed is in %s", err, c.home.ToolsLog())
 	}
-	return c.Tools(ctx)
+	return nil
 }
 
 // StopSetup stops the setup of the tools that this program runs, and

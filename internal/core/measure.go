@@ -440,10 +440,20 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		killed, survived := int64(scores.Mutation.Killed), int64(scores.Mutation.Survived)
 		stored.MutantsKilled, stored.MutantsSurvived = &killed, &survived
 	}
-	if stored.ID, err = c.db.AddQualitySample(ctx, stored); err != nil {
+	if _, err = c.db.AddQualitySample(ctx, stored); err != nil {
 		return Sample{}, err
 	}
-	return sampleOf(stored), nil
+	// The sample is returned as it is read back, so it is the one the
+	// command shows, to the precision and in the zone the database keeps.
+	// The lock of the tools says no other measurement stored one since.
+	kept, err := c.db.QualitySamples(ctx, row.ID, 1)
+	if err != nil {
+		return Sample{}, err
+	}
+	if len(kept) == 0 {
+		return Sample{}, fmt.Errorf("the sample of %s was not kept", row.Name)
+	}
+	return sampleOf(kept[0]), nil
 }
 
 // StopMeasurement stops the measurement of a project that this program
