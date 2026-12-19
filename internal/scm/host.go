@@ -3,9 +3,7 @@ package scm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -66,50 +64,7 @@ func stripPort(host string) string {
 	return host
 }
 
-// ExtractPRNumber returns the trailing numeric segment from a PR URL, such as
-// the N in GitHub's /owner/repo/pull/N.
-func ExtractPRNumber(prURL string) (string, error) {
-	trimmed := strings.TrimRight(prURL, "/")
-	parts := strings.Split(trimmed, "/")
-	if len(parts) == 0 {
-		return "", fmt.Errorf("invalid PR URL: %s", prURL)
-	}
-	num := parts[len(parts)-1]
-	if num == "" {
-		return "", fmt.Errorf("invalid PR URL: %s", prURL)
-	}
-	if _, err := strconv.Atoi(num); err != nil {
-		return "", fmt.Errorf("invalid PR number %q in URL: %s", num, prURL)
-	}
-	return num, nil
-}
-
-// PR identifies a pull request on a provider.
-type PR struct {
-	Number string
-	URL    string
-	// HeadSHA is the commit the caller expects the PR head to be. A non-empty
-	// value scopes check discovery to the PR's exact head commit: providers
-	// that expose CI outside the PR check rollup include those runs, and report
-	// the head they actually read in ObservedHeadSHA.
-	HeadSHA string
-	// ObservedHeadSHA is set by head-reporting adapters only after obtaining
-	// provider evidence during GetChecks, even if a later discovery read fails.
-	// It must never be copied from the requested HeadSHA on a failed lookup.
-	// Callers clear it before each read; an empty value supplies no observation.
-	ObservedHeadSHA string
-	// BaseBranch is the provider's actual target branch for this PR. It is
-	// authoritative once a PR exists.
-	BaseBranch string
-}
-
-// PRContent is the title + body for creating or updating a PR.
-type PRContent struct {
-	Title string
-	Body  string
-}
-
-// PRState is the normalized lifecycle state of a PR.
+// PRState is where a pull request is in its life.
 type PRState string
 
 const (
@@ -118,33 +73,71 @@ const (
 	PRStateClosed PRState = "CLOSED"
 )
 
-// MergeableState is the normalized merge-conflict status of a PR.
+// MergeableState says whether a pull request can be merged as it is.
 type MergeableState string
 
 const (
 	MergeableOK       MergeableState = "MERGEABLE"
 	MergeableConflict MergeableState = "CONFLICTING"
-	MergeablePending  MergeableState = "PENDING"
-	MergeableUnknown  MergeableState = "UNKNOWN"
-	// MergeableBehind is a conflict-free PR the provider still refuses to merge
-	// because its base requires branches to be up to date (GitHub's
-	// mergeStateStatus BEHIND).
+	// MergeablePending is a state GitHub has not worked out yet. It does so
+	// after a read asks, so a later read has it.
+	MergeablePending MergeableState = "PENDING"
+	// MergeableBehind is a pull request without conflicts that GitHub still
+	// refuses to merge, because its base requires branches to be up to date.
 	MergeableBehind MergeableState = "BEHIND"
 )
 
-// Conflict reports whether the state indicates a known merge conflict.
+// Conflict reports whether the pull request conflicts with its base.
 func (s MergeableState) Conflict() bool { return s == MergeableConflict }
 
-// Behind reports whether the PR must be brought up to date with its base
-// before the provider will merge it.
+// Behind reports whether the pull request must be brought up to date with
+// its base before GitHub merges it.
 func (s MergeableState) Behind() bool { return s == MergeableBehind }
 
-// Resolved reports whether the state is final (MERGEABLE, BEHIND or CONFLICTING).
+// Resolved reports whether GitHub has worked the state out.
 func (s MergeableState) Resolved() bool {
 	return s == MergeableOK || s == MergeableBehind || s == MergeableConflict
 }
 
-// CheckBucket is the normalized outcome of a CI check.
+// NewPR is a pull request to open: from the branch Head into the branch Base
+// of the same repository.
+type NewPR struct {
+	Title string
+	Body  string
+	Base  string
+	Head  string
+}
+
+// PullRequest is what GitHub says of one pull request, read at one moment.
+type PullRequest struct {
+	Number int
+	URL    string
+	State  PRState
+	Title  string
+	Body   string
+	// Base is the branch the pull request merges into, and Head the branch
+	// it merges from, at the commit HeadCommit.
+	Base       string
+	Head       string
+	HeadCommit string
+	Mergeable  MergeableState
+	// MergeCommit is the commit a merge made on the base, once merged.
+	MergeCommit string
+	// Files are the paths the pull request changes, as GitHub lists them.
+	// GitHub lists no more than 3000, and ChangedFiles counts them all.
+	Files        []string
+	ChangedFiles int
+}
+
+// Approved is a merge a person approved: of one pull request, at the head
+// commit and into the base branch they were shown.
+type Approved struct {
+	Number int
+	Head   string
+	Base   string
+}
+
+// CheckBucket is the outcome of a check, in the buckets gh uses.
 type CheckBucket string
 
 const (
@@ -163,139 +156,94 @@ const (
 	CheckKindStatus CheckKind = "status"
 )
 
-// Check is a single CI check result on a PR.
+// Check is one check GitHub reports on a commit.
 type Check struct {
-	Name       string
-	ProviderID string `json:"provider_id,omitempty"`
-	Bucket     CheckBucket
-	Kind       CheckKind
-	// State is the provider's own outcome string for the check (GitHub
-	// conclusions such as FAILURE, TIMED_OUT, CANCELLED). Buckets collapse
-	// several outcomes into one value, so callers that must tell an
-	// infrastructure outcome from a real job failure read this. Empty when the
-	// provider reported no state.
-	State       string
-	CompletedAt time.Time // zero when unknown; used to detect CI re-runs between polls
-	// StartedAt is when this specific check run began. It is the ordering key
-	// backends use to collapse superseded same-name check runs (e.g. a raw
-	// commit rollup that keeps every run a commit ever had) down to the
-	// latest one; zero when the provider did not report it.
-	StartedAt time.Time
-	// WorkflowID identifies the provider workflow that emitted the check. It
-	// distinguishes independent same-name workflows while allowing reruns of
-	// one workflow to use latest-wins ordering. Zero when unavailable.
-	WorkflowID int64
-	// Link is the provider's details URL for this check. It may identify an
-	// individual job or a provider-side workflow run. Empty when the provider
-	// reported no link.
+	Name   string
+	Kind   CheckKind
+	Bucket CheckBucket
+	// State is GitHub's own word for the outcome (SUCCESS, FAILURE,
+	// TIMED_OUT, IN_PROGRESS and so on), which a bucket gathers several of.
+	State string
+	// Link is GitHub's page of the check, or empty.
 	Link string
-	// AwaitingApproval marks a check the provider is holding until a human
-	// approves it - GitHub holds a first-time contributor's workflows that
-	// way, concluding the run action_required without running a single job.
-	// Nothing about the commit produced it and no rerun can clear it, so it
-	// is a wait on a maintainer rather than a verdict on the code: such a
-	// check is reported pending, never failing, so a caller waits for the
-	// approval instead of treating work that never ran as a failure.
-	AwaitingApproval bool
-	// App identifies the provider application that published the check, when
-	// the provider reports one: on GitHub it is the check suite's app slug
-	// ("github-actions" for every Actions job). It is structural provider
-	// identity, never a check name, so a caller can tell a third-party app's
-	// check from the repository's own CI without matching names. Empty when
-	// unknown.
+	// App is the slug of the GitHub App that reported a check run, such as
+	// github-actions, or empty.
 	App string
-	// AppID is the app's immutable numeric identity on the provider, when
-	// available.
-	AppID int64
+	// WorkflowID is the workflow a check of GitHub Actions came from, or 0.
+	WorkflowID  int64
+	StartedAt   time.Time
+	CompletedAt time.Time
 }
 
-// Failing reports whether the check is in a failed bucket.
+// Failing reports whether the check failed.
 func (c Check) Failing() bool { return c.Bucket == CheckBucketFail }
 
-// Pending reports whether the check is still running or queued.
+// Pending reports whether the check is queued or running.
 func (c Check) Pending() bool { return c.Bucket == CheckBucketPending }
 
-// HeldForHuman reports whether the provider is holding the check on a person -
-// a maintainer approval - so it will not progress on its own no matter how
-// long a caller waits.
-func (c Check) HeldForHuman() bool { return c.AwaitingApproval }
-
-// Capabilities declares which optional Host methods return meaningful data.
-// Callers must consult Capabilities before invoking optional methods.
-type Capabilities struct {
-	MergeableState bool
+// WorkflowRun is one run of a workflow of GitHub Actions.
+type WorkflowRun struct {
+	ID         int64
+	WorkflowID int64
+	// Name is the workflow's name, and Title what the run shows, such as
+	// the subject of the commit.
+	Name  string
+	Title string
+	// Event is what started the run, such as push or pull_request.
+	Event string
+	// Status is queued, in_progress, completed and the like, and Conclusion
+	// is set once the run is completed. Bucket gathers both.
+	Status     string
+	Conclusion string
+	Bucket     CheckBucket
+	Commit     string
+	URL        string
+	StartedAt  time.Time
 }
 
 var (
-	// ErrUnsupported is returned by optional Host methods that the provider
-	// cannot fulfil. Callers should gate calls on Capabilities rather than
-	// relying on this error, but implementations return it as a fallback.
-	ErrUnsupported = errors.New("operation not supported by this provider")
-	// ErrHeadChanged rejects results for a different PR head than the one the
-	// caller expects. It prevents a late status or a concurrent push from
-	// proving the wrong commit.
-	ErrHeadChanged = errors.New("pull request head changed")
+	// ErrHeadChanged refuses a merge because the head of the pull request
+	// is no longer the commit that was approved.
+	ErrHeadChanged = errors.New("the head of the pull request is not the commit that was approved")
+	// ErrBaseChanged refuses a merge because the pull request now merges
+	// into another branch than the one that was approved.
+	ErrBaseChanged = errors.New("the pull request merges into another branch than the one that was approved")
+	// ErrNotOpen refuses a merge of a pull request that is closed or merged.
+	ErrNotOpen = errors.New("the pull request is not open")
+	// ErrConflict refuses a merge of a pull request that conflicts with its
+	// base.
+	ErrConflict = errors.New("the pull request conflicts with its base")
+	// ErrNotMerged says GitHub took a merge without making it, as it does
+	// for a base with a merge queue.
+	ErrNotMerged = errors.New("GitHub took the merge but did not merge the pull request")
 )
 
-// PRContentReader is an optional interface for hosts that can read the current
-// title and raw body of an existing PR. Readers must distinguish an explicitly
-// empty body from missing, null, or malformed content and reject the latter,
-// so a caller never replaces author text after an incomplete read.
-type PRContentReader interface {
-	GetPRContent(ctx context.Context, pr *PR) (PRContent, error)
-}
-
-// Host is the provider-agnostic interface to a PR-hosting service.
-// Transport (CLI vs HTTP API) is an implementation detail.
+// Host is a repository on GitHub, as the programs reach it. It is bound to
+// one repository when it is made, so no call can name another.
 type Host interface {
-	Provider() Provider
-	Capabilities() Capabilities
-
-	// Available returns nil when the host is ready to use, or a descriptive
-	// error explaining why it is not (missing CLI, unauthenticated, etc).
+	// Available returns nil when GitHub can be asked, and says why not
+	// otherwise: no gh, or no login for the host.
 	Available(ctx context.Context) error
-
-	// FindPR returns the open PR for the source branch, or nil only when a
-	// successfully decoded and validated PR listing contains no matching PR. It
-	// returns an error for lookup, response-decoding, or validation failures
-	// (including empty, malformed, null, or incoherent payloads) so callers do
-	// not create a duplicate PR after an indeterminate lookup.
-	FindPR(ctx context.Context, branch, base string) (*PR, error)
-	CreatePR(ctx context.Context, branch, base string, content PRContent) (*PR, error)
-	UpdatePR(ctx context.Context, pr *PR, content PRContent) (*PR, error)
-
-	GetPRState(ctx context.Context, pr *PR) (PRState, error)
-	GetChecks(ctx context.Context, pr *PR) ([]Check, error)
-
-	// GetMergeableState is optional; implementations without Capabilities().MergeableState
-	// must return ErrUnsupported. Callers should consult Capabilities first.
-	GetMergeableState(ctx context.Context, pr *PR) (MergeableState, error)
+	// CreatePR opens a pull request and returns its number.
+	CreatePR(ctx context.Context, pr NewPR) (int, error)
+	// OpenPR returns the number of the open pull request from a branch, and
+	// false when there is none.
+	OpenPR(ctx context.Context, head string) (int, bool, error)
+	// PR reads a pull request.
+	PR(ctx context.Context, number int) (PullRequest, error)
+	// Checks reads the checks GitHub reports on a commit, with the latest
+	// run of a check that ran more than once.
+	Checks(ctx context.Context, commit string) ([]Check, error)
+	// Comment comments on a pull request.
+	Comment(ctx context.Context, number int, body string) error
+	// Merge squashes an approved pull request into its base and deletes its
+	// branch, and returns the commit the merge made. It refuses with
+	// ErrHeadChanged, ErrBaseChanged, ErrNotOpen or ErrConflict, and merges
+	// nothing then.
+	Merge(ctx context.Context, approved Approved) (string, error)
+	// WorkflowRuns lists the workflow runs started for a commit.
+	WorkflowRuns(ctx context.Context, commit string) ([]WorkflowRun, error)
 }
-
-// PRBaseBranchReader is implemented by providers that can read the target
-// branch of an existing PR by its durable identity.
-type PRBaseBranchReader interface {
-	GetPRBaseBranch(ctx context.Context, pr *PR) (string, error)
-}
-
-// PRHeadVerifier proves from a fresh provider read that the exact review object
-// is open in the configured repository and has the configured source repository,
-// owner, branch and pushed head.
-type PRHeadVerifier interface {
-	VerifyPRHead(ctx context.Context, pr *PR, branch, pushedHead string) error
-}
-
-// PRHeadChangedError carries the live head a PRHeadVerifier read when it is not
-// the pushed head. It unwraps to ErrHeadChanged.
-type PRHeadChangedError struct {
-	HeadSHA string
-}
-
-func (e *PRHeadChangedError) Error() string {
-	return fmt.Sprintf("%s: live head %q", ErrHeadChanged, e.HeadSHA)
-}
-
-func (e *PRHeadChangedError) Unwrap() error { return ErrHeadChanged }
 
 // RepoPath extracts a repository path from a git remote or web URL. Nested
 // namespaces are preserved.

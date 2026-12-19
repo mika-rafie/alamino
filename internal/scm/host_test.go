@@ -1,10 +1,6 @@
 package scm
 
-import (
-	"context"
-	"errors"
-	"testing"
-)
+import "testing"
 
 func TestExtractHost(t *testing.T) {
 	t.Parallel()
@@ -88,8 +84,8 @@ func TestMergeableStateHelpers(t *testing.T) {
 	}{
 		{MergeableOK, false, true},
 		{MergeableConflict, true, true},
+		{MergeableBehind, false, true},
 		{MergeablePending, false, false},
-		{MergeableUnknown, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.state), func(t *testing.T) {
@@ -101,44 +97,4 @@ func TestMergeableStateHelpers(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestErrUnsupportedIsMatched(t *testing.T) {
-	t.Parallel()
-	wrapped := errors.New("wrap: " + ErrUnsupported.Error())
-	if errors.Is(wrapped, ErrUnsupported) {
-		t.Fatal("wrapping via Error() should not satisfy errors.Is")
-	}
-	wrappedProperly := errors.Join(errors.New("context"), ErrUnsupported)
-	if !errors.Is(wrappedProperly, ErrUnsupported) {
-		t.Fatal("errors.Join should satisfy errors.Is")
-	}
-}
-
-// fakeHost asserts Host interface compliance at compile time.
-type fakeHost struct{}
-
-var _ Host = (*fakeHost)(nil)
-
-func (fakeHost) Provider() Provider              { return ProviderUnknown }
-func (fakeHost) Capabilities() Capabilities      { return Capabilities{} }
-func (fakeHost) Available(context.Context) error { return nil }
-
-func (fakeHost) FindPR(context.Context, string, string) (*PR, error) {
-	return nil, nil
-}
-func (fakeHost) CreatePR(context.Context, string, string, PRContent) (*PR, error) {
-	return nil, nil
-}
-func (fakeHost) UpdatePR(context.Context, *PR, PRContent) (*PR, error) {
-	return nil, nil
-}
-func (fakeHost) GetPRState(context.Context, *PR) (PRState, error) {
-	return "", nil
-}
-func (fakeHost) GetChecks(context.Context, *PR) ([]Check, error) {
-	return nil, nil
-}
-func (fakeHost) GetMergeableState(context.Context, *PR) (MergeableState, error) {
-	return "", ErrUnsupported
 }
