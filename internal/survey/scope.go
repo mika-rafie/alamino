@@ -26,10 +26,28 @@ func (s Survey) Measured(file string) bool {
 	if slices.ContainsFunc(folders, func(name string) bool { return slices.Contains(vendoredFolders, name) }) {
 		return false
 	}
-	return slices.ContainsFunc(s.Units, func(u Unit) bool {
-		m, ok := lang.ManifestNamed(path.Base(u.Manifest))
-		return ok && m.Ecosystem == l.Ecosystem && within(file, u.Path)
-	})
+	return slices.ContainsFunc(s.Units, func(u Unit) bool { return u.of(l.Ecosystem) && within(file, u.Path) })
+}
+
+// MeasuredLanguages returns the languages of the survey that the quality
+// tools measure files of: those a unit of their own ecosystem holds, in the
+// order of the survey. The files of another language of the survey are in
+// no unit of its ecosystem, and the tools leave them out.
+func (s Survey) MeasuredLanguages() []Language {
+	measured := []Language{}
+	for _, surveyed := range s.Languages {
+		l, ok := lang.ByID(surveyed.ID)
+		if ok && slices.ContainsFunc(s.Units, func(u Unit) bool { return u.of(l.Ecosystem) }) {
+			measured = append(measured, surveyed)
+		}
+	}
+	return measured
+}
+
+// of reports whether the unit's manifest is one of the ecosystem.
+func (u Unit) of(ecosystem lang.Ecosystem) bool {
+	m, ok := lang.ManifestNamed(path.Base(u.Manifest))
+	return ok && m.Ecosystem == ecosystem
 }
 
 // generatedMarks are what the first lines of a file that a program wrote

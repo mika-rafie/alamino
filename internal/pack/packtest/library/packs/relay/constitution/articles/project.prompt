@@ -1,1 +1,15 @@
-Fixture project article of the relay pack.
+# Fixture Project Rules
+
+Fixture rules of the relay pack, before its first section.
+
+## Project Shape
+- Fixture shape: the relay pack runs on a language of its own.
+
+## Local Configuration
+- Fixture configuration: keep the relay state under `.relay/`.
+
+## Handoffs
+- Fixture handoff rule: the warden hands back to every role before it.
+
+## Ownership
+- Fixture ownership rule: no role changes the role file of another.
