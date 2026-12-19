@@ -74,7 +74,7 @@ Safest local verification sequence after non-trivial changes:
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
 - A pack's roles and their order come from `internal/pack`, and no program names a role (`TestNoProgramNamesARoleOfAPack`).
-  swarm-forge carries no licence, so none of its text (role files, articles, configurations) is copied into this repository unless a licence comes to allow it.
+  The packs copied from swarm-forge under `internal/pack/builtin` are written only by `go run ./build vendorpacks` and never edited by hand (`TestTheVendoredPacksAreWhatTheStepWrote`).
   Owner: `packs` skill.
 - `internal/lang` is the one table of languages, manifests, frameworks and the tools that install and check a unit.
   No other package names a language or a tool.
