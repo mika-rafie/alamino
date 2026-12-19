@@ -38,6 +38,9 @@ metadata:
   Give a platform-neutral test about Windows a different name.
 - On Windows the test suite is bound by process spawns and not by compute, so git-backed packages cost roughly ten times their Linux time.
   Keep the step that leaves the build and test trees out of Defender scanning in CI, whose comment owns the reason.
+- macOS checks a program the first time it runs, which takes from a tenth of a second to several seconds, so a new program started inside a window a test measures fails the test at random.
+  A test writes every program it stands in for a real one (a fake agent command, `ps`, `git`, a hook) with `standin.Write`, which runs it once with `standin.WarmUp` before the test times anything.
+  `TestEveryStandInIsWrittenByWrite` fails on a program written another way, and `notStandIns` names the few the code under test must never run.
 
 ## Fake agent CLI (`cmd/fakeagent`)
 
