@@ -10,8 +10,8 @@ import (
 	"github.com/mika-rafie/alamino/internal/scm"
 )
 
-// prURL is the address GitHub gives a pull request of the repository.
-func (h *Host) prURL(number int) string {
+// PRURL is the address GitHub gives a pull request of the repository.
+func (h *Host) PRURL(number int) string {
 	return fmt.Sprintf("https://%s/%s/pull/%d", h.host, h.Repo(), number)
 }
 
@@ -294,7 +294,7 @@ func (h *Host) Comment(ctx context.Context, number int, body string) error {
 	if err != nil {
 		return err
 	}
-	if address := strings.TrimSpace(string(out)); !strings.HasPrefix(strings.ToLower(address), strings.ToLower(h.prURL(number))+"#issuecomment-") {
+	if address := strings.TrimSpace(string(out)); !strings.HasPrefix(strings.ToLower(address), strings.ToLower(h.PRURL(number))+"#issuecomment-") {
 		return fmt.Errorf("gh pr comment printed %q, which is not the address of a comment on #%d", address, number)
 	}
 	return nil
@@ -306,7 +306,8 @@ func (h *Host) Comment(ctx context.Context, number int, body string) error {
 //
 // GitHub itself refuses the merge when the head has moved
 // (--match-head-commit). The base is compared by a read just before, since
-// gh has no such guard for it.
+// gh has no such guard for it. A subject that was approved becomes the
+// subject of the squash commit (--subject).
 func (h *Host) Merge(ctx context.Context, approved scm.Approved) (string, error) {
 	if err := checkNumber(approved.Number); err != nil {
 		return "", err
@@ -317,6 +318,14 @@ func (h *Host) Merge(ctx context.Context, approved scm.Approved) (string, error)
 	if err := checkBranch(approved.Base); err != nil {
 		return "", err
 	}
+	args := []string{"pr", "merge", strconv.Itoa(approved.Number), h.repoFlag(),
+		"--squash", "--delete-branch", "--match-head-commit=" + approved.Head}
+	if approved.Subject != "" {
+		if err := checkLine("subject of the merge", approved.Subject); err != nil {
+			return "", err
+		}
+		args = append(args, "--subject="+approved.Subject)
+	}
 	before, err := h.PR(ctx, approved.Number)
 	if err != nil {
 		return "", err
@@ -324,9 +333,7 @@ func (h *Host) Merge(ctx context.Context, approved scm.Approved) (string, error)
 	if err := refusal(before, approved); err != nil {
 		return "", err
 	}
-	_, mergeErr := h.run(ctx, "pr merge", nil,
-		"pr", "merge", strconv.Itoa(approved.Number), h.repoFlag(),
-		"--squash", "--delete-branch", "--match-head-commit="+approved.Head)
+	_, mergeErr := h.run(ctx, "pr merge", nil, args...)
 	after, err := h.PR(ctx, approved.Number)
 	if err != nil {
 		if mergeErr != nil {

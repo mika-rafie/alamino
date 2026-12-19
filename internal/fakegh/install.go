@@ -82,6 +82,13 @@ func (e *buildError) Error() string {
 	return "fakegh: build the fake gh: " + e.err.Error() + "\n" + e.out
 }
 
+// Over makes the forge answer for a git repository on this machine, which
+// stands in for the one on GitHub: what is pushed there is on the forge.
+func (f *Fake) Over(repository string) {
+	f.t.Helper()
+	f.Change(func(forge *Forge) { forge.Git = repository })
+}
+
 // Forge reads the forge as the fake left it.
 func (f *Fake) Forge() *Forge {
 	f.t.Helper()
