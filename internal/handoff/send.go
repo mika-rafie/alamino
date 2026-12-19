@@ -121,6 +121,7 @@ type candidate struct {
 	Priority   string   `json:"priority"`
 	Commit     string   `json:"commit"`
 	Base       string   `json:"base"`
+	Path       string   `json:"path"`
 	Draft      string   `json:"draft"`
 }
 
@@ -182,7 +183,7 @@ func (e *Engine) Send(ctx context.Context, s Seat, draftPath string) (Sent, erro
 		}
 		asked := candidate{
 			Type: kind, Recipients: recipients, Priority: priority,
-			Commit: commit, Base: base, Draft: hex.EncodeToString(sum[:]),
+			Commit: commit, Base: base, Path: filepath.Clean(draftPath), Draft: hex.EncodeToString(sum[:]),
 		}.digest()
 		// Any other invocation drops the role's challenge, even one that is
 		// refused below.

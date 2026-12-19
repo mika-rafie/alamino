@@ -39,6 +39,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, packs *pack.Library) *fixture {
 	t.Helper()
+	t.Parallel()
 	ctx := context.Background()
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
 	if err := home.EnsureDirs(); err != nil {
@@ -63,13 +64,6 @@ func newFixture(t *testing.T, packs *pack.Library) *fixture {
 	}
 	if err := clone.At(home.CloneDir("1")).Ensure(ctx, origin.Dir); err != nil {
 		t.Fatal(err)
-	}
-	// Commits in a card's worktree are made with an identity of the test.
-	for key, value := range map[string]string{
-		"GIT_AUTHOR_NAME": "Role", "GIT_AUTHOR_EMAIL": "role@example.invalid",
-		"GIT_COMMITTER_NAME": "Role", "GIT_COMMITTER_EMAIL": "role@example.invalid",
-	} {
-		t.Setenv(key, value)
 	}
 	f := &fixture{t: t, ctx: ctx, db: database, home: home, origin: origin, project: project}
 	f.e = New(database, home, packs, func() time.Time { return start.Add(time.Duration(f.ticks.Add(1)) * time.Second) })
@@ -110,9 +104,12 @@ func (f *fixture) commit(card db.Card, file, text string) string {
 		f.t.Fatal(err)
 	}
 	gittest.Run(f.t, dir, "add", "--all")
-	gittest.Run(f.t, dir, "commit", "--quiet", "--allow-empty", "-m", "change "+file)
+	gittest.Run(f.t, dir, append(identity, "commit", "--quiet", "--allow-empty", "-m", "change "+file)...)
 	return gittest.Run(f.t, dir, "rev-parse", "HEAD")
 }
+
+// identity is who makes a commit in a test, as a role does.
+var identity = []string{"-c", "user.name=Role", "-c", "user.email=role@example.invalid"}
 
 // draft writes a draft under tmp in a card's worktree and returns its path.
 func (f *fixture) draft(card db.Card, name, text string) string {
