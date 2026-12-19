@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
 
@@ -433,7 +434,7 @@ const fakeAppVariable = "ALAMINO_BUILD_TEST_FAKE_APP"
 func TestMain(m *testing.M) {
 	switch os.Getenv(fakeAppVariable) {
 	case "":
-		os.Exit(m.Run())
+		gittest.Main(m)
 	case "opens its window":
 		log := paths.WithRoot(os.Getenv("ALAMINO_HOME")).AppLog()
 		if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {

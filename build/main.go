@@ -39,6 +39,7 @@ var steps = []step{
 	{"lint", "gofmt, go vet, the TypeScript compiler and ESLint", func(b *builder, _ []string) error { return b.lint() }},
 	{"test", "every Go test under the race detector, and the interface's tests", func(b *builder, _ []string) error { return b.test() }},
 	{"vendortools", "fetch the quality tools at their pinned commits into internal/qualitytools/vendored", func(b *builder, _ []string) error { return b.vendorTools() }},
+	{"vendorpacks", "copy swarm-forge's packs at their pinned commits into internal/pack/builtin, from the repository given or a clone of the fork", (*builder).vendorPacks},
 	{"fmt", "format the Go files with gofmt", func(b *builder, _ []string) error { return b.format() }},
 	{"clean", "remove what the other steps wrote", func(b *builder, _ []string) error { return b.clean() }},
 }
