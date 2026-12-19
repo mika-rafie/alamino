@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/paths"
+	"github.com/mika-rafie/alamino/internal/shim"
 )
 
 func TestTheHelperCommandsAreWrittenUnderTheNamesTheRoleFilesGive(t *testing.T) {
@@ -75,7 +76,7 @@ func TestTheHelperCommandsAreWrittenUnderTheNamesTheRoleFilesGive(t *testing.T) 
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", h.Name, err, out)
 		}
-		lines := []string{"home=" + shellPath(home.Root())}
+		lines := []string{"home=" + shim.Path(home.Root())}
 		for _, arg := range append(slices.Clone(h.Args), "tmp/it's a draft.txt", "$HOME", "") {
 			lines = append(lines, "arg="+arg)
 		}
