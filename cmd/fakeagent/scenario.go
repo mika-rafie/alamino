@@ -60,6 +60,17 @@ type Action struct {
 	// DelayMS pauses before responding, for tests that need an observable
 	// active run.
 	DelayMS int `yaml:"delay_ms,omitempty"`
+
+	// Background names an environment variable that gives a file. Before
+	// anything else the action starts a process that outlives the agent and
+	// keeps writing to that file, as a tool an agent leaves running would,
+	// so a test can tell whether whatever ran the agent stopped it.
+	Background string `yaml:"background,omitempty"`
+
+	// EnvFiles maps the name of an environment variable to a text. Once the
+	// edits and git calls are done, the text is written to the file the
+	// variable names, as a helper command the agent called would write it.
+	EnvFiles map[string]string `yaml:"env_files,omitempty"`
 }
 
 // Edit performs a Replace of Old with New in Path. If Old is empty the
@@ -130,6 +141,12 @@ func applyAction(action Action) error {
 }
 
 func applyActionInDir(wd string, action Action) error {
+	if action.Background != "" {
+		if err := startBackground(action.Background); err != nil {
+			fmt.Fprintf(os.Stderr, "fakeagent: %v\n", err)
+			return err
+		}
+	}
 	if action.DelayMS > 0 {
 		time.Sleep(time.Duration(action.DelayMS) * time.Millisecond)
 	}
@@ -139,7 +156,29 @@ func applyActionInDir(wd string, action Action) error {
 	if err := stageFilesInDir(wd, action.Stage); err != nil {
 		return err
 	}
-	return runGitInDir(wd, action.Git)
+	if err := runGitInDir(wd, action.Git); err != nil {
+		return err
+	}
+	return writeEnvFiles(action.EnvFiles)
+}
+
+// writeEnvFiles writes each text to the file its environment variable names.
+// A variable that names no file is an error, because the test that asked for
+// the write would otherwise check a file nobody wrote.
+func writeEnvFiles(files map[string]string) error {
+	for name, text := range files {
+		path := os.Getenv(name)
+		if path == "" {
+			err := fmt.Errorf("env file: %s names no file", name)
+			fmt.Fprintf(os.Stderr, "fakeagent: %v\n", err)
+			return err
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "fakeagent: env file: %v\n", err)
+			return err
+		}
+	}
+	return nil
 }
 
 // runGitInDir runs each scenario git invocation in wd. A failure is returned

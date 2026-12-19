@@ -1,6 +1,9 @@
 package survey
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestTheToolsMeasureTheSourcesOfTheUnitsAndNothingElse(t *testing.T) {
 	files := twoServices()
@@ -49,5 +52,29 @@ func TestAFileAProgramWroteIsKnownByItsFirstLines(t *testing.T) {
 	}
 	if (Survey{}).Measured("main.go") {
 		t.Error("a survey with no unit measures a file")
+	}
+}
+
+func TestTheToolsMeasureTheLanguagesThatAUnitOfTheirEcosystemHolds(t *testing.T) {
+	files := twoServices()
+	files["tools/release.go"] = file("package main\n\nfunc main() {}\n")
+	s := read(t, files)
+
+	var surveyed, measured []string
+	for _, l := range s.Languages {
+		surveyed = append(surveyed, l.ID)
+	}
+	for _, l := range s.MeasuredLanguages() {
+		measured = append(measured, l.ID)
+	}
+	if !slices.Contains(surveyed, "go") {
+		t.Fatalf("the survey did not find the file in no unit: %v", surveyed)
+	}
+	want := slices.DeleteFunc(slices.Clone(surveyed), func(id string) bool { return id == "go" })
+	if !slices.Equal(measured, want) {
+		t.Errorf("MeasuredLanguages = %v, want %v of %v", measured, want, surveyed)
+	}
+	if got := (Survey{}).MeasuredLanguages(); got == nil || len(got) != 0 {
+		t.Errorf("a survey with no language measures %#v, want an empty list", got)
 	}
 }

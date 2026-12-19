@@ -4,7 +4,9 @@
 //
 // The pair pack has two roles, maker and checker. The relay pack has five,
 // scout, maker, Polisher, warden and closer, with every receive mode and
-// propagation, and a maker with a role file of its own.
+// propagation, and a maker with a role file of its own. The relay pack's
+// project article has the sections of a carried pack's, and the pair pack
+// has none.
 package packtest
 
 import (
