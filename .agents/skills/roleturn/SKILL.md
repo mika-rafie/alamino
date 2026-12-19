@@ -10,7 +10,7 @@ metadata:
 
 A role is a headless agent run per inbound item, resumed in the same session for the audit step and for the answer to a question.
 `internal/roleturn` runs one such turn through the adapters of `internal/agent`, in a card's worktree under the home.
-Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it assembles and the helper commands it provides.
+Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it assembles (`internal/roleprompt`) and the folders of the helper commands and the quality tools' commands.
 
 ## Owners
 
@@ -22,13 +22,13 @@ Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it ass
 
 ## A turn
 
-- `Run` refuses a request it cannot run with an error and starts nothing: an ID that cannot name a file, a worktree that is not under `CardsDir`, a helper folder that is not an absolute folder, an empty prompt, a resume with no prompt for a new run, an agent alamino does not know or `default`, a provider on an agent but claude, a model or effort the agent cannot express, and a variable of the request named `PATH` or `QuestionFileEnv`.
+- `Run` refuses a request it cannot run with an error and starts nothing: an ID that cannot name a file, a worktree that is not under `CardsDir`, no folder for the `PATH`, or one that is not an absolute folder, an empty prompt, a resume with no prompt for a new run, an agent alamino does not know or `default`, a provider on an agent but claude, a model or effort the agent cannot express, and a variable of the request named `PATH` or `QuestionFileEnv`.
   Regression: `TestAWrongRequestIsRefusedAndRunsNothing`.
 - A turn the person can fix ends `Failed` with a reason and starts no agent: a program that is not found, and a provider whose `.claude/providers/NAME.json` is not in the worktree.
   A provider's file reaches claude as `--settings <file>`, after the pack's arguments.
   Regression: `TestAProviderNeedsItsSettingsFileInTheWorktree`, `TestAnAgentThatCannotStartFails`.
-- The agent's environment is set through `agent.Options.Environment`, which reaches every adapter's subprocess: `PATH` with the helper folder first, `QuestionFileEnv`, and the request's own variables.
-  Regression: `TestTheHelperFolderIsFirstOnThePathAndTheVariablesReachTheAgent`.
+- The agent's environment is set through `agent.Options.Environment`, which reaches every adapter's subprocess: `PATH` with the request's `PathDirs` first, in their order, `QuestionFileEnv`, and the request's own variables.
+  Regression: `TestTheFoldersOfTheRequestAreFirstOnThePathAndTheVariablesReachTheAgent`.
 - The prompt goes to the adapter as it is, which sends it on standard input or as an argument, never through a shell.
   The runner adds no text of its own to it: the framing and `agent.WorktreeSteering` are the caller's to put in.
 - The project's own instruction files are loaded (`DisableProjectSettings` is off), because a role works on the project as its own agents do.

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,9 +49,10 @@ type Request struct {
 	// argument as its adapter does, never through a shell. The caller
 	// assembles it.
 	Prompt string
-	// HelperDir is the folder of the helper commands, put first on the PATH
-	// of the agent and of every command it runs.
-	HelperDir string
+	// PathDirs are the folders put first on the PATH of the agent and of
+	// every command it runs, in their order: the helper commands, and the
+	// commands of the quality tools. At least one is given.
+	PathDirs []string
 	// Env are more variables for the agent and its commands, for the helper
 	// commands to read. PATH and QuestionFileEnv are the runner's own.
 	Env map[string]string
@@ -186,16 +188,22 @@ func (r *Runner) check(req *Request) error {
 		return fmt.Errorf("roleturn: the worktree %q is not an absolute path", req.Worktree)
 	case !paths.Contains(r.home.CardsDir(), req.Worktree) || paths.Canonical(req.Worktree) == paths.Canonical(r.home.CardsDir()):
 		return fmt.Errorf("roleturn: the worktree %s is not a card's worktree under %s", req.Worktree, r.home.CardsDir())
-	case req.HelperDir == "" || !filepath.IsAbs(req.HelperDir):
-		return fmt.Errorf("roleturn: the folder of the helper commands %q is not an absolute path", req.HelperDir)
-	case strings.ContainsRune(req.HelperDir, os.PathListSeparator):
-		return fmt.Errorf("roleturn: the folder of the helper commands %q holds the PATH separator", req.HelperDir)
+	case len(req.PathDirs) == 0:
+		return errors.New("roleturn: no folder is given to put first on the PATH")
 	case req.Prompt == "":
 		return errors.New("roleturn: the prompt is empty")
 	case req.Resume != nil && req.Resume.FreshPrompt == "":
 		return errors.New("roleturn: a resume gives no prompt for a new run")
 	}
-	for _, dir := range []string{req.Worktree, req.HelperDir} {
+	for _, dir := range req.PathDirs {
+		switch {
+		case !filepath.IsAbs(dir):
+			return fmt.Errorf("roleturn: the folder %q to put on the PATH is not an absolute path", dir)
+		case strings.ContainsRune(dir, os.PathListSeparator):
+			return fmt.Errorf("roleturn: the folder %q to put on the PATH holds the PATH separator", dir)
+		}
+	}
+	for _, dir := range append([]string{req.Worktree}, req.PathDirs...) {
 		info, err := os.Stat(dir)
 		if err != nil {
 			return fmt.Errorf("roleturn: %w", err)
@@ -347,7 +355,7 @@ func (r *Runner) start(req Request, questionFile string) (agent.Agent, call, err
 		return nil, call{}, err
 	}
 	env := map[string]string{
-		"PATH":          req.HelperDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"PATH":          strings.Join(append(slices.Clone(req.PathDirs), os.Getenv("PATH")), string(os.PathListSeparator)),
 		QuestionFileEnv: questionFile,
 	}
 	for key, value := range req.Env {

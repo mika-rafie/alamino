@@ -83,7 +83,7 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
-// fixture is one test's home, card worktree, helper folder and fake agent
+// fixture is one test's home, card worktree, folders for the PATH and fake agent
 // log.
 type fixture struct {
 	t        *testing.T
@@ -91,6 +91,7 @@ type fixture struct {
 	runner   *Runner
 	worktree string
 	helpers  string
+	tools    string
 	calls    string
 }
 
@@ -109,7 +110,7 @@ func newFixture(t *testing.T, maxRunning int) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, home: home, runner: runner, helpers: t.TempDir(), calls: filepath.Join(t.TempDir(), "calls.jsonl")}
+	f := &fixture{t: t, home: home, runner: runner, helpers: t.TempDir(), tools: t.TempDir(), calls: filepath.Join(t.TempDir(), "calls.jsonl")}
 	f.worktree = f.card("card-1")
 	return f
 }
@@ -141,7 +142,7 @@ func (f *fixture) request(id string, name types.AgentName, scenario string) Requ
 		Worktree:    f.worktree,
 		Agent:       Agent{Name: name},
 		Prompt:      "Handle the inbound item.",
-		HelperDir:   f.helpers,
+		PathDirs:    []string{f.helpers, f.tools},
 		Env:         env,
 		MaxWallTime: time.Minute,
 	}
@@ -255,7 +256,7 @@ func TestATurnEnds(t *testing.T) {
 	}
 }
 
-func TestTheHelperFolderIsFirstOnThePathAndTheVariablesReachTheAgent(t *testing.T) {
+func TestTheFoldersOfTheRequestAreFirstOnThePathAndTheVariablesReachTheAgent(t *testing.T) {
 	f := newFixture(t, 1)
 	written := filepath.Join(t.TempDir(), "written")
 	req := f.request("turn-1", types.AgentClaude, "actions:\n  - env_files:\n      ALAMINO_TEST_OUT: from the agent\n")
@@ -268,9 +269,9 @@ func TestTheHelperFolderIsFirstOnThePathAndTheVariablesReachTheAgent(t *testing.
 	if len(calls) != 1 {
 		t.Fatalf("the agent was started %d times, want once", len(calls))
 	}
-	first, _, _ := strings.Cut(calls[0].Path, string(os.PathListSeparator))
-	if first != f.helpers {
-		t.Errorf("the PATH of the agent starts with %q, want the helper folder %q", first, f.helpers)
+	dirs := strings.Split(calls[0].Path, string(os.PathListSeparator))
+	if len(dirs) < 3 || dirs[0] != f.helpers || dirs[1] != f.tools {
+		t.Errorf("the PATH of the agent is %q, want it to start with %q then %q", calls[0].Path, f.helpers, f.tools)
 	}
 	if data, err := os.ReadFile(written); err != nil || string(data) != "from the agent" {
 		t.Errorf("the variable of the request did not reach the agent: %q, %v", data, err)
@@ -627,7 +628,9 @@ func TestAWrongRequestIsRefusedAndRunsNothing(t *testing.T) {
 		"the cards folder itself":      func(r *Request) { r.Worktree = f.home.CardsDir() },
 		"a relative worktree":          func(r *Request) { r.Worktree = "card-1" },
 		"an ID that names no file":     func(r *Request) { r.ID = "../turn" },
-		"no helper folder":             func(r *Request) { r.HelperDir = "" },
+		"no folder for the PATH":       func(r *Request) { r.PathDirs = nil },
+		"a relative folder for PATH":   func(r *Request) { r.PathDirs = []string{"bin"} },
+		"a missing folder for PATH":    func(r *Request) { r.PathDirs = []string{filepath.Join(f.helpers, "missing")} },
 		"no prompt":                    func(r *Request) { r.Prompt = "" },
 		"a resume with no new prompt":  func(r *Request) { r.Resume = &Resume{SessionID: "s"} },
 		"the default agent":            func(r *Request) { r.Agent.Name = "default" },
