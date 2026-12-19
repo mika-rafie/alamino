@@ -3,7 +3,7 @@
 These files are copied from swarm-forge (https://github.com/unclebob/swarm-forge), written by Robert C. Martin, through the fork https://github.com/mika-rafie/swarm-forge.
 alamino's maintainer decided that alamino copies these files and changes them as it needs.
 `go run ./build vendorpacks` writes this folder, and nothing in it is edited by hand.
-A change is a new pin in `internal/pack/builtin.go` and a new run of the step.
+A change is a new pin in `internal/pack/sources.go` and a new run of the step.
 `MANIFEST` names the git blob of every file copied, and the tests check each file against it.
 
 | Folder | Branch | Commit | Copied from |

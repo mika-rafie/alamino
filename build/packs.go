@@ -170,7 +170,7 @@ func packsReadmeText(sources []pack.Source) []byte {
 	b.WriteString("These files are copied from swarm-forge (" + pack.Upstream + "), written by Robert C. Martin, through the fork " + pack.Fork + ".\n")
 	b.WriteString("alamino's maintainer decided that alamino copies these files and changes them as it needs.\n")
 	b.WriteString("`go run ./build vendorpacks` writes this folder, and nothing in it is edited by hand.\n")
-	b.WriteString("A change is a new pin in `internal/pack/builtin.go` and a new run of the step.\n")
+	b.WriteString("A change is a new pin in `internal/pack/sources.go` and a new run of the step.\n")
 	b.WriteString("`" + packsManifest + "` names the git blob of every file copied, and the tests check each file against it.\n\n")
 	b.WriteString("| Folder | Branch | Commit | Copied from |\n")
 	b.WriteString("| --- | --- | --- | --- |\n")
