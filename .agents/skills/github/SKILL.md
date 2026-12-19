@@ -17,6 +17,7 @@ Nothing calls this code yet: the pull request step of phase 3 will, and that cha
 - `internal/scm/github`: `Host`, the one implementation.
   `github.go` runs gh, `pulls.go` creates, finds, reads, comments on and merges a pull request, `checks.go` reads the checks and the workflow runs of a commit, and `names.go` checks what reaches gh.
 - `internal/fakegh` and `cmd/fakeagent`: the fake gh the tests run against.
+- `internal/result`: the title and the text of the pull request of a card, which `CreatePR` is given (the `result` skill).
 
 ## The gh command of each operation
 
