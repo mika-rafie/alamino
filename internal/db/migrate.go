@@ -24,6 +24,7 @@ var migrations = []migration{
 	{name: "setup", sql: setupStep},
 	{name: "setup confirmed and checked", sql: setupConfirmedStep},
 	{name: "quality samples", sql: qualitySampleStep},
+	{name: "cards and handoffs", sql: cardsStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -200,6 +201,87 @@ CREATE TABLE quality_sample (
 ) STRICT;
 CREATE INDEX quality_sample_by_project ON quality_sample (project_id, measured_at);
 CREATE INDEX quality_sample_by_commit ON quality_sample (project_id, commit_id);
+`
+
+// A card is a task started with a pack: it goes down the roles of the pack
+// on a branch of the app's clone, in one worktree under the home that is
+// named after its id. A task has at most one card. base_commit is the commit
+// of origin's default branch the branch started from.
+//
+// A handoff is what was sent on a card: the item the app gives the role a
+// card starts with (type task, from no role), a role's note, or a role's
+// git_handoff of commit_id. recipients is the JSON list of the roles it was
+// sent to, in the order they were written. What a role reads of it is made
+// from these columns when it is read, and never stored.
+//
+// An inbox item is a handoff as one role received it. It is waiting until it
+// is dequeued, in process until it is completed, and done after. base_commit
+// is the head of the card's worktree when it was dequeued. A merge-only copy
+// (a copy back by the propagation of the sender, or a handoff of the last
+// role) is stored dequeued and completed when it is sent, because no role
+// runs for it.
+//
+// An audit is one challenge of the audit gate: the first time a role hands
+// off a candidate, the candidate is stored and the role is asked to audit it.
+// A role has at most one pending challenge on a card, and a challenge is
+// settled when its candidate is handed off or another one replaces it. The
+// audit count of a role is its number of challenges.
+//
+// A question is what a role asked the person while it worked on an inbox
+// item, with the answer once there is one.
+const cardsStep = `
+CREATE TABLE card (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id     INTEGER NOT NULL UNIQUE REFERENCES task (id) ON DELETE CASCADE,
+	pack        TEXT NOT NULL,
+	branch      TEXT NOT NULL UNIQUE,
+	base_commit TEXT NOT NULL,
+	started_at  TEXT NOT NULL
+) STRICT;
+CREATE TABLE handoff (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	card_id    INTEGER NOT NULL REFERENCES card (id) ON DELETE CASCADE,
+	sender     TEXT NOT NULL,
+	type       TEXT NOT NULL CHECK (type IN ('task', 'git_handoff', 'note')),
+	recipients TEXT NOT NULL,
+	priority   INTEGER NOT NULL CHECK (priority BETWEEN 0 AND 99),
+	commit_id  TEXT NOT NULL DEFAULT '',
+	message    TEXT NOT NULL DEFAULT '',
+	sent_at    TEXT NOT NULL,
+	CHECK ((type = 'git_handoff') = (commit_id <> '')),
+	CHECK ((type = 'task') = (sender = ''))
+) STRICT;
+CREATE INDEX handoff_by_card ON handoff (card_id);
+CREATE TABLE inbox_item (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	handoff_id   INTEGER NOT NULL REFERENCES handoff (id) ON DELETE CASCADE,
+	role         TEXT NOT NULL,
+	dequeued_at  TEXT NOT NULL DEFAULT '',
+	base_commit  TEXT NOT NULL DEFAULT '',
+	completed_at TEXT NOT NULL DEFAULT '',
+	UNIQUE (handoff_id, role),
+	CHECK (completed_at = '' OR dequeued_at <> '')
+) STRICT;
+CREATE TABLE handoff_audit (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	card_id       INTEGER NOT NULL REFERENCES card (id) ON DELETE CASCADE,
+	role          TEXT NOT NULL,
+	candidate     TEXT NOT NULL,
+	commit_id     TEXT NOT NULL,
+	challenged_at TEXT NOT NULL,
+	settled_at    TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE UNIQUE INDEX handoff_audit_pending ON handoff_audit (card_id, role) WHERE settled_at = '';
+CREATE TABLE card_question (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	item_id     INTEGER NOT NULL REFERENCES inbox_item (id) ON DELETE CASCADE,
+	text        TEXT NOT NULL,
+	asked_at    TEXT NOT NULL,
+	answer      TEXT NOT NULL DEFAULT '',
+	answered_at TEXT NOT NULL DEFAULT '',
+	CHECK ((answer = '') = (answered_at = ''))
+) STRICT;
+CREATE INDEX card_question_by_item ON card_question (item_id);
 `
 
 // migrate applies the steps the database has not seen yet, each in its own

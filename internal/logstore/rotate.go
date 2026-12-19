@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/mika-rafie/alamino/internal/atomicfile"
 )
 
 // Policy defines the hard size of the current file and how many same-sized
@@ -241,7 +243,7 @@ func shiftBackups(path string, backups int) error {
 	for i := backups - 1; i >= 1; i-- {
 		from := backupPath(path, i)
 		to := backupPath(path, i+1)
-		if err := os.Rename(from, to); err != nil && !os.IsNotExist(err) {
+		if err := atomicfile.Rename(from, to); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("shift backup %d: %w", i, err)
 		}
 	}
@@ -270,7 +272,7 @@ func copySectionAtomic(src *os.File, offset, length int64, target string) error 
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, target); err != nil {
+	if err := atomicfile.Rename(tmpPath, target); err != nil {
 		return err
 	}
 	committed = true
@@ -329,7 +331,7 @@ func pruneBackups(path string, keep int) error {
 }
 
 func removeIfExists(path string) error {
-	err := os.Remove(path)
+	err := atomicfile.Remove(path)
 	if os.IsNotExist(err) {
 		return nil
 	}
