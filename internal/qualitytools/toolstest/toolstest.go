@@ -86,6 +86,30 @@ func Sources(t testing.TB) qualitytools.Sources {
 	return qualitytools.Sources{Wheels: wheels, Grammars: manifest, Requirements: []byte(requirements.String())}
 }
 
+// Waiting returns the sources given, with grammars that take half a minute to
+// come, for a test that stops a setup while it runs.
+func Waiting(t testing.TB, sources qualitytools.Sources) qualitytools.Sources {
+	t.Helper()
+	text, err := os.ReadFile(sources.Grammars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(text, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["wait"] = 30
+	if text, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	waiting := filepath.Join(t.TempDir(), "parsers.json")
+	if err := os.WriteFile(waiting, text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sources.Grammars = waiting
+	return sources
+}
+
 // treeSitter is the stand-in tree_sitter: the tools never import it
 // themselves.
 const treeSitter = `"""A stand-in for tree-sitter, made by a test."""
@@ -98,6 +122,7 @@ const languagePack = `"""A stand-in for tree-sitter-language-pack, made by a tes
 import json
 import os
 import shutil
+import time
 
 
 def _libs():
@@ -106,7 +131,9 @@ def _libs():
 
 def download(names):
     with open(os.environ["TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL"], encoding="utf-8") as f:
-        grammars = json.load(f)["grammars"]
+        manifest = json.load(f)
+    time.sleep(manifest.get("wait", 0))
+    grammars = manifest["grammars"]
     os.makedirs(_libs(), exist_ok=True)
     for name in names:
         shutil.copyfile(grammars[name], os.path.join(_libs(), name))

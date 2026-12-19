@@ -259,7 +259,7 @@ func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 
 	var log bytes.Buffer
 	var steps []qualitytools.Step
-	if err := env.Setup(ctx, &log, func(s qualitytools.Step) { steps = append(steps, s) }); err != nil {
+	if err := env.Setup(ctx, &log, qualitytools.Progress{Ran: func(s qualitytools.Step) { steps = append(steps, s) }}); err != nil {
 		t.Fatalf("Setup: %v\n%s", err, log.String())
 	}
 	if len(steps) != 4 || slices.ContainsFunc(steps, func(s qualitytools.Step) bool { return !s.Done }) {
@@ -290,7 +290,7 @@ func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 
 	// A second setup finds everything there and does nothing.
 	steps = nil
-	if err := env.Setup(ctx, &log, func(s qualitytools.Step) { steps = append(steps, s) }); err != nil {
+	if err := env.Setup(ctx, &log, qualitytools.Progress{Ran: func(s qualitytools.Step) { steps = append(steps, s) }}); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(steps, func(s qualitytools.Step) bool { return s.Done }) {
@@ -305,7 +305,7 @@ func TestASetupMakesEverythingUnderTheHomeAndNothingElsewhere(t *testing.T) {
 		t.Error("the tools are said to be ready with no grammar")
 	}
 	steps = nil
-	if err := env.Setup(ctx, &log, func(s qualitytools.Step) { steps = append(steps, s) }); err != nil {
+	if err := env.Setup(ctx, &log, qualitytools.Progress{Ran: func(s qualitytools.Step) { steps = append(steps, s) }}); err != nil {
 		t.Fatal(err)
 	}
 	var ran []string
@@ -329,7 +329,7 @@ func TestASetupThatStoppedIsPickedUpWhereItWas(t *testing.T) {
 	broken.Grammars = filepath.Join(t.TempDir(), "no-such-manifest.json")
 
 	var log bytes.Buffer
-	if err := qualitytools.From(home, broken).Setup(ctx, &log, nil); err == nil || !strings.Contains(err.Error(), "fetch the grammars") {
+	if err := qualitytools.From(home, broken).Setup(ctx, &log, qualitytools.Progress{}); err == nil || !strings.Contains(err.Error(), "fetch the grammars") {
 		t.Fatalf("a setup whose grammars cannot be fetched: %v\n%s", err, log.String())
 	}
 	env := qualitytools.From(home, sources)
@@ -341,16 +341,21 @@ func TestASetupThatStoppedIsPickedUpWhereItWas(t *testing.T) {
 		t.Errorf("after a setup that stopped at the grammars: %+v, want the environment and the tools there and no grammar", facts)
 	}
 
-	var ran []string
-	if err := env.Setup(ctx, &log, func(s qualitytools.Step) {
-		if s.Done {
-			ran = append(ran, s.Name)
-		}
+	// Only the step that has something to do is told as it starts, and
+	// then as it ends.
+	var told []string
+	if err := env.Setup(ctx, &log, qualitytools.Progress{
+		Running: func(s qualitytools.Step) { told = append(told, "running "+s.Name) },
+		Ran: func(s qualitytools.Step) {
+			if s.Done {
+				told = append(told, "ran "+s.Name)
+			}
+		},
 	}); err != nil {
 		t.Fatalf("Setup: %v\n%s", err, log.String())
 	}
-	if len(ran) != 1 || !strings.HasPrefix(ran[0], "fetch the grammars") {
-		t.Errorf("the setup after one that stopped ran %q, want only the fetch of the grammars", ran)
+	if len(told) != 2 || !strings.HasPrefix(told[0], "running fetch the grammars") || !strings.HasPrefix(told[1], "ran fetch the grammars") {
+		t.Errorf("the setup after one that stopped told %q, want only the fetch of the grammars, as it started and as it ended", told)
 	}
 	if facts, _ := env.Inspect(ctx); !facts.Ready() || facts.SetUpAt == nil {
 		t.Errorf("after the setup that picked up: %+v, want everything there", facts)
@@ -365,7 +370,7 @@ func TestAFileNamedLikeAnOptionIsGivenAsAFile(t *testing.T) {
 	sources := toolstest.Sources(t)
 	sources.Tools = toolstest.FakeTools()
 	env := qualitytools.From(home, sources)
-	if err := env.Setup(ctx, &bytes.Buffer{}, nil); err != nil {
+	if err := env.Setup(ctx, &bytes.Buffer{}, qualitytools.Progress{}); err != nil {
 		t.Fatal(err)
 	}
 	tree := t.TempDir()
@@ -412,7 +417,7 @@ func TestAPackageWhoseHashIsNotPinnedIsNotInstalled(t *testing.T) {
 	env := qualitytools.From(home, sources)
 
 	var log bytes.Buffer
-	err := env.Setup(ctx, &log, nil)
+	err := env.Setup(ctx, &log, qualitytools.Progress{})
 	if err == nil || !strings.Contains(err.Error(), "install the pinned packages") {
 		t.Fatalf("Setup with hashes the wheels do not have = %v, want the install refused", err)
 	}
@@ -429,7 +434,7 @@ func TestTheToolsAreWrittenOutReadableByTheirOwnerOnly(t *testing.T) {
 	toolstest.Python(t)
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
 	env := qualitytools.From(home, toolstest.Sources(t))
-	if err := env.Setup(ctx, &bytes.Buffer{}, nil); err != nil {
+	if err := env.Setup(ctx, &bytes.Buffer{}, qualitytools.Progress{}); err != nil {
 		t.Fatal(err)
 	}
 	var files []string
