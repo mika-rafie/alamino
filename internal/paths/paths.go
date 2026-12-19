@@ -62,6 +62,11 @@ func (p *Paths) CardDir(cardID string) string {
 	return filepath.Join(p.root, "cards", cardID)
 }
 
+// HelpersDir holds the helper commands a role of a card runs, under the
+// names its role files give them, each calling the alamino program. A role
+// runner puts it first on the PATH of a role.
+func (p *Paths) HelpersDir() string { return filepath.Join(p.root, "helpers") }
+
 // ChecksDir holds the working trees in which recipes are checked, one per
 // project, each with the lock that lets one check of the project run at a
 // time.

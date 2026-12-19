@@ -20,6 +20,7 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"CloneDir":         p.CloneDir("project1"),
 		"CardsDir":         p.CardsDir(),
 		"CardDir":          p.CardDir("card1"),
+		"HelpersDir":       p.HelpersDir(),
 		"ChecksDir":        p.ChecksDir(),
 		"CheckDir":         p.CheckDir("project1"),
 		"CheckLock":        p.CheckLock("project1"),
