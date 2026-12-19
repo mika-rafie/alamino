@@ -4,7 +4,8 @@
 // measured.
 //
 // A status is never stored. It is worked out from the records the app keeps,
-// so it cannot drift from them. The window and the alamino command both show
+// so it cannot drift from them. The status of a started task, with its lane
+// among the roles of its pack and its line of steps, is in card.go. The window and the alamino command both show
 // what Of, OfPlanItem, OfRecipe, OfTools and OfMeasurement return, and the core
 // refuses an action
 // whose control they disabled, so the screen, the command and the guard all
@@ -28,7 +29,8 @@ const (
 	Dropped State = "dropped"
 )
 
-// Lane is a column of the board.
+// Lane is a column of the board: the backlog, done, or the lane of a role of
+// a pack, which RoleLane names.
 type Lane string
 
 const (
@@ -42,14 +44,9 @@ const (
 type LaneInfo struct {
 	ID    Lane   `json:"id"`
 	Label string `json:"label"`
-}
-
-// Lanes returns the lanes of the board, from left to right.
-func Lanes() []LaneInfo {
-	return []LaneInfo{
-		{ID: BacklogLane, Label: "Backlog"},
-		{ID: DoneLane, Label: "Done"},
-	}
+	// Pack is the pack of the role the lane is of, and empty for the
+	// backlog and for done.
+	Pack string `json:"pack"`
 }
 
 // Action is something a person can do with a task.
@@ -90,6 +87,9 @@ const (
 // status.
 type Facts struct {
 	Closed Closing
+	// Card is what is recorded of the card of the task, and nil for a task
+	// that was not started.
+	Card *CardFacts
 }
 
 // Status is where a task stands and what can be done with it.
@@ -102,6 +102,12 @@ type Status struct {
 	// Controls is every action there is, in the same order for every task,
 	// each enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
+	// Steps is the line of steps of the card of a started task that is
+	// open, in order, and empty for any other task.
+	Steps []Step `json:"steps"`
+	// Waits is what about the task waits on the person, and empty when
+	// nothing does.
+	Waits []Wait `json:"waits"`
 }
 
 // actions is every action, in the order the controls are shown.
@@ -113,8 +119,9 @@ var actions = []struct {
 	{Drop, "Drop"},
 }
 
-// Of derives the status of a task from its facts.
-func Of(f Facts) Status {
+// ofTask derives where a task stands from its closing alone, and every
+// control. Of adds what the card of a started task says.
+func ofTask(f Facts) Status {
 	switch f.Closed {
 	case ClosedDone:
 		return closed(Done, "Done", DoneLane, "This task is already done.")
