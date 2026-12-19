@@ -19,6 +19,9 @@ type invocation struct {
 	Args   []string `json:"args"`
 	Prompt string   `json:"prompt"`
 	CWD    string   `json:"cwd,omitempty"`
+	// Path is the PATH the agent was started with, so a test can tell which
+	// folder its commands are found in first.
+	Path string `json:"path,omitempty"`
 }
 
 func logInvocation(agent, prompt string, args []string) {
@@ -33,6 +36,7 @@ func logInvocation(agent, prompt string, args []string) {
 		Args:   args,
 		Prompt: prompt,
 		CWD:    cwd,
+		Path:   os.Getenv("PATH"),
 	}
 	data, err := json.Marshal(rec)
 	if err != nil {
