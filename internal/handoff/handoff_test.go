@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,8 +20,19 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// The test binary stands in for the alamino program a helper command
+	// runs, and says what it was given.
+	if os.Getenv(standIn) != "" {
+		fmt.Printf("home=%s\n", os.Getenv("ALAMINO_HOME"))
+		for _, arg := range os.Args[1:] {
+			fmt.Printf("arg=%s\n", arg)
+		}
+		os.Exit(0)
+	}
 	gittest.Main(m)
 }
+
+const standIn = "ALAMINO_HANDOFF_TEST_STAND_IN"
 
 var start = time.Date(2026, 6, 15, 14, 5, 31, 0, time.UTC)
 
