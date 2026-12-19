@@ -10,7 +10,8 @@ metadata:
 
 A pack is a line of roles that a card goes down, as swarm-forge defines it.
 `internal/pack` reads packs as data from an `fs.FS`, and carries the two-pack, the four-pack and the six-pack of swarm-forge.
-Nothing calls it yet: the handoff engine, the board, the status line and the role runner of phase 3 will, and the programs carry the packs from then on.
+The handoff engine (`internal/handoff`, the `handoff` skill) takes a card down the roles of a pack.
+The board, the status line and the role runner of phase 3 will call it too.
 
 ## Owners
 

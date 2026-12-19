@@ -741,6 +741,10 @@ What the role pipeline adds when it lands, in phase 3:
 - **Role agents can read the secrets you let the app copy.**
   A project's setup recipe names exact files, such as an `.env`, that are copied into the worktree so its tests can run.
   The contents never enter the database, the pull request or the window, and the copies are removed with the worktree, but the agent working there can read them.
+- **A role hands its work on through alamino.**
+  Each card is a branch of the app's clone with one working tree under `cards/` in the data folder, and its roles take turns there.
+  The commands a role runs to take, finish and hand on work (`ready_for_next.sh` and the others) are scripts under `helpers/` in the data folder, readable by your user only, that run `alamino handoff`.
+  They pass what a role writes to git as arguments, keep its handoffs and its questions in the database, and fetch nothing.
 - **The app acts on GitHub with your login.**
   It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
 
