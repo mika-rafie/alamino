@@ -1,0 +1,237 @@
+/* The quality screen: the tools that measure, and the scores of each project. */
+
+.quality-project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.quality-intro {
+  max-width: 76ch;
+  color: var(--color-text-muted);
+  text-wrap: pretty;
+}
+
+.quality-intro .link-button {
+  font-size: inherit;
+}
+
+.quality-tools-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.quality-tools-ready {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.quality-tools-no-python {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+/* The facts of the tools, a name and its value on each line. */
+.quality-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.quality-facts > div {
+  display: contents;
+}
+
+.quality-facts dt {
+  color: var(--color-text-muted);
+}
+
+.quality-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quality-facts .fact-path {
+  margin-left: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.quality-missing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.quality-missing-title {
+  font-weight: 600;
+}
+
+.quality-missing ul {
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+/* The steps of a setup, one per line. */
+.quality-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quality-step {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) max-content;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+}
+
+.quality-step + .quality-step {
+  border-top: 1px solid var(--color-border);
+}
+
+.quality-step-state,
+.quality-step-took {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.quality-step-name {
+  overflow-wrap: anywhere;
+}
+
+/* The scores of a sample, one tile each, as many on a line as fit. */
+.quality-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quality-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+}
+
+.quality-tile-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+}
+
+.quality-tile-value {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.quality-tile-value.quality-not-taken {
+  font-size: 18px;
+}
+
+.quality-tile-detail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* A score that was not taken: said in words, never drawn as a zero. */
+.quality-not-taken {
+  color: var(--color-text-muted);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.quality-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.quality-detail-title {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.quality-table td,
+.quality-detail-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.quality-table .quality-number,
+.quality-detail-table .quality-number {
+  width: 104px;
+  text-align: right;
+}
+
+.quality-detail-table .quality-mutants {
+  width: 152px;
+}
+
+.quality-table th.quality-when {
+  width: 128px;
+}
+
+.quality-table td.quality-when,
+.quality-unread {
+  color: var(--color-text-muted);
+}
+
+.quality-trend th.quality-commit {
+  width: auto;
+}
+
+.quality-when-note {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* How a score changed since the commit below. */
+.quality-change {
+  display: block;
+  font-size: var(--font-size-small);
+  font-weight: 500;
+}
+
+.quality-change-better {
+  color: var(--color-accent);
+}
+
+.quality-change-worse {
+  color: var(--color-danger);
+}
+
+@container (width < 720px) {
+  .quality-table .quality-wide,
+  .quality-detail-table .quality-wide {
+    display: none;
+  }
+
+  .quality-table .quality-number,
+  .quality-detail-table .quality-number {
+    width: 84px;
+  }
+
+  .quality-table th.quality-when {
+    width: 96px;
+  }
+}

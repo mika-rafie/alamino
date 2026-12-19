@@ -6,13 +6,18 @@ import type {
   CheckStep,
   CopyCandidates,
   Core,
+  MeasureStep,
   Plan,
   PlanReading,
   Project,
   ProjectRecipe,
+  Quality,
   Removed,
+  Sample,
   SessionList,
+  SetupStep,
   Task,
+  Tools,
 } from "../core";
 
 /** A call that never answers, for a screen that is still waiting. */
@@ -26,6 +31,10 @@ export interface StandIn {
   change(): void;
   /** Sends a step of a check, as the Go side does while a check this window started runs, and a change as it starts and ends. */
   step(step: CheckStep): void;
+  /** Sends a step of a setup of the tools this window started, and a change as it starts and ends. */
+  setupStep(step: SetupStep): void;
+  /** Sends a step of a measurement this window started, and a change as it starts and ends. */
+  measureStep(step: MeasureStep): void;
   /** How many listeners of that event are there now. */
   listeners(): number;
 }
@@ -37,9 +46,13 @@ export interface StandIn {
  * As the real one does, a write that succeeds tells the listeners of a change
  * at once.
  */
-export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {}): StandIn {
+type Following = "onChange" | "onCheck" | "onSetup" | "onMeasure";
+
+export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
   const listening = new Set<() => void>();
   const following = new Set<(step: CheckStep) => void>();
+  const settingUp = new Set<(step: SetupStep) => void>();
+  const measuring = new Set<(step: MeasureStep) => void>();
   const change = () => {
     for (const listener of listening) {
       listener();
@@ -52,7 +65,7 @@ export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {})
         change();
         return value;
       });
-  const given: Omit<Core, "onChange" | "onCheck"> = {
+  const given: Omit<Core, Following> = {
     about: () => never<About>(),
     board: () => never<Board>(),
     projects: () => never<Project[]>(),
@@ -85,6 +98,13 @@ export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {})
     confirmRecipe: () => never<ProjectRecipe>(),
     checkRecipe: () => never<ProjectRecipe>(),
     stopCheck: () => never<ProjectRecipe>(),
+    tools: () => never<Tools>(),
+    toolsNotice: () => never<string[]>(),
+    setUpTools: () => never<Tools>(),
+    stopSetup: () => never<Tools>(),
+    quality: () => never<Quality>(),
+    measureQuality: () => never<Sample>(),
+    stopMeasurement: () => never<Quality>(),
     openExternal: () => Promise.resolve(),
     reportViolation: () => Promise.resolve(),
     ...parts,
@@ -110,9 +130,21 @@ export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {})
     confirmRecipe: written(given.confirmRecipe),
     checkRecipe: written(given.checkRecipe),
     stopCheck: written(given.stopCheck),
+    setUpTools: written(given.setUpTools),
+    stopSetup: written(given.stopSetup),
+    measureQuality: written(given.measureQuality),
+    stopMeasurement: written(given.stopMeasurement),
     onCheck: (listener) => {
       following.add(listener);
       return () => following.delete(listener);
+    },
+    onSetup: (listener) => {
+      settingUp.add(listener);
+      return () => settingUp.delete(listener);
+    },
+    onMeasure: (listener) => {
+      measuring.add(listener);
+      return () => measuring.delete(listener);
     },
     onChange: (listener) => {
       const own = () => {
@@ -131,7 +163,23 @@ export function standIn(parts: Partial<Omit<Core, "onChange" | "onCheck">> = {})
       change();
     }
   };
-  return { core, change, step, listeners: () => listening.size };
+  const setupStep = (told: SetupStep) => {
+    for (const listener of settingUp) {
+      listener(told);
+    }
+    if (told.kind === "started" || told.kind === "ended") {
+      change();
+    }
+  };
+  const measureStep = (told: MeasureStep) => {
+    for (const listener of measuring) {
+      listener(told);
+    }
+    if (told.kind === "started" || told.kind === "ended") {
+      change();
+    }
+  };
+  return { core, change, step, setupStep, measureStep, listeners: () => listening.size };
 }
 
 /**

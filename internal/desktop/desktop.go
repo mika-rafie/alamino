@@ -35,6 +35,15 @@ const ChangedEvent = "alamino:changed"
 // each command as it runs. frontend/src/core.ts listens for this name.
 const CheckEvent = "alamino:check"
 
+// SetupEvent is the event the page is sent for each step of a setup of the
+// quality tools the window started, carrying a bridge.SetupStep, and
+// MeasureEvent for each step of a measurement the window started, carrying
+// a bridge.MeasureStep. frontend/src/core.ts listens for these names.
+const (
+	SetupEvent   = "alamino:setup"
+	MeasureEvent = "alamino:measure"
+)
+
 // Options are what a program gives to get the window.
 type Options struct {
 	// Assets is the built frontend, with index.html at its root.
@@ -108,8 +117,9 @@ func (a *App) watch() {
 }
 
 // shutDown stops the watch of the database and closes the core, once, when
-// the app is about to end. Closing the core stops a check the window started
-// and waits until its working tree is gone, as stopping the command does.
+// the app is about to end. Closing the core stops a check, a setup of the
+// tools or a measurement the window started, and waits until it has ended
+// and its working tree is gone, as stopping the command does.
 func (a *App) shutDown() {
 	a.closeOnce.Do(func() {
 		if a.stopWatching != nil {
@@ -227,7 +237,9 @@ func New(opts Options) (*App, error) {
 	}
 	service := bridge.New(bridge.Options{
 		OpenURL: openURL, ChooseFolder: desktop.chooseFolder, Log: log, Core: desktop.core, Unavailable: unavailable,
-		Checking: func(step bridge.CheckStep) { desktop.app.Event.Emit(CheckEvent, step) },
+		Checking:  func(step bridge.CheckStep) { desktop.app.Event.Emit(CheckEvent, step) },
+		SettingUp: func(step bridge.SetupStep) { desktop.app.Event.Emit(SetupEvent, step) },
+		Measuring: func(step bridge.MeasureStep) { desktop.app.Event.Emit(MeasureEvent, step) },
 	})
 	desktop.app.RegisterService(application.NewService(service))
 

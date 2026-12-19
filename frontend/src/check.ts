@@ -74,28 +74,38 @@ export function useChecks(): Checks {
   );
 
   const start = useCallback(
-    (project: string) =>
-      new Promise<void>((resolve, reject) => {
-        // Only this start is forgotten, and not one asked for after it.
-        const forget = () => {
-          if (starting.current.get(project) === started) {
-            starting.current.delete(project);
-          }
-        };
-        const started = () => {
-          forget();
-          resolve();
-        };
-        starting.current.set(project, started);
-        // A check that started has already answered: how it ended is told
-        // by its last step, whatever the call answers then.
-        core.checkRecipe(project).then(started, (error: unknown) => {
-          forget();
-          reject(error instanceof Error ? error : new Error(String(error)));
-        });
-      }),
+    (project: string) => startRun(starting.current, project, () => core.checkRecipe(project)),
     [core],
   );
 
   return { runs, start };
+}
+
+/**
+ * Starts a run of the Go side that tells its steps as it goes, a check, a
+ * setup or a measurement, and answers once its first step told it started,
+ * so that its stop can be pressed while it runs, or fails with why the Go
+ * side refused it. starting holds, by key, the run that was asked for and
+ * has not started yet: whoever hears the started step of that key calls it.
+ */
+export function startRun(starting: Map<string, () => void>, key: string, call: () => Promise<unknown>): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    // Only this start is forgotten, and not one asked for after it.
+    const forget = () => {
+      if (starting.get(key) === started) {
+        starting.delete(key);
+      }
+    };
+    const started = () => {
+      forget();
+      resolve();
+    };
+    starting.set(key, started);
+    // A run that started has already answered: how it ended is told by its
+    // last step, whatever the call answers then.
+    call().then(started, (error: unknown) => {
+      forget();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    });
+  });
 }
