@@ -6,5 +6,8 @@
 // The order of a pack's roles is the order the board's lanes and the status
 // line are drawn from, so no other package names a role.
 //
-// The package reads what an fs.FS holds and carries no pack of its own.
+// Open reads a library of packs from any fs.FS. Builtin is the library both
+// programs carry: the two-pack, the four-pack and the six-pack, copied from
+// swarm-forge into builtin/ by `go run ./build vendorpacks` and never edited
+// by hand.
 package pack

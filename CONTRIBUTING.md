@@ -120,6 +120,21 @@ Never edit a file under `vendored/` by hand: run the step again.
 To move `tree-sitter` or `tree-sitter-language-pack` to another version, change `internal/qualitytools/requirements.txt` with the hash of every wheel PyPI holds for the new version, and `GrammarManifest` to the release of the language pack.
 A program that carries other pins asks every person to set the tools up again.
 
+### Updating the packs
+
+The two-pack, the four-pack and the six-pack are copied from swarm-forge into `internal/pack/builtin`, and the programs carry them as they are there.
+
+1. Change the commit of the folder in `Sources` in `internal/pack/sources.go`.
+2. Run `go run ./build vendorpacks <swarm-forge repository>`, or `go run ./build vendorpacks` to clone the fork into a temporary folder.
+   It reads each folder at its pinned commit with `git ls-tree` and `git cat-file`, so a checkout it is given is only read, and writes the files unchanged, a `README.md` that says where they come from, and a `MANIFEST` of the git blob of each file.
+3. Run `make test`.
+   `TestTheVendoredPacksAreWhatTheStepWrote` fails when a file differs from the blob `MANIFEST` names, and the tests of `internal/pack` say which role, mode or propagation changed.
+   With `ALAMINO_SWARMFORGE` naming a swarm-forge repository, `TestTheStepWritesTheVendoredPacksAgain` also writes the folder again and compares it whole.
+
+Never edit a file under `internal/pack/builtin` by hand: run the step again.
+The step copies every file unchanged today.
+The first change alamino makes to a pack's text is kept as a recorded patch that the step applies, as `vendortools` does for the quality tools.
+
 ## How a release is made
 
 Releases are paused.
