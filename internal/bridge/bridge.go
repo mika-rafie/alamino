@@ -26,6 +26,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/buildinfo"
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/title"
@@ -68,6 +69,12 @@ type Options struct {
 	// Checking is told each step of a check the window started, as it
 	// happens, and sends it on to the page. A nil Checking drops them.
 	Checking func(CheckStep)
+	// SettingUp is told each step of a setup of the tools the window
+	// started, and Measuring each step of a measurement the window started,
+	// as they happen, and each sends them on to the page. A nil one drops
+	// them.
+	SettingUp func(SetupStep)
+	Measuring func(MeasureStep)
 }
 
 // What a step of a check is.
@@ -109,9 +116,75 @@ type CheckStep struct {
 	Error string `json:"error"`
 }
 
+// What a step of a setup of the tools or of a measurement is: the words of a
+// check, told the same way.
+const (
+	// StepStarted is told once nothing else uses the tools, before the
+	// first step, with the log the setup or the measurement prints to, and
+	// for a measurement the commit its working tree holds.
+	StepStarted = CheckStarted
+	// StepRunning is told as a step of a setup, a command of the recipe or
+	// a run of a tool starts.
+	StepRunning = CheckRunning
+	// StepRan is told as one ends, or as it is known that it has nothing to
+	// do or will not run.
+	StepRan = CheckRan
+	// StepEnded is told once a setup or a measurement that started has
+	// ended, and the working tree of a measurement is gone, with why nothing
+	// was kept, or why the setup did not end well, when that is so.
+	StepEnded = CheckEnded
+)
+
+// SetupStep is one step of a setup of the tools the window started, told to
+// the page as it happens. Nothing a program printed is in it: that stays in
+// the log of the setup.
+type SetupStep struct {
+	// Kind is StepStarted, StepRunning, StepRan or StepEnded.
+	Kind string `json:"kind"`
+	// Log is the file the setup prints to, told when it started.
+	Log string `json:"log"`
+	// Index is the place of the step in the order the steps run, counted
+	// from 0. A step is told running, then ran, at one index.
+	Index int `json:"index"`
+	// Step is the step that is running or ran, and nil for the other kinds.
+	Step *qualitytools.Step `json:"step"`
+	// Error is why the setup did not end well, told when it ended, and
+	// empty when it did.
+	Error string `json:"error"`
+}
+
+// MeasureStep is one step of a measurement the window started, told to the
+// page as it happens: a command of the recipe, then a run of each tool.
+// Nothing a command or a tool printed is in it: that stays in the log of the
+// measurement.
+type MeasureStep struct {
+	// Project is the project measured, as the page named it.
+	Project string `json:"project"`
+	// Kind is StepStarted, StepRunning, StepRan or StepEnded.
+	Kind string `json:"kind"`
+	// Commit is the commit the working tree holds, and Log the file the
+	// commands and the tools print to, told when the measurement started.
+	Commit string `json:"commit"`
+	Log    string `json:"log"`
+	// Index is the place of the command or the run in the order they run,
+	// the commands first, counted from 0. Each is told running, then ran, at
+	// one index.
+	Index int `json:"index"`
+	// Command is the command of the recipe that is running or ran, and Tool
+	// the run of a tool, with the outcome "running" while it runs. Both are
+	// nil for the other kinds, and one of them is nil for the others.
+	Command *setup.Command `json:"command"`
+	Tool    *core.ToolRun  `json:"tool"`
+	// Error is why the measurement kept nothing, told when it ended, and
+	// empty when it kept its sample.
+	Error string `json:"error"`
+}
+
 // Service is the set of calls bound to the window.
 type Service struct {
 	checking     func(CheckStep)
+	settingUp    func(SetupStep)
+	measuring    func(MeasureStep)
 	openURL      func(address string) error
 	chooseFolder func() (string, error)
 	// choosing is held while the folder dialog is open, so the page cannot
@@ -132,13 +205,18 @@ func New(opts Options) *Service {
 	if opts.Core == nil && unavailable == nil {
 		unavailable = errors.New("this window was opened without the data of alamino")
 	}
-	checking := opts.Checking
-	if checking == nil {
-		checking = func(CheckStep) {}
-	}
 	return &Service{
-		checking: checking, openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable,
+		checking: orDrop(opts.Checking), settingUp: orDrop(opts.SettingUp), measuring: orDrop(opts.Measuring),
+		openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable,
 	}
+}
+
+// orDrop is tell, or a function that drops what it is told when tell is nil.
+func orDrop[T any](tell func(T)) func(T) {
+	if tell == nil {
+		return func(T) {}
+	}
+	return tell
 }
 
 // opened is the core, or why there is none.
@@ -552,6 +630,152 @@ func (s *Service) StopCheck(ctx context.Context, project string) (core.ProjectRe
 		return core.ProjectRecipe{}, err
 	}
 	return c.StopCheck(ctx, project)
+}
+
+// Tools says where the quality tools stand: the Python they run on, the
+// grammars that are there, what a measurement needs that is not, and every
+// control. It is what alamino tools status --json prints.
+func (s *Service) Tools(ctx context.Context) (core.Tools, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Tools{}, err
+	}
+	return c.Tools(ctx)
+}
+
+// ToolsNotice returns what a person is told before a setup of the tools,
+// sentence by sentence: the words alamino tools setup prints.
+func (s *Service) ToolsNotice() []string {
+	return slices.Clone(core.ToolsNotice)
+}
+
+// SetUpTools makes what the quality tools need and is not there, as alamino
+// tools setup does, and returns where the tools stand once it ends. It is
+// the one call that reaches PyPI and the host of the grammars. It returns
+// when the setup ends, and the page is told each step as it happens. The
+// core refuses it when the status disables the setup: with no Python, with
+// nothing missing, and while a setup or a measurement runs in either
+// program.
+//
+// What it runs prints to the log of the setup only, and never to the page.
+// It is stopped by StopSetup or by quitting the app, and not by the page
+// going away.
+func (s *Service) SetUpTools(ctx context.Context) (core.Tools, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Tools{}, err
+	}
+	started := false
+	next := 0
+	tools, err := c.SetUpTools(context.WithoutCancel(ctx), core.SetupProgress{
+		Started: func(log string) {
+			started = true
+			s.settingUp(SetupStep{Kind: StepStarted, Log: log})
+		},
+		Running: func(step qualitytools.Step) {
+			s.settingUp(SetupStep{Kind: StepRunning, Index: next, Step: &step})
+		},
+		Ran: func(step qualitytools.Step) {
+			s.settingUp(SetupStep{Kind: StepRan, Index: next, Step: &step})
+			next++
+		},
+	})
+	// A setup refused before it started is the refusal of the call alone.
+	if started {
+		ended := SetupStep{Kind: StepEnded}
+		if err != nil {
+			ended.Error = err.Error()
+		}
+		s.settingUp(ended)
+	}
+	return tools, err
+}
+
+// StopSetup stops the setup of the tools that the window started, and
+// returns once it has ended. What it finished is kept, and the next setup
+// does the rest. The core refuses it when the status disables it: when no
+// setup runs, and for one the alamino command runs, which only the command
+// stops.
+func (s *Service) StopSetup(ctx context.Context) (core.Tools, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Tools{}, err
+	}
+	return c.StopSetup(ctx)
+}
+
+// Quality says whether a project can be measured now, with every control,
+// and returns its last samples, the last measured first. It is what alamino
+// quality show --json prints.
+func (s *Service) Quality(ctx context.Context, project string) (core.Quality, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Quality{}, err
+	}
+	return c.Quality(ctx, project)
+}
+
+// MeasureQuality measures a project at the head of its default branch, as
+// alamino quality measure does, with mutator on the files the commit
+// changed, and returns the sample it kept. It returns when the measurement
+// ends, and the page is told each command and each run of a tool as it
+// starts and ends. The core refuses it when the status disables it: without
+// the tools, the structure of the project or its confirmed recipe, and
+// while a setup or a measurement runs in either program.
+//
+// What the commands and the tools print goes to the log of the measurement
+// only, and never to the page. It is stopped by StopMeasurement or by
+// quitting the app, and not by the page going away.
+func (s *Service) MeasureQuality(ctx context.Context, project string) (core.Sample, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Sample{}, err
+	}
+	started := false
+	next := 0
+	sample, err := c.MeasureQuality(context.WithoutCancel(ctx), project, core.MeasureOptions{
+		Started: func(commit, log string) {
+			started = true
+			s.measuring(MeasureStep{Project: project, Kind: StepStarted, Commit: commit, Log: log})
+		},
+		Running: func(command setup.Command) {
+			s.measuring(MeasureStep{Project: project, Kind: StepRunning, Index: next, Command: &command})
+		},
+		Ran: func(command setup.Command) {
+			s.measuring(MeasureStep{Project: project, Kind: StepRan, Index: next, Command: &command})
+			next++
+		},
+		ToolRunning: func(run core.ToolRun) {
+			s.measuring(MeasureStep{Project: project, Kind: StepRunning, Index: next, Tool: &run})
+		},
+		Tool: func(run core.ToolRun) {
+			s.measuring(MeasureStep{Project: project, Kind: StepRan, Index: next, Tool: &run})
+			next++
+		},
+	})
+	// A measurement refused before it started is the refusal of the call
+	// alone.
+	if started {
+		ended := MeasureStep{Project: project, Kind: StepEnded}
+		if err != nil {
+			ended.Error = err.Error()
+		}
+		s.measuring(ended)
+	}
+	return sample, err
+}
+
+// StopMeasurement stops the measurement of a project that the window
+// started, and returns once it has ended and its working tree is gone. A
+// stopped measurement keeps nothing. The core refuses it when the status
+// disables it: when the window does not measure the project, and for a
+// measurement the alamino command runs, which only the command stops.
+func (s *Service) StopMeasurement(ctx context.Context, project string) (core.Quality, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Quality{}, err
+	}
+	return c.StopMeasurement(ctx, project)
 }
 
 // About returns the version of the running program.

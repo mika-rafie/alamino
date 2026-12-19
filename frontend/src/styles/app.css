@@ -1,5 +1,7 @@
 .app {
   display: grid;
+  /* One column as wide as the window, so the list of screens scrolls in it and never widens the page. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--header-height) minmax(0, 1fr) auto;
   height: 100%;
   min-width: 0;

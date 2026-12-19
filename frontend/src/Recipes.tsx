@@ -830,7 +830,7 @@ function CheckProgress({ recipe, run }: { recipe: ProjectRecipe; run: CheckRun |
 }
 
 /** An error of the core as a sentence: its first letter up and a full stop. */
-function sentence(error: string): string {
+export function sentence(error: string): string {
   const said = error.charAt(0).toUpperCase() + error.slice(1);
   return /[.!?]$/.test(said) ? said : `${said}.`;
 }

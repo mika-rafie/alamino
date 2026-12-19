@@ -98,7 +98,7 @@ func newToolsSetup() *cobra.Command {
 						}
 					}
 				}
-				tools, err := c.SetUpTools(ctx, ran)
+				tools, err := c.SetUpTools(ctx, core.SetupProgress{Ran: ran})
 				if err != nil {
 					return err
 				}
@@ -139,5 +139,12 @@ func printTools(out io.Writer, t core.Tools) error {
 	if t.Log != "" {
 		fmt.Fprintf(out, "\nWhat the last setup printed is in %s.\n", printable(t.Log))
 	}
-	return printControls(out, t.Status.Controls, func(status.Action) string { return "alamino tools setup" })
+	return printControls(out, t.Status.Controls, func(action status.Action) string {
+		// A setup is stopped by the program that runs it, and Ctrl-C stops
+		// the one this command runs.
+		if action == status.StopSetup {
+			return "Ctrl-C where alamino tools setup runs"
+		}
+		return "alamino tools setup"
+	})
 }

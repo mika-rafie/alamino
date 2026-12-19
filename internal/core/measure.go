@@ -96,11 +96,16 @@ type MeasureOptions struct {
 	// NoMutation runs no mutation at all.
 	NoMutation bool
 	// Started is told the commit and the log once the working tree is
-	// ready, Ran each command of the recipe once it ran, and Tool each run
-	// of a tool. Any of them can be nil.
-	Started func(commit, log string)
-	Ran     func(setup.Command)
-	Tool    func(ToolRun)
+	// ready. Running is told each command of the recipe just before it
+	// starts, with the outcome setup.Running, and Ran each command once it
+	// ran. ToolRunning is told each run of a tool just before it starts,
+	// with the outcome setup.Running, and Tool each run once it ended. Any
+	// of them can be nil.
+	Started     func(commit, log string)
+	Running     func(setup.Command)
+	Ran         func(setup.Command)
+	ToolRunning func(ToolRun)
+	Tool        func(ToolRun)
 }
 
 // The limits of the runs of the tools. Each covers a run on every file of a
@@ -154,6 +159,13 @@ func (c *Core) Quality(ctx context.Context, project string) (Quality, error) {
 
 // measurementOf derives whether a project can be measured now.
 func (c *Core) measurementOf(ctx context.Context, row db.Project) (status.MeasurementStatus, error) {
+	use, measured := c.toolsUse()
+	return c.measurementWith(ctx, row, use, measured)
+}
+
+// measurementWith derives whether a project can be measured, with what uses
+// the tools as given.
+func (c *Core) measurementWith(ctx context.Context, row db.Project, use status.ToolsUse, measured string) (status.MeasurementStatus, error) {
 	facts, err := c.tools().Inspect(ctx)
 	if err != nil {
 		return status.MeasurementStatus{}, err
@@ -167,11 +179,13 @@ func (c *Core) measurementOf(ctx context.Context, row db.Project) (status.Measur
 		return status.MeasurementStatus{}, fmt.Errorf("project %s: %w", row.Name, err)
 	}
 	return status.OfMeasurement(status.MeasurementFacts{
+		Project:         row.Name,
 		ToolsReady:      facts.Ready(),
 		RecipeConfirmed: current.Status.State == status.RecipeConfirmed,
 		Surveyed:        ok,
 		Measurable:      ok && len(surveyed.Units) > 0,
-		Busy:            c.toolsBusy(),
+		Use:             use,
+		Measured:        measured,
 	}), nil
 }
 
@@ -187,6 +201,8 @@ func (c *Core) measurementOf(ctx context.Context, row db.Project) (status.Measur
 //
 // It is refused when the status disables it, and while a setup of the tools
 // or another measurement runs, from this program or the other one.
+// StopMeasurement stops it, and so does closing the core: a measurement
+// that was stopped keeps nothing.
 func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureOptions) (sample Sample, err error) {
 	row, err := c.find(ctx, project)
 	if err != nil {
@@ -207,11 +223,31 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err != nil {
 		return Sample{}, err
 	}
-	release, err := c.lockTools(ctx)
+	ctx, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: row.ID, project: row.Name})
+	if errors.Is(err, errToolsTaken) {
+		// One started between the look of the status and the lock, so the
+		// refusal is the one the status gives now.
+		use, measured := c.usedNow()
+		if measurement, err = c.measurementWith(ctx, row, use, measured); err != nil {
+			return Sample{}, err
+		}
+		control, _ := measurement.Control(status.Measure)
+		return Sample{}, &Refusal{Subject: row.Name, Control: control}
+	}
 	if err != nil {
 		return Sample{}, err
 	}
-	defer func() { err = errors.Join(err, release()) }()
+	// A measurement that was stopped fails for that reason, whatever step it
+	// was in, and a tree it could not remove is said too. The run is told
+	// ended last of all, once its tree is gone, so a core that is closing
+	// waits for the tree to go.
+	var left error
+	defer func() {
+		if err != nil && ctx.Err() != nil {
+			err = &stopped{what: fmt.Sprintf("the measurement of %s was stopped, and nothing of it is kept", row.Name), stop: ctx.Err()}
+		}
+		err = errors.Join(err, left, release())
+	}()
 
 	id := strconv.FormatInt(row.ID, 10)
 	if err := os.MkdirAll(c.home.MeasuresDir(), 0o700); err != nil {
@@ -237,7 +273,7 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	}
 	defer func() {
 		if removeErr := repo.RemoveWorktree(context.WithoutCancel(ctx), tree); removeErr != nil {
-			err = errors.Join(err, fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr))
+			left = fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr)
 		}
 	}()
 	// What the tools are given is known from the commit and its fresh
@@ -277,7 +313,7 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	// The project's own commands come first: the installs make the tree
 	// ready for the tests the tools run, and the lint is the project's own
 	// word on its code before the tools have theirs.
-	commands, err := setup.Run(ctx, tree, current.Recipe, setup.Options{Log: log, Ran: opts.Ran})
+	commands, err := setup.Run(ctx, tree, current.Recipe, setup.Options{Log: log, Running: opts.Running, Ran: opts.Ran})
 	if err != nil {
 		return Sample{}, fmt.Errorf("the measurement of %s was stopped, and nothing of it is kept: %w", row.Name, err)
 	}
@@ -306,6 +342,9 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	// ran runs a tool, and then read, which reads what it wrote, when it
 	// passed. passes are the exit codes other than 0 that are a result.
 	ran := func(tool string, args []string, list string, limit time.Duration, read func() error, passes ...int) (ToolRun, error) {
+		if opts.ToolRunning != nil {
+			opts.ToolRunning(ToolRun{Tool: tool, Outcome: setup.Running})
+		}
 		started := time.Now()
 		code, runErr := tools.Run(ctx, qualitytools.Run{Tool: tool, Dir: tree, Args: args, FilesFrom: list, Log: log, Timeout: limit})
 		done := ToolRun{Tool: tool, Outcome: setup.Passed, ExitCode: code, Millis: time.Since(started).Milliseconds()}
@@ -401,10 +440,45 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		killed, survived := int64(scores.Mutation.Killed), int64(scores.Mutation.Survived)
 		stored.MutantsKilled, stored.MutantsSurvived = &killed, &survived
 	}
-	if stored.ID, err = c.db.AddQualitySample(ctx, stored); err != nil {
+	if _, err = c.db.AddQualitySample(ctx, stored); err != nil {
 		return Sample{}, err
 	}
-	return sampleOf(stored), nil
+	// The sample is returned as it is read back, so it is the one the
+	// command shows, to the precision and in the zone the database keeps.
+	// The lock of the tools says no other measurement stored one since.
+	kept, err := c.db.QualitySamples(ctx, row.ID, 1)
+	if err != nil {
+		return Sample{}, err
+	}
+	if len(kept) == 0 {
+		return Sample{}, fmt.Errorf("the sample of %s was not kept", row.Name)
+	}
+	return sampleOf(kept[0]), nil
+}
+
+// StopMeasurement stops the measurement of a project that this program
+// runs, and returns once it has ended and its working tree is gone. A
+// stopped measurement keeps nothing. It is refused when this program does
+// not measure the project, as the status says: a measurement is stopped by
+// the program that runs it.
+func (c *Core) StopMeasurement(ctx context.Context, project string) (Quality, error) {
+	row, err := c.find(ctx, project)
+	if err != nil {
+		return Quality{}, err
+	}
+	measurement, err := c.measurementOf(ctx, row)
+	if err != nil {
+		return Quality{}, err
+	}
+	if control, _ := measurement.Control(status.StopMeasurement); !control.Enabled {
+		return Quality{}, &Refusal{Subject: row.Name, Control: control}
+	}
+	if err := c.stopTools(ctx, func(r *runningTools) bool {
+		return r.use == status.MeasuringHere && r.projectID == row.ID
+	}); err != nil {
+		return Quality{}, err
+	}
+	return c.Quality(ctx, project)
 }
 
 // measuredFiles lists the files of a commit the tools measure: those the

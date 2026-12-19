@@ -10,6 +10,7 @@ import "./styles/projects.css";
 import "./styles/plans.css";
 import "./styles/sessions.css";
 import "./styles/recipes.css";
+import "./styles/quality.css";
 
 import { App } from "./App";
 import { core } from "./core";

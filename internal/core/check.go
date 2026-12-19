@@ -245,9 +245,9 @@ func (c *Core) StopCheck(ctx context.Context, project string) (ProjectRecipe, er
 	if err := recipeAllows(current, status.StopCheck); err != nil {
 		return ProjectRecipe{}, err
 	}
-	c.checking.Lock()
+	c.runs.Lock()
 	running := c.checks[row.ID]
-	c.checking.Unlock()
+	c.runs.Unlock()
 	// A check that ended since the status was read has nothing left to stop.
 	if running != nil {
 		running.stop()
@@ -265,35 +265,39 @@ func (c *Core) StopCheck(ctx context.Context, project string) (ProjectRecipe, er
 // and the function to call once the check has ended. No check starts once
 // the core is closing.
 func (c *Core) startCheck(ctx context.Context, projectID int64) (context.Context, func(), error) {
-	c.checking.Lock()
-	defer c.checking.Unlock()
+	c.runs.Lock()
+	defer c.runs.Unlock()
 	if c.closing {
 		return nil, nil, errors.New("alamino is closing, so the check does not start")
 	}
 	ctx, stop := context.WithCancel(ctx)
 	running := &runningCheck{stop: stop, ended: make(chan struct{})}
 	c.checks[projectID] = running
-	c.checksRunning.Add(1)
+	c.running.Add(1)
 	return ctx, func() {
-		c.checking.Lock()
+		c.runs.Lock()
 		delete(c.checks, projectID)
-		c.checking.Unlock()
+		c.runs.Unlock()
 		stop()
 		close(running.ended)
-		c.checksRunning.Done()
+		c.running.Done()
 	}, nil
 }
 
-// stopChecks stops every check this program runs, and returns once each has
-// ended and its working tree is gone. No check starts after it.
-func (c *Core) stopChecks() {
-	c.checking.Lock()
+// stopRuns stops every check, setup of the tools and measurement this
+// program runs, and returns once each has ended and its working tree is
+// gone. None starts after it.
+func (c *Core) stopRuns() {
+	c.runs.Lock()
 	c.closing = true
 	for _, running := range c.checks {
 		running.stop()
 	}
-	c.checking.Unlock()
-	c.checksRunning.Wait()
+	if c.tooling != nil {
+		c.tooling.stop()
+	}
+	c.runs.Unlock()
+	c.running.Wait()
 }
 
 // checkingOf says whether a check of the recipe of a project runs now, and
@@ -302,9 +306,9 @@ func (c *Core) stopChecks() {
 // could outlive it. A lock that cannot be looked at counts as free: the
 // check itself is still refused while one runs.
 func (c *Core) checkingOf(projectID int64) status.Checking {
-	c.checking.Lock()
+	c.runs.Lock()
 	_, here := c.checks[projectID]
-	c.checking.Unlock()
+	c.runs.Unlock()
 	if here {
 		return status.CheckingHere
 	}
@@ -314,10 +318,15 @@ func (c *Core) checkingOf(projectID int64) status.Checking {
 	return status.NotChecking
 }
 
-// checksRunningNow is the checks some program runs now, by the file each
-// holds a lock on.
-func (c *Core) checksRunningNow() map[string]bool {
+// runningNow is the checks, setups of the tools and measurements some
+// program runs now, by the file each holds a lock on.
+func (c *Core) runningNow() map[string]bool {
 	running := map[string]bool{}
+	// A setup of the tools or a measurement holds the same lock, which a
+	// look can be made at.
+	if held, err := filelock.Held(c.home.ToolsRunning()); err == nil && held {
+		running[c.home.ToolsRunning()] = true
+	}
 	entries, err := os.ReadDir(c.home.ChecksDir())
 	if err != nil {
 		return running

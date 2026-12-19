@@ -298,9 +298,14 @@ func (s RecipeStatus) Control(action Action) (Control, bool) {
 	return Control{}, false
 }
 
-// SetUpTools makes what the quality tools need: their Python environment,
-// their packages and their grammars.
-const SetUpTools Action = "setup"
+// What a person can do with the quality tools.
+const (
+	// SetUpTools makes what the quality tools need: their Python
+	// environment, their packages and their grammars.
+	SetUpTools Action = "setup"
+	// StopSetup stops the setup of the tools that this program runs.
+	StopSetup Action = "stop-setup"
+)
 
 // ToolsState is where the quality tools stand.
 type ToolsState string
@@ -313,6 +318,24 @@ const (
 	// ToolsNoPython is a machine with no Python the tools run on, and no
 	// environment made from one.
 	ToolsNoPython ToolsState = "no-python"
+)
+
+// ToolsUse says what uses the quality tools now, and which program runs it.
+// One setup of the tools or measurement runs at a time, in either program,
+// and only the program that runs it can stop it.
+type ToolsUse string
+
+const (
+	// ToolsIdle is no setup of the tools and no measurement running.
+	ToolsIdle ToolsUse = ""
+	// SettingUpHere is a setup of the tools that this program runs.
+	SettingUpHere ToolsUse = "setting-up"
+	// MeasuringHere is a measurement that this program runs.
+	MeasuringHere ToolsUse = "measuring"
+	// ToolsUsedElsewhere is a setup or a measurement that another alamino
+	// program runs: the command in a terminal, or the app. Which of the two
+	// it is is not known here.
+	ToolsUsedElsewhere ToolsUse = "elsewhere"
 )
 
 // ToolsFacts is what is on the machine and under the home about the quality
@@ -331,8 +354,9 @@ type ToolsFacts struct {
 	// MissingGrammars are the grammars the languages need that are not
 	// there.
 	MissingGrammars []string
-	// Busy says a setup of the tools or a measurement is running.
-	Busy bool
+	// Use says whether a setup of the tools or a measurement runs now, and
+	// where. It is seen from the lock each holds, and never stored.
+	Use ToolsUse
 }
 
 // ToolsStatus is where the quality tools stand and what can be done.
@@ -343,18 +367,30 @@ type ToolsStatus struct {
 	// Missing says what a measurement needs that is not there, a sentence
 	// each, and is empty when nothing is.
 	Missing []string `json:"missing"`
-	// Controls is every action there is, each enabled or disabled with its
-	// reason.
+	// Use says whether a setup of the tools or a measurement runs now, and
+	// where.
+	Use ToolsUse `json:"use"`
+	// Controls is every action there is, in the same order every time, each
+	// enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
 }
+
+// elsewhereRuns is why nothing can be started while another program sets
+// the tools up or measures.
+const elsewhereRuns = "A setup of the tools or a measurement is running in another alamino program. One runs at a time."
+
+// elsewhereStops is why this program cannot stop what another one runs.
+const elsewhereStops = "A setup of the tools or a measurement runs in another alamino program, and only that program can stop it."
 
 // OfTools derives where the quality tools stand.
 //
 // A setup is what fetches the tools' packages and grammars, and a
 // measurement never does, so a measurement needs a setup with nothing
-// missing.
+// missing. A setup does not change the tools under a measurement, so one
+// setup or measurement runs at a time, and the program that runs it is the
+// one that can stop it.
 func OfTools(f ToolsFacts) ToolsStatus {
-	s := ToolsStatus{State: ToolsReady, Label: "Set up", Missing: []string{}}
+	s := ToolsStatus{State: ToolsReady, Label: "Set up", Missing: []string{}, Use: f.Use}
 	if !f.PythonFound {
 		s.Missing = append(s.Missing, f.PythonProblem+": install it, then set up the tools.")
 	}
@@ -378,10 +414,26 @@ func OfTools(f ToolsFacts) ToolsStatus {
 	default:
 		setup.Enabled, setup.Reason = false, "The tools are set up, and nothing is missing."
 	}
-	if f.Busy && setup.Enabled {
-		setup.Enabled, setup.Reason = false, "A setup of the tools or a measurement is running."
+	if setup.Enabled {
+		switch f.Use {
+		case SettingUpHere:
+			setup.Enabled, setup.Reason = false, "A setup of the tools is running. One runs at a time."
+		case MeasuringHere:
+			setup.Enabled, setup.Reason = false, "A measurement is running, and the tools are not changed under it. One setup or measurement runs at a time."
+		case ToolsUsedElsewhere:
+			setup.Enabled, setup.Reason = false, elsewhereRuns
+		}
 	}
-	s.Controls = []Control{setup}
+
+	stop := Control{Action: StopSetup, Label: "Stop the setup", Enabled: true}
+	switch f.Use {
+	case ToolsUsedElsewhere:
+		stop.Enabled, stop.Reason = false, elsewhereStops
+	case SettingUpHere:
+	default:
+		stop.Enabled, stop.Reason = false, "No setup of the tools is running."
+	}
+	s.Controls = []Control{setup, stop}
 	return s
 }
 
@@ -396,12 +448,20 @@ func (s ToolsStatus) Control(action Action) (Control, bool) {
 	return Control{}, false
 }
 
-// Measure measures the quality of a project at the head of its default
-// branch.
-const Measure Action = "measure"
+// What a person can do with the quality of a project.
+const (
+	// Measure measures the quality of a project at the head of its default
+	// branch.
+	Measure Action = "measure"
+	// StopMeasurement stops the measurement of a project that this program
+	// runs.
+	StopMeasurement Action = "stop-measurement"
+)
 
 // MeasurementFacts is what a measurement of a project needs, as it is now.
 type MeasurementFacts struct {
+	// Project is the name of the project.
+	Project string
 	// ToolsReady says the quality tools are set up with nothing missing.
 	ToolsReady bool
 	// RecipeConfirmed says a person confirmed the recipe of the project as
@@ -412,22 +472,42 @@ type MeasurementFacts struct {
 	// the tools read.
 	Surveyed   bool
 	Measurable bool
-	// Busy says a setup of the tools or a measurement is running.
-	Busy bool
+	// Use says whether a setup of the tools or a measurement runs now, and
+	// where, and Measured names the project this program measures when Use
+	// is MeasuringHere. Both are seen from what runs, and never stored.
+	Use      ToolsUse
+	Measured string
 }
 
 // MeasurementStatus is whether the quality of a project can be measured now.
 type MeasurementStatus struct {
+	// Use says whether a setup of the tools or a measurement runs now, and
+	// where, and Measured names the project this program measures when Use
+	// is "measuring".
+	Use      ToolsUse `json:"use"`
+	Measured string   `json:"measured"`
+	// Controls is every action there is, in the same order every time, each
+	// enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
 }
 
 // OfMeasurement derives whether the quality of a project can be measured.
 //
 // A measurement runs the commands of the recipe in a working tree before
-// the tools, so it needs the same confirmation as a check.
+// the tools, so it needs the same confirmation as a check. One setup or
+// measurement runs at a time, and the program that runs a measurement is
+// the one that can stop it.
 func OfMeasurement(f MeasurementFacts) MeasurementStatus {
+	measured := ""
+	if f.Use == MeasuringHere {
+		measured = f.Measured
+	}
+	measuringThis := f.Use == MeasuringHere && measured == f.Project
+
 	measure := Control{Action: Measure, Label: "Measure", Enabled: true}
 	switch {
+	case !f.ToolsReady && f.Use == SettingUpHere:
+		measure.Enabled, measure.Reason = false, "The quality tools are being set up. A measurement can start once the setup ends."
 	case !f.ToolsReady:
 		measure.Enabled, measure.Reason = false, "The quality tools are not set up: set them up first."
 	case !f.Surveyed:
@@ -436,10 +516,25 @@ func OfMeasurement(f MeasurementFacts) MeasurementStatus {
 		measure.Enabled, measure.Reason = false, "No part of this project is written in a language the quality tools read."
 	case !f.RecipeConfirmed:
 		measure.Enabled, measure.Reason = false, "The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them."
-	case f.Busy:
-		measure.Enabled, measure.Reason = false, "A setup of the tools or a measurement is running."
+	case f.Use == SettingUpHere:
+		measure.Enabled, measure.Reason = false, "A setup of the tools is running. One setup or measurement runs at a time."
+	case measuringThis:
+		measure.Enabled, measure.Reason = false, "A measurement of this project is running. One setup or measurement runs at a time."
+	case f.Use == MeasuringHere:
+		measure.Enabled, measure.Reason = false, fmt.Sprintf("A measurement of %s is running. One setup or measurement runs at a time.", measured)
+	case f.Use == ToolsUsedElsewhere:
+		measure.Enabled, measure.Reason = false, elsewhereRuns
 	}
-	return MeasurementStatus{Controls: []Control{measure}}
+
+	stop := Control{Action: StopMeasurement, Label: "Stop the measurement", Enabled: true}
+	switch {
+	case measuringThis:
+	case f.Use == ToolsUsedElsewhere:
+		stop.Enabled, stop.Reason = false, elsewhereStops
+	default:
+		stop.Enabled, stop.Reason = false, "No measurement of this project is running."
+	}
+	return MeasurementStatus{Use: f.Use, Measured: measured, Controls: []Control{measure, stop}}
 }
 
 // Control returns the control of an action on a measurement. The second

@@ -10,6 +10,7 @@ import { Service } from "../bindings/github.com/mika-rafie/alamino/internal/brid
 import type { About, Violation } from "../bindings/github.com/mika-rafie/alamino/internal/bridge";
 import type * as models from "../bindings/github.com/mika-rafie/alamino/internal/core";
 import type * as planModels from "../bindings/github.com/mika-rafie/alamino/internal/plan";
+import type * as qualityModels from "../bindings/github.com/mika-rafie/alamino/internal/quality";
 import type * as recipeModels from "../bindings/github.com/mika-rafie/alamino/internal/recipe";
 import type * as setupModels from "../bindings/github.com/mika-rafie/alamino/internal/setup";
 import type * as statusModels from "../bindings/github.com/mika-rafie/alamino/internal/status";
@@ -119,6 +120,85 @@ export interface CheckStep {
   /** Why the check kept nothing, told when it ended, and "" when its outcome was kept. */
   error: string;
 }
+/**
+ * Where the quality tools stand, as alamino tools status --json prints it:
+ * the Python they run on, the grammars that are there, what a measurement
+ * needs that is not, and every control. Its lists are never null.
+ */
+export type Tools = Listed<models.Tools>;
+/**
+ * One step of a setup of the tools: what it does, whether it ran (false for
+ * a step that had nothing to do, or one that runs now), and how long it took.
+ * It is qualitytools.Step, which only an event carries, so it is typed here
+ * by hand and pinned by TestASetupStepAndAMeasureStepAreWrittenAsThePageReadsIt.
+ */
+export interface ToolsSetupStep {
+  name: string;
+  done: boolean;
+  millis: number;
+}
+/**
+ * Whether a project can be measured now and its last samples, the last
+ * measured first, as alamino quality show --json prints it.
+ */
+export type Quality = Listed<models.Quality>;
+/** What one measurement found at one commit. A score that was not taken is null, never 0. */
+export type Sample = Listed<models.Sample>;
+/** The scores of a sample. */
+export type Scores = Listed<qualityModels.Scores>;
+/** What came of one run of a quality tool. */
+export type ToolRun = Listed<models.ToolRun>;
+/** A function with its CRAP score. */
+export type ScoredFunction = Listed<qualityModels.Function>;
+/** Two pieces of code shaped alike. */
+export type Duplicate = Listed<qualityModels.Duplicate>;
+/** A function where mutator tried its mutants. */
+export type MutatedForm = Listed<qualityModels.Form>;
+
+/**
+ * One step of a setup of the tools that this window started, told by the Go
+ * side as it happens: the setup started, a step started or ended, or the
+ * setup ended, with why it did not end well when it did not. Nothing a
+ * program printed is in it. It is bridge.SetupStep, whose shape
+ * TestASetupStepAndAMeasureStepAreWrittenAsThePageReadsIt pins, typed here by
+ * hand because the bindings do not see an event.
+ */
+export interface SetupStep {
+  kind: "started" | "running" | "ran" | "ended";
+  /** The file the setup prints to, told when it started. */
+  log: string;
+  /** The place of the step in the order the steps run, from 0. */
+  index: number;
+  /** The step that started or ended, and null for the other kinds. */
+  step: ToolsSetupStep | null;
+  /** Why the setup did not end well, told when it ended, and "" when it did. */
+  error: string;
+}
+
+/**
+ * One step of a measurement that this window started, told by the Go side as
+ * it happens: a command of the recipe, then a run of each tool, as each
+ * starts and ends. Nothing a command or a tool printed is in it. It is
+ * bridge.MeasureStep, pinned by the same test.
+ */
+export interface MeasureStep {
+  /** The project measured. */
+  project: string;
+  kind: "started" | "running" | "ran" | "ended";
+  /** The commit the working tree holds, told when the measurement started. */
+  commit: string;
+  /** The file the commands and the tools print to, told when the measurement started. */
+  log: string;
+  /** The place of the command or the run in the order they run, the commands first, from 0. */
+  index: number;
+  /** The command of the recipe that started or ended, or null. */
+  command: CheckedCommand | null;
+  /** The run of a tool that started or ended, with the outcome "running" while it runs, or null. */
+  tool: ToolRun | null;
+  /** Why the measurement kept nothing, told when it ended, and "" when it kept its sample. */
+  error: string;
+}
+
 /** The files git ignores in the checkout of a project, which a recipe could copy. */
 export type CopyCandidates = Listed<models.CopyCandidates>;
 export type CopyCandidate = Listed<models.CopyCandidate>;
@@ -172,6 +252,19 @@ const changedEvent = "alamino:changed";
  * It is desktop.CheckEvent, kept the same by the same test.
  */
 const checkEvent = "alamino:check";
+
+/**
+ * The events the Go side sends for each step of a setup of the tools and of
+ * a measurement this window started. They are desktop.SetupEvent and
+ * desktop.MeasureEvent, kept the same by the same test.
+ */
+const setupEvent = "alamino:setup";
+const measureEvent = "alamino:measure";
+
+/** The kinds of step that start or end a check, a setup or a measurement, which change what the screens show. */
+function startsOrEnds(step: { kind: string }): boolean {
+  return step.kind === "started" || step.kind === "ended";
+}
 
 export interface Core {
   /** The version of the running program. */
@@ -282,11 +375,40 @@ export interface Core {
   stopCheck(project: string): Promise<ProjectRecipe>;
   /** Calls listener with each step of a check this window started, and returns the function that stops it. */
   onCheck(listener: (step: CheckStep) => void): () => void;
+  /** Where the quality tools stand, as alamino tools status prints it. */
+  tools(): Promise<Tools>;
+  /** What a person is told before a setup of the tools, sentence by sentence, as alamino tools setup prints it. */
+  toolsNotice(): Promise<string[]>;
+  /**
+   * Sets the quality tools up, as alamino tools setup does: the one call that
+   * reaches PyPI and the host of the grammars. It answers once the setup has
+   * ended, with where the tools stand, and each step is told to onSetup as it
+   * happens. Refused when the status disables it.
+   */
+  setUpTools(): Promise<Tools>;
+  /** Stops the setup this window started, and answers once it has ended. What it finished is kept. */
+  stopSetup(): Promise<Tools>;
+  /** Calls listener with each step of a setup this window started, and returns the function that stops it. */
+  onSetup(listener: (step: SetupStep) => void): () => void;
+  /** Whether a project can be measured and its last samples, as alamino quality show prints them. */
+  quality(project: string): Promise<Quality>;
+  /**
+   * Measures a project at the head of its default branch, as alamino quality
+   * measure does, and answers once the measurement has ended, with the sample
+   * it kept. Each step is told to onMeasure as it happens. Refused when the
+   * status disables it.
+   */
+  measureQuality(project: string): Promise<Sample>;
+  /** Stops the measurement this window started, and answers once its working tree is gone. It keeps nothing. */
+  stopMeasurement(project: string): Promise<Quality>;
+  /** Calls listener with each step of a measurement this window started, and returns the function that stops it. */
+  onMeasure(listener: (step: MeasureStep) => void): () => void;
   /**
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
    * stops it. A write made in this window calls it as soon as it succeeds,
-   * and so does a check this window started as it starts and as it ends.
+   * and so does a check, a setup or a measurement this window started as it
+   * starts and as it ends.
    */
   onChange(listener: () => void): () => void;
   /** Opens an https address in the system browser. Any other address is refused. */
@@ -358,24 +480,45 @@ export const core: Core = {
     Events.On(checkEvent, (event) => {
       listener(event.data as CheckStep);
     }),
+  tools: () => Service.Tools() as Promise<Tools>,
+  toolsNotice: () => Service.ToolsNotice() as Promise<string[]>,
+  // A setup changes what the tools are, so the screens hear of it.
+  setUpTools: () => written(Service.SetUpTools() as Promise<Tools>),
+  stopSetup: () => written(Service.StopSetup() as Promise<Tools>),
+  onSetup: (listener) =>
+    Events.On(setupEvent, (event) => {
+      listener(event.data as SetupStep);
+    }),
+  quality: (project) => Service.Quality(project) as Promise<Quality>,
+  // A measurement keeps its sample, so the screens hear of it.
+  measureQuality: (project) => written(Service.MeasureQuality(project) as Promise<Sample>),
+  stopMeasurement: (project) => written(Service.StopMeasurement(project) as Promise<Quality>),
+  onMeasure: (listener) =>
+    Events.On(measureEvent, (event) => {
+      listener(event.data as MeasureStep);
+    }),
   onChange: (listener) => {
     const own = () => {
       listener();
     };
     changedHere.add(own);
     const stop = Events.On(changedEvent, own);
-    // A check this window started that starts or ends changes its status at
-    // once, and the Go side's look at the locks would tell of it only later.
-    const stopChecks = Events.On(checkEvent, (event) => {
-      const step = event.data as CheckStep;
-      if (step.kind === "started" || step.kind === "ended") {
-        own();
-      }
-    });
+    // A check, a setup or a measurement this window started that starts or
+    // ends changes a status at once, and the Go side's look at the locks
+    // would tell of it only later.
+    const stopSteps = [checkEvent, setupEvent, measureEvent].map((name) =>
+      Events.On(name, (event) => {
+        if (startsOrEnds(event.data as { kind: string })) {
+          own();
+        }
+      }),
+    );
     return () => {
       changedHere.delete(own);
       stop();
-      stopChecks();
+      for (const stopStep of stopSteps) {
+        stopStep();
+      }
     };
   },
   openExternal: (address) => Service.OpenExternal(address),

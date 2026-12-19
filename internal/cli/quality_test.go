@@ -25,7 +25,8 @@ func TestAProjectWithNoToolsIsNotMeasuredAndSaysWhy(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("quality show: code %d, stderr %q", code, stderr)
 	}
-	for _, want := range []string{"shop has not been measured.", "You cannot\n  Measure  The quality tools are not set up: set them up first."} {
+	for _, want := range []string{"shop has not been measured.", "You cannot\n  Measure               The quality tools are not set up: set them up first.\n" +
+		"  Stop the measurement  No measurement of this project is running."} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("quality show does not say %q:\n%s", want, stdout)
 		}

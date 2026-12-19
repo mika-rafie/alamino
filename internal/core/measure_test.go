@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,8 +10,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/gittest"
@@ -37,7 +40,7 @@ func measurableWith(t *testing.T, tools fstest.MapFS) (c *Core, checkout *gittes
 	sources := toolstest.Sources(t)
 	sources.Tools = tools
 	c.toolSources = sources
-	if _, err := c.SetUpTools(ctx, nil); err != nil {
+	if _, err := c.SetUpTools(ctx, SetupProgress{}); err != nil {
 		t.Fatalf("SetUpTools: %v", err)
 	}
 	record = t.TempDir()
@@ -368,5 +371,134 @@ func TestAMeasurementWaitsForNoOtherAndRefusesAnUnconfirmedRecipe(t *testing.T) 
 	var refusal *Refusal
 	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "not confirmed") {
 		t.Errorf("a measurement with a recipe changed since it was confirmed: %v", err)
+	}
+}
+
+// measureHere gives the measured shop a confirmed recipe whose install runs
+// until it is stopped, starts a measurement of it in this core, and returns
+// once the install runs, with what the measurement ends with.
+func measureHere(t *testing.T, c *Core) <-chan error {
+	t.Helper()
+	set, err := c.SetRecipe(ctx, "shop", waitedRecipe())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	running := make(chan struct{})
+	started := sync.OnceFunc(func() { close(running) })
+	ended := make(chan error, 1)
+	go func() {
+		_, err := c.MeasureQuality(ctx, "shop", MeasureOptions{Running: func(setup.Command) { started() }})
+		ended <- err
+	}()
+	select {
+	case <-running:
+	case err := <-ended:
+		t.Fatalf("the measurement ended with %v before its install ran", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the install of the measurement did not start")
+	}
+	return ended
+}
+
+// A measurement is stopped by the program that runs it, and keeps nothing:
+// no sample, and no working tree.
+func TestAMeasurementIsStoppedByTheProgramThatRunsIt(t *testing.T) {
+	c, _, _ := measurable(t)
+	ended := measureHere(t, c)
+
+	running, err := c.Quality(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	measure, _ := running.Status.Control(status.Measure)
+	stop, _ := running.Status.Control(status.StopMeasurement)
+	if running.Status.Use != status.MeasuringHere || running.Status.Measured != "shop" || measure.Enabled || !stop.Enabled {
+		t.Fatalf("the quality of the shop while this program measures it: %+v", running.Status)
+	}
+	tools, err := c.Tools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopSetup, _ := tools.Status.Control(status.StopSetup); tools.Status.Use != status.MeasuringHere || stopSetup.Enabled {
+		t.Errorf("the tools while this program measures: %+v", tools.Status)
+	}
+	var refusal *Refusal
+	if _, err := c.MeasureQuality(ctx, "shop", MeasureOptions{}); !errors.As(err, &refusal) || refusal.Control != measure {
+		t.Errorf("a second measurement: %v, want the refusal of %+v", err, measure)
+	}
+	if _, err := c.StopSetup(ctx); !errors.As(err, &refusal) {
+		t.Errorf("a stop of the setup while a measurement runs: %v, want a refusal", err)
+	}
+
+	after, err := c.StopMeasurement(ctx, "shop")
+	if err != nil {
+		t.Fatalf("StopMeasurement: %v", err)
+	}
+	if after.Status.Use != status.ToolsIdle || len(after.Samples) != 0 {
+		t.Errorf("the quality after the stop: %+v, want nothing running and no sample", after)
+	}
+	if err := <-ended; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing of it is kept") {
+		t.Errorf("the stopped measurement returned %v, want the stop", err)
+	}
+	if _, err := os.Stat(c.home.MeasureDir("1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the working tree of the measurement is still there: %v", err)
+	}
+	if _, err := c.StopMeasurement(ctx, "shop"); !errors.As(err, &refusal) || refusal.Control.Reason != "No measurement of this project is running." {
+		t.Errorf("a stop with no measurement running: %v, want the refusal of the status", err)
+	}
+}
+
+// Closing the core, as the app does when it quits, stops the measurement it
+// runs and waits until its working tree is gone.
+func TestClosingTheCoreStopsItsMeasurementAndLeavesNothing(t *testing.T) {
+	c, _, _ := measurable(t)
+	home := c.home
+	ended := measureHere(t, c)
+	if _, err := os.Stat(home.MeasureDir("1")); err != nil {
+		t.Fatalf("the working tree of the running measurement is not there: %v", err)
+	}
+
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the measurement ended with %v, want the stop", err)
+		}
+	default:
+		t.Error("Close returned before the measurement ended")
+	}
+	if _, err := os.Stat(home.MeasureDir("1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the working tree of the measurement is still there: %v", err)
+	}
+	if listed := gittest.Run(t, home.CloneDir("1"), "worktree", "list", "--porcelain"); strings.Count(listed, "worktree ") != 1 {
+		t.Errorf("the clone still knows of the working tree of the measurement:\n%s", listed)
+	}
+}
+
+// A measurement another program runs is seen from the lock it holds: it
+// cannot be stopped here, and nothing starts until it ends.
+func TestAMeasurementOfTheOtherProgramIsSeenAndNotStoppedHere(t *testing.T) {
+	c, _, _ := measurable(t)
+	toolsElsewhere(t, c.home)
+	q, err := c.Quality(ctx, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	measure, _ := q.Status.Control(status.Measure)
+	stop, _ := q.Status.Control(status.StopMeasurement)
+	if q.Status.Use != status.ToolsUsedElsewhere || measure.Enabled || stop.Enabled || !strings.Contains(stop.Reason, "only that program can stop it") {
+		t.Errorf("the quality while another program measures: %+v", q.Status)
+	}
+	var refusal *Refusal
+	if _, err := c.MeasureQuality(ctx, "shop", MeasureOptions{}); !errors.As(err, &refusal) || refusal.Control != measure {
+		t.Errorf("a measurement here: %v, want the refusal of %+v", err, measure)
+	}
+	if _, err := c.StopMeasurement(ctx, "shop"); !errors.As(err, &refusal) || refusal.Control != stop {
+		t.Errorf("a stop here: %v, want the refusal of %+v", err, stop)
 	}
 }

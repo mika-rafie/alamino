@@ -10,8 +10,8 @@ metadata:
 
 alamino measures the quality of a project with three Python tools by Uncle Bob: crapper (CRAP score per function), dryer (functions shaped like another) and mutator (mutation testing).
 They are vendored into this repository at a pinned commit and carried inside both programs.
-They need Python 3.11 or later on the machine, two packages from PyPI and the tree-sitter grammars, which a person sets up once with `alamino tools setup`.
-A measurement (`alamino quality measure`) runs them on a project at the head of its default branch and keeps a quality sample.
+They need Python 3.11 or later on the machine, two packages from PyPI and the tree-sitter grammars, which a person sets up once with `alamino tools setup` or from Quality in the app.
+A measurement (`alamino quality measure`, or Measure in the app) runs them on a project at the head of its default branch and keeps a quality sample.
 
 ## Owners
 
@@ -22,10 +22,10 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/qualitytools/run.py`: the one entry point, `run.py <tool> args`, run with `python -I`; a listed path that starts with a dash is given as `./path`, since no tool reads `--` (`TestAFileNamedLikeAnOptionIsGivenAsAFile`).
 - `internal/qualitytools/grammars.py`: fetches the grammars named, and prints the ones there.
 - `internal/qualitytools/python.go`: `FindPython`, `ALAMINO_PYTHON`, `ErrNoPython`.
-- `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`), and the state file of what the setups made.
+- `internal/qualitytools/environment.go`: `Environment`, `Inspect` (`Facts`) and `Setup` (`Step`, told through `Progress` as each starts and ends), and the state file of what the setups made.
 - `internal/qualitytools/toolstest`: fake wheels, a local grammar manifest and the requirements that pin them, for tests that set up without the network.
-- `internal/status/status.go`: `OfTools`, whether the tools are ready, what is missing, and whether a setup can start.
-- `internal/core/tools.go`: `Tools`, `SetUpTools`, `ToolsNotice`, and the locks a setup and a measurement share (`lockTools`, `toolsBusy`, `paths.ToolsLock`, `paths.ToolsRunning`).
+- `internal/status/status.go`: `OfTools`, whether the tools are ready, what is missing, and whether a setup can start or be stopped; `ToolsUse`, what uses the tools now.
+- `internal/core/tools.go`: `Tools`, `SetUpTools`, `StopSetup`, `ToolsNotice`, the locks a setup and a measurement share (`lockTools`, `paths.ToolsLock`, `paths.ToolsRunning`), and `runningTools`, the one setup or measurement this program runs (`toolsUse`, `usedNow`, `stopTools`).
 - `internal/lang/lang.go`: `Grammars`, the grammar names of each language.
 - `internal/clone/worktree.go`: `SetExcluded`, which also excludes what the tools write in a working tree.
 - `internal/cli/tools.go`: `alamino tools status` and `alamino tools setup`.
@@ -36,9 +36,10 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `internal/lang/coverage.go`: `CoverageReports`, the one list of the places crapper reads coverage reports from, the unit an LCOV report is of, and `CoverageReport.Named`, which turns the name a report gives a file into its path (from the report's unit for a relative LCOV path, by the module a `go.mod` names for a cover profile).
 - `internal/clone/clone.go`: `Changed`, the files a commit changed against its first parent, which mutator changes by default.
 - `internal/status/status.go`: `OfMeasurement`, whether a project can be measured.
-- `internal/core/measure.go`: `Quality`, `MeasureQuality`, `Sample`, and the order of a measurement.
+- `internal/core/measure.go`: `Quality`, `MeasureQuality`, `StopMeasurement`, `Sample`, and the order of a measurement.
 - `internal/db/quality.go` and step 7 of `internal/db/migrate.go`: the `quality_sample` table.
 - `internal/cli/quality.go`: `alamino quality measure` and `alamino quality show`.
+- `frontend/src/Quality.tsx` and `frontend/src/toolruns.ts`: the Quality screen of the app, which shows what `tools status` and `quality show` give, and follows a setup and the measurements step by step; `internal/bridge` passes them on (`desktop-window` skill).
 - `build/vendor.go`: the `vendortools` step.
 
 ## Invariants
@@ -62,7 +63,9 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - One setup or measurement runs at a time, across both programs, under `paths.ToolsLock`.
   It also holds `paths.ToolsRunning`, taken with `filelock.Wait`, and the status looks only at that one with `filelock.Held`, so a look never turns a setup or a measurement away (the pattern of a check).
   Asking the status makes no file.
-  Regression: `TestOneSetupOrMeasurementRunsAtATime`, `TestALookAtTheToolsNeverTurnsASetupAway`, `TestToolsStatusSaysWhatIsMissingAndChangesNothing`.
+  The status says what uses the tools (`ToolsUse`): a setup or a measurement of this program, which it can stop, or a run of another program, which only that program stops.
+  A stop cancels the run's context: a stopped setup keeps what it finished, a stopped measurement keeps nothing, and `core.Close` stops either and waits until its working tree is gone.
+  Regression: `TestOneSetupOrMeasurementRunsAtATime`, `TestASetupIsStoppedByTheProgramThatRunsIt`, `TestAMeasurementIsStoppedByTheProgramThatRunsIt`, `TestAMeasurementOfTheOtherProgramIsSeenAndNotStoppedHere`, `TestClosingTheCoreStopsItsSetup`, `TestClosingTheCoreStopsItsMeasurementAndLeavesNothing`, `TestALookAtTheToolsNeverTurnsASetupAway`, `TestToolsStatusSaysWhatIsMissingAndChangesNothing`.
 - What a setup runs prints to `paths.ToolsLog`, owner-only and written anew, and nowhere else.
   The tools, the environment and the grammars are owner-only.
   Regression: `TestTheLogOfASetupIsReadableByItsOwnerOnly`, `TestTheToolsAreWrittenOutReadableByTheirOwnerOnly`.
@@ -92,8 +95,9 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 - `quality_sample` is append-only per measurement; a score that could not be taken is NULL, not 0.
   A tool that did not run or did not pass takes no score: what it found is kept only when it passed and what it wrote was read whole, and `quality show` says the score was not taken and why, and `--json` gives it as null.
   Regression: `TestAQualitySampleIsStoredAndReadBackTheLastFirst`, `TestAToolThatDidNotPassTakesNoScore`, `TestAScoreNotTakenIsNotPrintedAsAZero`.
-- What the command prints of a sample (a function, a file, a note) goes through `printable`.
-  Regression: `TestASampleIsPrintedAsText`.
+- What the command prints of a sample (a function, a file, a note) goes through `printable`, and the window shows it as text.
+  The window compares a score with the sample before only when both name the same tools, and draws nothing for a score not taken.
+  Regression: `TestASampleIsPrintedAsText`, `frontend/src/Quality.test.tsx`.
 
 ## Not done, on purpose
 
@@ -104,6 +108,7 @@ A measurement (`alamino quality measure`) runs them on a project at the head of 
 ## Tests
 
 A test that sets the tools up uses `toolstest.Sources`, which builds wheels of the two packages with a fake `tree_sitter_language_pack` that copies grammar files from a local manifest, so no test reaches the network.
+A test of another package opens a core with those sources through `core.OpenWithSources`, and `toolstest.Waiting` makes a setup wait at the grammars, for a test that stops one.
 A test that measures sets `Sources.Tools` to `toolstest.FakeTools`: stand-in crapper, dryer and mutator that write what the real ones write from the files they are given, and record their arguments, folder and environment under `toolstest.RecordVariable`.
 `toolstest.Python` skips a test when Python 3.11 or later is not on the machine.
 CI installs Python 3.11 in the toolchain action, so these tests run there on every system.

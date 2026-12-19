@@ -151,6 +151,17 @@ type Step struct {
 	Millis int64 `json:"millis"`
 }
 
+// Progress is told how a setup goes while it runs. Either of its parts can
+// be nil.
+type Progress struct {
+	// Running is told each step that has something to do, just before it
+	// starts.
+	Running func(Step)
+	// Ran is told each step once it ended, and a step that had nothing to
+	// do once that is known.
+	Ran func(Step)
+}
+
 // Setup timeouts: what one step may take on a slow network.
 const (
 	environmentTimeout = 5 * time.Minute
@@ -163,7 +174,7 @@ const (
 // the pinned packages installed into it from the package index, the
 // grammars of every language alamino knows, fetched into the home, and the
 // tools written out of the program. What the programs it starts print goes
-// to log. ran, when it is set, is told each step once it ended.
+// to log, and progress is told each step as it starts and as it ends.
 //
 // The record of what is set up is written again before a step changes
 // something, without it, and after the step, with it, so a setup that stops
@@ -173,7 +184,7 @@ const (
 //
 // It is the one time anything is fetched for the tools. Its caller holds
 // the lock of the tools, so that no measurement runs while it changes them.
-func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) error {
+func (e Environment) Setup(ctx context.Context, log io.Writer, progress Progress) error {
 	py, err := FindPython(ctx)
 	if err != nil {
 		return err
@@ -190,10 +201,13 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 
 	step := func(name string, needed bool, do func(context.Context) error) error {
 		if !needed {
-			if ran != nil {
-				ran(Step{Name: name})
+			if progress.Ran != nil {
+				progress.Ran(Step{Name: name})
 			}
 			return nil
+		}
+		if progress.Running != nil {
+			progress.Running(Step{Name: name})
 		}
 		fmt.Fprintf(log, "\n== %s\n", name)
 		start := time.Now()
@@ -203,8 +217,8 @@ func (e Environment) Setup(ctx context.Context, log io.Writer, ran func(Step)) e
 		}
 		done := Step{Name: name, Done: true, Millis: time.Since(start).Milliseconds()}
 		fmt.Fprintf(log, "== done\n")
-		if ran != nil {
-			ran(done)
+		if progress.Ran != nil {
+			progress.Ran(done)
 		}
 		return nil
 	}

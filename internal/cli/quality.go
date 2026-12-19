@@ -179,7 +179,12 @@ func printQuality(out io.Writer, q core.Quality) error {
 	if q.Log != "" {
 		fmt.Fprintf(out, "\nWhat the last measurement printed is in %s.\n", printable(q.Log))
 	}
-	return printControls(out, q.Status.Controls, func(status.Action) string {
+	return printControls(out, q.Status.Controls, func(action status.Action) string {
+		// A measurement is stopped by the program that runs it, and Ctrl-C
+		// stops the one this command runs.
+		if action == status.StopMeasurement {
+			return "Ctrl-C where alamino quality measure runs"
+		}
 		return "alamino quality measure --project " + q.Project
 	})
 }

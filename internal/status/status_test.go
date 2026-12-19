@@ -212,78 +212,150 @@ func TestARecipeIsCheckedOnlyAsAPersonConfirmedIt(t *testing.T) {
 }
 
 func TestTheToolsAreSetUpOnlyWhereThereIsAPythonAndOnlyWhenSomethingIsMissing(t *testing.T) {
-	const noPython = "Python 3.11 or later was not found (python3 is Python 3.7.13)"
+	const (
+		noPython  = "Python 3.11 or later was not found (python3 is Python 3.7.13)"
+		nothing   = "The tools are set up, and nothing is missing."
+		settingUp = "A setup of the tools is running. One runs at a time."
+		measuring = "A measurement is running, and the tools are not changed under it. One setup or measurement runs at a time."
+		elsewhere = "A setup of the tools or a measurement is running in another alamino program. One runs at a time."
+		none      = "No setup of the tools is running."
+		notHere   = "A setup of the tools or a measurement runs in another alamino program, and only that program can stop it."
+	)
 	ready := ToolsFacts{PythonFound: true, Environment: true, Tools: true}
+	missing := []string{
+		"The Python environment of the tools is not made with the packages they need.",
+		"The tools are not written out as this program carries them.",
+	}
 	for name, tc := range map[string]struct {
-		facts   ToolsFacts
-		state   ToolsState
-		label   string
-		missing []string
-		reason  string
+		facts       ToolsFacts
+		state       ToolsState
+		label       string
+		missing     []string
+		setup, stop string
 	}{
 		"nothing and no Python": {ToolsFacts{PythonProblem: noPython, MissingGrammars: []string{"go"}}, ToolsNoPython, "No Python", []string{
 			noPython + ": install it, then set up the tools.",
 			"The Python environment of the tools is not made with the packages they need.",
 			"The tools are not written out as this program carries them.",
 			"The grammars of go are not fetched.",
-		}, noPython + ": install it first."},
+		}, noPython + ": install it first.", none},
 		"nothing, with a Python": {ToolsFacts{PythonFound: true, MissingGrammars: []string{"python", "go"}}, ToolsIncomplete, "Not set up", []string{
 			"The Python environment of the tools is not made with the packages they need.",
 			"The tools are not written out as this program carries them.",
 			"The grammars of python, go are not fetched.",
-		}, ""},
+		}, "", none},
 		"tools of another program": {ToolsFacts{PythonFound: true, Environment: true}, ToolsIncomplete, "Not set up", []string{
 			"The tools are not written out as this program carries them.",
-		}, ""},
-		"everything":                 {ready, ToolsReady, "Set up", []string{}, "The tools are set up, and nothing is missing."},
-		"everything, while one runs": {ToolsFacts{PythonFound: true, Environment: true, Tools: true, Busy: true}, ToolsReady, "Set up", []string{}, "The tools are set up, and nothing is missing."},
-		"something missing, while one runs": {ToolsFacts{PythonFound: true, Busy: true}, ToolsIncomplete, "Not set up", []string{
-			"The Python environment of the tools is not made with the packages they need.",
-			"The tools are not written out as this program carries them.",
-		}, "A setup of the tools or a measurement is running."},
+		}, "", none},
+		"everything": {ready, ToolsReady, "Set up", []string{}, nothing, none},
+		// What is there is said before what is running, which ends on its own.
+		"everything, while a measurement runs here": {
+			ToolsFacts{PythonFound: true, Environment: true, Tools: true, Use: MeasuringHere}, ToolsReady, "Set up", []string{}, nothing, none,
+		},
+		"everything, while another program runs one": {
+			ToolsFacts{PythonFound: true, Environment: true, Tools: true, Use: ToolsUsedElsewhere}, ToolsReady, "Set up", []string{}, nothing, notHere,
+		},
+		"something missing, while this program sets up": {
+			ToolsFacts{PythonFound: true, Use: SettingUpHere}, ToolsIncomplete, "Not set up", missing, settingUp, "",
+		},
+		"something missing, while this program measures": {
+			ToolsFacts{PythonFound: true, Use: MeasuringHere}, ToolsIncomplete, "Not set up", missing, measuring, none,
+		},
+		"something missing, while another program runs one": {
+			ToolsFacts{PythonFound: true, Use: ToolsUsedElsewhere}, ToolsIncomplete, "Not set up", missing, elsewhere, notHere,
+		},
 	} {
 		got := OfTools(tc.facts)
-		if got.State != tc.state || got.Label != tc.label || !slices.Equal(got.Missing, tc.missing) {
+		if got.State != tc.state || got.Label != tc.label || !slices.Equal(got.Missing, tc.missing) || got.Use != tc.facts.Use {
 			t.Errorf("%s: %+v, want %q called %q missing %q", name, got, tc.state, tc.label, tc.missing)
 		}
-		if len(got.Controls) != 1 {
-			t.Fatalf("%s: the controls are %+v, want one", name, got.Controls)
+		// The same controls in the same order every time, so a screen that
+		// draws them never moves one.
+		var actions []Action
+		for _, c := range got.Controls {
+			actions = append(actions, c.Action)
 		}
-		c, known := got.Control(SetUpTools)
-		if !known || c.Label == "" || c.Reason != tc.reason || c.Enabled != (tc.reason == "") {
-			t.Errorf("%s: setup is %+v, want enabled=%v because %q", name, c, tc.reason == "", tc.reason)
+		if !slices.Equal(actions, []Action{SetUpTools, StopSetup}) {
+			t.Fatalf("%s: the controls are %+v, want setup then stop", name, got.Controls)
+		}
+		for action, reason := range map[Action]string{SetUpTools: tc.setup, StopSetup: tc.stop} {
+			c, known := got.Control(action)
+			if !known || c.Label == "" || c.Reason != reason || c.Enabled != (reason == "") {
+				t.Errorf("%s: %s is %+v, want enabled=%v because %q", name, action, c, reason == "", reason)
+			}
 		}
 	}
 	if text, err := json.Marshal(OfTools(ready)); err != nil || string(text) !=
-		`{"state":"ready","label":"Set up","missing":[],"controls":[{"action":"setup","label":"Set up the tools","enabled":false,"reason":"The tools are set up, and nothing is missing."}]}` {
+		`{"state":"ready","label":"Set up","missing":[],"use":"","controls":[{"action":"setup","label":"Set up the tools","enabled":false,"reason":"The tools are set up, and nothing is missing."},`+
+			`{"action":"stop-setup","label":"Stop the setup","enabled":false,"reason":"No setup of the tools is running."}]}` {
 		t.Errorf("a status of the tools is written as %s (err %v)", text, err)
 	}
 }
 
 func TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe(t *testing.T) {
-	ready := MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true, Measurable: true}
+	const (
+		running   = "A measurement of this project is running. One setup or measurement runs at a time."
+		other     = "A measurement of blog is running. One setup or measurement runs at a time."
+		settingUp = "A setup of the tools is running. One setup or measurement runs at a time."
+		elsewhere = "A setup of the tools or a measurement is running in another alamino program. One runs at a time."
+		none      = "No measurement of this project is running."
+		notHere   = "A setup of the tools or a measurement runs in another alamino program, and only that program can stop it."
+		noTools   = "The quality tools are not set up: set them up first."
+	)
+	ready := MeasurementFacts{Project: "shop", ToolsReady: true, RecipeConfirmed: true, Surveyed: true, Measurable: true}
+	with := func(use ToolsUse, measured string) MeasurementFacts {
+		f := ready
+		f.Use, f.Measured = use, measured
+		return f
+	}
 	for name, tc := range map[string]struct {
-		facts  MeasurementFacts
-		reason string
+		facts         MeasurementFacts
+		measure, stop string
+		measured      string
 	}{
-		"everything":         {ready, ""},
-		"no tools":           {MeasurementFacts{RecipeConfirmed: true, Surveyed: true, Measurable: true}, "The quality tools are not set up: set them up first."},
-		"not read":           {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true}, "The structure of this project was not read: refresh the project first."},
-		"nothing to measure": {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true}, "No part of this project is written in a language the quality tools read."},
-		"not confirmed": {MeasurementFacts{ToolsReady: true, Surveyed: true, Measurable: true},
-			"The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them."},
-		"while one runs": {MeasurementFacts{ToolsReady: true, RecipeConfirmed: true, Surveyed: true, Measurable: true, Busy: true}, "A setup of the tools or a measurement is running."},
-		// What is missing is said before what is running, which ends on its own.
-		"no tools, while one runs": {MeasurementFacts{Busy: true, RecipeConfirmed: true, Surveyed: true, Measurable: true}, "The quality tools are not set up: set them up first."},
+		"everything":         {ready, "", none, ""},
+		"no tools":           {MeasurementFacts{Project: "shop", RecipeConfirmed: true, Surveyed: true, Measurable: true}, noTools, none, ""},
+		"not read":           {MeasurementFacts{Project: "shop", ToolsReady: true, RecipeConfirmed: true}, "The structure of this project was not read: refresh the project first.", none, ""},
+		"nothing to measure": {MeasurementFacts{Project: "shop", ToolsReady: true, RecipeConfirmed: true, Surveyed: true}, "No part of this project is written in a language the quality tools read.", none, ""},
+		"not confirmed": {MeasurementFacts{Project: "shop", ToolsReady: true, Surveyed: true, Measurable: true},
+			"The recipe of this project is not confirmed. A measurement runs its commands first, so you read them and confirm them.", none, ""},
+		"while this program measures it":       {with(MeasuringHere, "shop"), running, "", "shop"},
+		"while this program measures another":  {with(MeasuringHere, "blog"), other, none, "blog"},
+		"while this program sets the tools up": {with(SettingUpHere, ""), settingUp, none, ""},
+		"while another program runs one":       {with(ToolsUsedElsewhere, ""), elsewhere, notHere, ""},
+		// What is missing is said before what is running, which ends on its
+		// own, unless what runs is what makes it.
+		"no tools, while another program runs one": {
+			MeasurementFacts{Project: "shop", Use: ToolsUsedElsewhere, RecipeConfirmed: true, Surveyed: true, Measurable: true}, noTools, notHere, "",
+		},
+		"no tools, while this program sets them up": {
+			MeasurementFacts{Project: "shop", Use: SettingUpHere, RecipeConfirmed: true, Surveyed: true, Measurable: true},
+			"The quality tools are being set up. A measurement can start once the setup ends.", none, "",
+		},
+		// A project measured here is named only while it is measured.
+		"a name left with nothing running": {with(ToolsIdle, "blog"), "", none, ""},
 	} {
 		got := OfMeasurement(tc.facts)
-		c, known := got.Control(Measure)
-		if len(got.Controls) != 1 || !known || c.Label != "Measure" || c.Reason != tc.reason || c.Enabled != (tc.reason == "") {
-			t.Errorf("%s: measure is %+v, want enabled=%v because %q", name, c, tc.reason == "", tc.reason)
+		if got.Use != tc.facts.Use || got.Measured != tc.measured {
+			t.Errorf("%s: %+v, want the use %q measuring %q", name, got, tc.facts.Use, tc.measured)
+		}
+		var actions []Action
+		for _, c := range got.Controls {
+			actions = append(actions, c.Action)
+		}
+		if !slices.Equal(actions, []Action{Measure, StopMeasurement}) {
+			t.Fatalf("%s: the controls are %+v, want measure then stop", name, got.Controls)
+		}
+		for action, reason := range map[Action]string{Measure: tc.measure, StopMeasurement: tc.stop} {
+			c, known := got.Control(action)
+			if !known || c.Label == "" || c.Reason != reason || c.Enabled != (reason == "") {
+				t.Errorf("%s: %s is %+v, want enabled=%v because %q", name, action, c, reason == "", reason)
+			}
 		}
 	}
 	if text, err := json.Marshal(OfMeasurement(ready)); err != nil || string(text) !=
-		`{"controls":[{"action":"measure","label":"Measure","enabled":true,"reason":""}]}` {
+		`{"use":"","measured":"","controls":[{"action":"measure","label":"Measure","enabled":true,"reason":""},`+
+			`{"action":"stop-measurement","label":"Stop the measurement","enabled":false,"reason":"No measurement of this project is running."}]}` {
 		t.Errorf("a measurement status is written as %s (err %v)", text, err)
 	}
 }

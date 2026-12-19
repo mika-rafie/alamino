@@ -14,7 +14,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | --- | --- | --- |
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
-| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | In progress: the tools are set up and a project is measured from the command, and the Quality screen of the app comes next |
+| 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
 | 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
 | 4 | The four-role and six-role pipelines | Planned |
 
@@ -31,6 +31,9 @@ What works today:
 - In Recipes you read the setup recipe of a project, as `alamino recipe show` prints it, change the commands of its folders and the files it copies, compare it with the proposal and go back to it, and confirm it after reading what that allows.
   You check it there as `alamino recipe check` does, see each command as it runs, and stop the check.
   A check that `alamino recipe check` runs shows there too, and the window offers no second one until it ends.
+- In Quality you set up the quality tools, after reading what the setup reaches, and you measure a project, as `alamino tools setup` and `alamino quality measure` do, see each step as it runs, and stop either.
+  It shows the tools as `alamino tools status` does, and the scores of each project commit by commit as `alamino quality show` does, with a score that was not taken said as such.
+  A setup or a measurement that the command runs shows there too, and the window starts none until it ends.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -566,12 +569,14 @@ What the last setup printed is in /Users/you/.alamino/logs/tools.log.
 
 You cannot
   Set up the tools  The tools are set up, and nothing is missing.
+  Stop the setup    No setup of the tools is running.
 ```
 
 Each step is done only when it is missing, so running the setup again after one that stopped picks up where it was.
 The packages are installed from wheels only, each checked against its hash, and the grammars are kept under `tools/` in the data folder, never in your cache folder.
 `alamino tools status` says whether the tools are set up and what they still miss, and changes nothing.
 Both print JSON with `--json`.
+Quality in the app shows the same and sets the tools up the same way, after showing the same notice, and stops a setup it started.
 
 The language pack has wheels for macOS 15 or later, for Linux with glibc 2.34 or later, and for Windows, on x86-64 and arm64.
 On an older system the setup stops at the install, says so, and the tools stay unset.
@@ -623,6 +628,8 @@ The tree is removed when the measurement ends, and a measurement that was stoppe
 | `alamino quality show` | Shows the last measurement with the worst functions, the most alike and where a mutant lived, the scores of the ones before, and whether the project can be measured now. |
 
 Both print JSON with `--json`.
+Quality in the app shows the same scores, measures the same way with neither option, and stops a measurement it started; Ctrl-C stops one the command runs.
+It compares a score with the measurement before only when both ran the same tools, and draws no score that was not taken.
 One setup or measurement runs at a time, in either program.
 
 ## Security notes
@@ -638,9 +645,9 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions and the setup recipes as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json` and `alamino recipe files --json` print them, what confirming a recipe allows, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, and `alamino recipe check`, which it can also stop.
-  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan or of a recipe disables.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions, the setup recipes, the quality tools and the scores as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json`, `alamino recipe files --json`, `alamino tools status --json` and `alamino quality show --json` print them, what confirming a recipe allows, what setting the tools up reaches, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, and `alamino recipe check`, `alamino tools setup` and `alamino quality measure`, which it can also stop.
+  Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan, of a recipe, of the tools or of a measurement disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
   Reading the plans opens the plan files of your checkouts, as `alamino plan list` does, and runs no program.
@@ -649,8 +656,11 @@ What is true today:
   The page confirms a recipe by the fingerprint of the one it drew, so a recipe changed behind it is refused.
   Checking a recipe runs its commands with a shell, as `alamino recipe check` does, only for a recipe you confirmed as it is, in a working tree under the data folder that is removed when the check ends, is stopped, or the app quits.
   The page is told each command as it starts and ends, and never what a command printed, which stays in the check's log, readable by your user only.
+  Setting the tools up reaches PyPI and the releases of the language pack on GitHub, as `alamino tools setup` does, and the page starts it only after showing the same notice the command prints, and only when the status of the tools allows it.
+  Measuring a project runs its confirmed recipe and its tests with the quality tools, as `alamino quality measure` does, in a working tree under the data folder that is removed when the measurement ends, is stopped, or the app quits.
+  Quitting the app during a setup stops it, and the next setup does what it left; the page is told each step of either as it starts and ends, and never what it printed, which stays in its log.
   Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
-  The program tells the page when its database changed, or when a check started or ended, and the page then reads again what it shows; the message carries nothing else.
+  The program tells the page when its database changed, or when a check, a setup or a measurement started or ended, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
@@ -667,7 +677,7 @@ What is true today:
 - **alamino talks to the origin of a project you register, and to PyPI and GitHub only when you set up its quality tools.**
   `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it.
   Nothing is pushed, and your checkout is only read.
-  `alamino tools setup` installs `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
+  `alamino tools setup`, and setting the tools up in the window, install `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
   Nothing else reaches those places, and the setup runs only when you ask for it.
   When the tools measure, they are told to fetch nothing: the grammars are read from the data folder, and pip, uv, npm, yarn and Go are told to work offline.
   For Go that also covers the modules your `GOPRIVATE` or `GONOPROXY` names and the checksum database, which Go would otherwise reach past its proxy.
@@ -701,7 +711,7 @@ What is true today:
   This is the one place alamino runs a line for a shell, and the reason you read a recipe and confirm it by its fingerprint.
   A change to the recipe takes the confirmation away.
 - **A measurement runs your recipe and your tests, as you.**
-  `alamino quality measure` runs the commands of the confirmed recipe as a check does, then the quality tools, which run the tests of the project again: with coverage, and once for each change mutator makes in a function.
+  `alamino quality measure`, and Measure in the app, run the commands of the confirmed recipe as a check does, then the quality tools, which run the tests of the project again: with coverage, and once for each change mutator makes in a function.
   Like the recipe's commands, a test can do whatever your user can.
   What the commands and the tools print goes to `logs/measure-<project>.log`, readable by your user only; the database keeps the scores, the names of the worst functions and files, and what each command and tool came to.
 - **A check copies the files you name into its working tree, and removes them with it.**

@@ -10,6 +10,8 @@ import { PlanItemPanel } from "./PlanItemPanel";
 import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
+import { Quality } from "./Quality";
+import { useToolRuns } from "./toolruns";
 import { Recipes } from "./Recipes";
 import { Sessions } from "./Sessions";
 import { TaskPanel } from "./TaskPanel";
@@ -23,6 +25,7 @@ const screens = [
   { id: "plans", label: "Plans" },
   { id: "sessions", label: "Sessions" },
   { id: "recipes", label: "Recipes" },
+  { id: "quality", label: "Quality" },
   { id: "projects", label: "Projects" },
 ] as const;
 
@@ -42,6 +45,8 @@ export function App() {
   const capturing = useCapture();
   // The checks the window starts are followed whichever screen is shown.
   const checks = useChecks();
+  // So are the setups of the tools and the measurements.
+  const toolRuns = useToolRuns();
 
   const open = (what: NonNullable<Opened>) => {
     if (opened === null && document.activeElement instanceof HTMLElement) {
@@ -136,6 +141,18 @@ export function App() {
           )}
           {screen === "recipes" && (
             <Recipes project={project} onProject={setProject} onAddProject={toProjects} checks={checks} />
+          )}
+          {screen === "quality" && (
+            <Quality
+              project={project}
+              onProject={setProject}
+              onAddProject={toProjects}
+              onRecipe={(name) => {
+                setProject(name);
+                setScreen("recipes");
+              }}
+              runs={toolRuns}
+            />
           )}
           {screen === "projects" && (
             <Projects opened={opened?.kind === "project" ? opened.name : ""} onOpen={openProject} />

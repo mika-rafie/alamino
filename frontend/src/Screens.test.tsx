@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import type { Core, ProjectBoard, ProjectRecipe, Session } from "./core";
+import type { Core, ProjectBoard, ProjectRecipe, Quality, Session, Tools } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { aProject, never, standIn } from "./test/core";
 import { aMadeTask, anItem, aPlan, aReading } from "./test/plans";
@@ -63,6 +63,45 @@ function aRecipe(project: string): ProjectRecipe {
   };
 }
 
+const tools: Tools = {
+  python: { path: "/usr/bin/python3", version: "3.12.4" },
+  setUpAt: "2026-12-16T09:00:00Z",
+  grammars: ["go", "python"],
+  folder: "/home/me/.alamino/tools",
+  log: "",
+  status: {
+    state: "ready",
+    label: "Set up",
+    missing: [],
+    use: "",
+    controls: [
+      { action: "setup", label: "Set up the tools", enabled: false, reason: "The tools are set up, and nothing is missing." },
+      { action: "stop-setup", label: "Stop the setup", enabled: false, reason: "No setup of the tools is running." },
+    ],
+  },
+};
+
+function aQuality(project: string): Quality {
+  return {
+    project,
+    status: {
+      use: "",
+      measured: "",
+      controls: [
+        { action: "measure", label: "Measure", enabled: true, reason: "" },
+        {
+          action: "stop-measurement",
+          label: "Stop the measurement",
+          enabled: false,
+          reason: "No measurement of this project is running.",
+        },
+      ],
+    },
+    samples: [],
+    log: "",
+  };
+}
+
 /** A core with two projects, shop holding one task made from an item of its plan, and one session. */
 function filled(parts: Partial<Core> = {}): Core {
   const plans = [aPlan(1, "shop", "shop_plan.md", [{ ...item, tasks: [task] }])];
@@ -75,6 +114,8 @@ function filled(parts: Partial<Core> = {}): Core {
     captureSessions: () => Promise.resolve({ since: "2026-12-09T12:00:00Z", found: 1, kept: 1, new: 0, problems: [] }),
     sessions: () => Promise.resolve({ sessions: [session], more: 0 }),
     recipe: (project) => Promise.resolve(aRecipe(project)),
+    tools: () => Promise.resolve(tools),
+    quality: (project) => Promise.resolve(aQuality(project)),
     ...parts,
   }).core;
 }
@@ -91,6 +132,8 @@ function failing(reason: string, parts: Partial<Core> = {}): Core {
     captureSessions: fail,
     sessions: fail,
     recipe: fail,
+    tools: fail,
+    quality: fail,
     ...parts,
   }).core;
 }
@@ -143,6 +186,13 @@ const screens: ScreenCase[] = [
     failed: "The recipes could not be read",
     first: "projects",
     shows: () => screen.findAllByRole("cell", { name: "Not confirmed" }),
+  },
+  {
+    name: "Quality",
+    reading: "Reading the quality…",
+    failed: "The quality could not be read",
+    first: "projects",
+    shows: () => screen.findAllByRole("cell", { name: "Not measured" }),
   },
   {
     name: "Projects",
