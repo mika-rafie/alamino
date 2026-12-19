@@ -62,6 +62,30 @@ func (p *Paths) CardDir(cardID string) string {
 	return filepath.Join(p.root, "cards", cardID)
 }
 
+// CardLock is the file held while the worktree of one card is made, so that
+// the program that starts a card and the one that runs the cards never make
+// it both.
+func (p *Paths) CardLock(cardID string) string {
+	return filepath.Join(p.root, "cards", cardID+".lock")
+}
+
+// CardSetupLog is what the commands of the recipe printed when the worktree
+// of one card was last made ready. Each setup writes it anew.
+func (p *Paths) CardSetupLog(cardID string) string {
+	return filepath.Join(p.root, "logs", "card-"+cardID+"-setup.log")
+}
+
+// EngineLock is the file the program that runs the cards holds a lock on
+// while it does, so that one program runs them at a time and no card is run
+// twice. Only a program that runs the cards takes it.
+func (p *Paths) EngineLock() string { return filepath.Join(p.root, "engine.lock") }
+
+// EngineRunning is the file the program that runs the cards also holds a
+// lock on, for a program to look at. A look holds a share of it for a
+// moment, which would turn a program away from EngineLock, so the two are
+// apart.
+func (p *Paths) EngineRunning() string { return filepath.Join(p.root, "engine.running") }
+
 // HelpersDir holds the helper commands a role of a card runs, under the
 // names its role files give them, each calling the alamino program. A role
 // runner puts it first on the PATH of a role.
@@ -115,6 +139,11 @@ func (p *Paths) ToolsSource() string { return filepath.Join(p.root, "tools", "sr
 // It is in the place of the cache folder of the person, where the tools
 // would otherwise fetch them on first use.
 func (p *Paths) ToolsGrammars() string { return filepath.Join(p.root, "tools", "grammars") }
+
+// ToolsCommands holds a command named after each quality tool, which runs
+// the tool as a measurement does. A role runner puts it on the PATH of a
+// role.
+func (p *Paths) ToolsCommands() string { return filepath.Join(p.root, "tools", "bin") }
 
 // ToolsState records what the last setup of the tools made.
 func (p *Paths) ToolsState() string { return filepath.Join(p.root, "tools", "state.json") }

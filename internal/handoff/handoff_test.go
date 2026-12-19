@@ -308,6 +308,30 @@ func TestAWorktreeThatWentMissingComesBackWithWhatWasCommitted(t *testing.T) {
 	}
 }
 
+// The program that starts a card and the one that runs the cards both make
+// sure the worktree is there, and may do so at the same moment.
+func TestTwoThatMakeTheWorktreeOfACardAtOnceMakeItOnce(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	card := f.card("Make it once", "pair")
+	worked := f.commit(card, "work.txt", "work\n")
+	dir := f.e.CardDir(card.ID)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 4)
+	for range cap(errs) {
+		go func() { errs <- f.e.EnsureWorktree(f.ctx, card) }()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Errorf("EnsureWorktree: %v", err)
+		}
+	}
+	if got := gitIn(t, dir, "rev-parse", "HEAD"); got != worked {
+		t.Errorf("the worktree is at %s, want %s", got, worked)
+	}
+}
+
 func TestAHelperActsForTheRoleNamedOrTheRoleThatHasWorkInProcess(t *testing.T) {
 	f := newFixture(t, packtest.Library(t))
 	card := f.card("Seats", "pair")

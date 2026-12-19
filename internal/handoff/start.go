@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/git"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
@@ -97,8 +98,20 @@ const maxSlug = 40
 // EnsureWorktree makes the worktree of a card when it is missing, on the
 // card's branch where the branch is. A folder left there that is not the
 // card's worktree is removed first: the home is the app's own.
-func (e *Engine) EnsureWorktree(ctx context.Context, card db.Card) error {
+//
+// It holds the lock of the card while it looks and makes, so the program
+// that starts a card and the one that runs the cards never make the worktree
+// both, and neither removes what the other is making.
+func (e *Engine) EnsureWorktree(ctx context.Context, card db.Card) (err error) {
 	dir := e.CardDir(card.ID)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return fmt.Errorf("make the folder of the cards: %w", err)
+	}
+	lock, err := filelock.Wait(ctx, e.home.CardLock(strconv.FormatInt(card.ID, 10)))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	if isWorktree(ctx, dir) {
 		return nil
 	}
@@ -111,9 +124,6 @@ func (e *Engine) EnsureWorktree(ctx context.Context, card db.Card) error {
 		if err := repo.RemoveWorktree(ctx, dir); err != nil {
 			return err
 		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return fmt.Errorf("make the folder of the cards: %w", err)
 	}
 	return repo.AddBranchWorktree(ctx, dir, card.Branch, card.BaseCommit)
 }
