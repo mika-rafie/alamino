@@ -36,10 +36,11 @@ const (
 	Failed Outcome = "failed"
 	// TimedOut is a command that ran longer than it may, and was stopped.
 	TimedOut Outcome = "timed out"
-	// Stopped is a command that was running when the check was stopped.
+	// Stopped is a command that was running when the run was stopped: a check
+	// of a recipe or a measurement.
 	Stopped Outcome = "stopped"
 	// Skipped is a command that was not run: an install of its folder failed,
-	// or the check was stopped before it.
+	// or the run was stopped before it.
 	Skipped Outcome = "skipped"
 	// Running is a command that has started and not ended. A command is told
 	// so while a check runs, and is never kept so.
@@ -185,7 +186,7 @@ func Run(ctx context.Context, tree string, r recipe.Recipe, opts Options) ([]Com
 		done := Command{Folder: r.Folders[i].Path, Step: step, Command: command, Outcome: Skipped}
 		switch {
 		case ctx.Err() != nil:
-			done.Note = "the check was stopped before it"
+			done.Note = "the run was stopped before it"
 		case at.missing != "":
 			done.Outcome, done.Note = Failed, at.missing
 		case at.installFailed:
@@ -265,7 +266,7 @@ func run(ctx context.Context, dir string, done Command, opts Options) Command {
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
-		done.Outcome, done.Note = Stopped, "the check was stopped while it ran"
+		done.Outcome, done.Note = Stopped, "it was running when the run was stopped"
 	case errors.Is(limited.Err(), context.DeadlineExceeded):
 		done.Outcome = TimedOut
 		done.Note = fmt.Sprintf("it ran longer than %s and was stopped", opts.Timeout)
