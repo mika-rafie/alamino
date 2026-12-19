@@ -1,0 +1,66 @@
+---
+name: github
+description: Use when changing how the programs reach GitHub through gh, the pull request, check and workflow run operations of internal/scm, or the fake gh of internal/fakegh.
+user-invocable: false
+metadata:
+  internal: true
+---
+
+# GitHub
+
+GitHub is the one outside service besides fetching, reached through `gh` with the person's own login, and only for a project's own repository.
+Nothing calls this code yet: the pull request step of phase 3 will, and that change updates the README's "Security notes" to say the programs reach GitHub through `gh`.
+
+## Owners
+
+- `internal/scm`: the types (`PullRequest`, `NewPR`, `Approved`, `Check`, `WorkflowRun`), the errors a merge refuses with, the `Host` interface, the body-length helpers (`prbody.go`), and the detection of a GitHub host that `internal/core/project.go` uses to register a project.
+- `internal/scm/github`: `Host`, the one implementation.
+  `github.go` runs gh, `pulls.go` creates, finds, reads, comments on and merges a pull request, `checks.go` reads the checks and the workflow runs of a commit, and `names.go` checks what reaches gh.
+- `internal/fakegh` and `cmd/fakeagent`: the fake gh the tests run against.
+
+## The gh command of each operation
+
+- `Available`: `gh auth status --hostname=<host>`.
+- `CreatePR`: `gh pr create --repo=<repo> --base=<base> --head=<head> --title=<title> --body-file=-`, with the body on standard input.
+- `OpenPR`: `gh pr list --repo=<repo> --head=<head> --state=open --json=number,url,headRefName,isCrossRepository --limit=30`.
+- `PR`: `gh api --hostname=<host> graphql -f query=<pullRequestQuery> -f owner=<owner> -f name=<name> -F number=<n> [-f cursor=<c>]`, a page of 100 files at a time.
+- `Checks`: `gh api --hostname=<host> graphql -f query=<checksQuery> -f owner=<owner> -f name=<name> -f oid=<commit> [-f cursor=<c>]`, then `WorkflowRuns`.
+- `Comment`: `gh pr comment <n> --repo=<repo> --body-file=-`, with the body on standard input.
+- `Merge`: `PR`, then `gh pr merge <n> --repo=<repo> --squash --delete-branch --match-head-commit=<head>`, then `PR` again.
+- `WorkflowRuns`: `gh run list --repo=<repo> --commit=<commit> --limit=101 --json=...`.
+
+`<repo>` is `owner/name` on github.com and `host/owner/name` on any other host.
+
+## Invariants
+
+- A `Host` is bound to one repository by `New`, which refuses anything that is not a host name and an `owner/name`, and no method takes a repository.
+  A pull request is named by its number, and an address gh prints is read back only when it is one of that repository.
+  A pull request whose head is in a fork is refused when it is read.
+- Every value from outside reaches gh as one argument in the `--flag=value` form, or on standard input, and gh runs with no shell.
+  A branch is checked by `checkBranch`, so it can be neither an option nor `owner:branch`, and a commit must be a full id.
+  `-F` is used only for a number the code formats, because gh reads a file for a `-F` value that starts with `@`.
+  Regressions: `TestAPullRequestIsCreatedWithItsBody`, `TestACommentGoesThroughUnchanged`, `TestCreatingRefusesWhatIsNotABranchOrATitle`.
+- gh runs through `shellenv.ConfigureShellCommand` and `RunShellCommand`, under `callLimit`, with what it prints capped at `outputLimit`.
+  Regression: `TestGhIsStoppedWithTheCallerAndAfterItsLimit`.
+- gh runs in the folder given to `New`, never a checkout, with `GIT_CEILING_DIRECTORIES` set to it, because some gh commands run git in a repository they find there, and the person's checkout is only read.
+  Its environment has `GH_TELEMETRY=0`, `DO_NOT_TRACK=1` and the update notifiers off, and drops `GH_REPO`, `GH_HOST` and what makes it print for a terminal.
+  Regression: `TestEveryCallNamesTheRepositoryAndRunsWhereItIsTold`.
+- What gh prints is decoded with `decode`, which refuses an unknown field, a wrong type and a second value, and every value is checked: a state or mergeable state GitHub does not give is an error, not a guess.
+- An error quotes gh's standard error through `safepath.RedactText` and `safeurl.RedactText`, and never the arguments, which hold the person's text.
+  Regression: `TestAnErrorQuotesGitHubWithoutHomeFoldersOrCredentials`.
+- The checks are those of a commit, not of a pull request, so the head a caller shows and the checks it shows are of the same commit.
+  A workflow run that made no check, such as one GitHub could not start, is a check of its own, and of the check runs of one workflow that share a name only the latest run is kept (`latestByName`, after `withRunsWithoutChecks`).
+- `Merge` refuses with `scm.ErrNotOpen`, `ErrBaseChanged`, `ErrHeadChanged` or `ErrConflict` from a read just before, and merges nothing then.
+  GitHub itself refuses a head that moved after that read, through `--match-head-commit`.
+  A merge gh accepted that left the pull request open, as a merge queue does, is `ErrNotMerged`.
+  Regressions: `TestMergeIsRefusedWhenTheHeadHasMoved`, `TestMergeIsRefusedWhenTheHeadMovesAsItIsMerged`, `TestMergeIsRefusedForWhatWasNotApproved`, `TestAMergeThatGitHubQueuesIsNotTakenForDone`.
+- Whether Approve is enabled is decided by `internal/status` from what these reads return, never here.
+
+## The fake gh
+
+- `fakegh.Main` from `TestMain`, then `fakegh.Install(t, host, repo)` in a test: it builds `cmd/fakeagent` as `gh` once per test process and puts it first on the PATH.
+- The forge is a JSON file (`fakegh.Forge`) the fake reads and writes on every call.
+  A test changes it with `Fake.Change` to push (`Forge.Push`), close a pull request, set a conflict, add checks or runs, make a command fail (`Forge.Fail`), land a push just before a merge (`PR.PushBeforeMerge`) or give the base a merge queue (`PR.MergeQueue`).
+- `Fake.Calls` and `Fake.Last` return what each call was given: arguments, standard input, folder and the gh and git variables of its environment.
+- The fake answers the two GraphQL queries by what they ask for, so a change to `pullRequestQuery` or `checksQuery` changes `internal/fakegh/api.go` too.
+- It refuses a flag it does not know and a command without `--repo`, so a test fails when gh would be asked to guess.

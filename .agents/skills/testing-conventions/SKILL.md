@@ -47,7 +47,8 @@ metadata:
 - `FAKEAGENT_FIXTURE` names a root of recorded wire output that is read from `<root>/<agent>/`, and a configured root with a missing file is an error (`readFixtureFile`).
 - `extractCodexPrompt` in `cmd/fakeagent/codex.go` accepts both real codex argv shapes, `codex exec ... -` and `codex exec resume ... <id> -`, and reads the prompt from stdin.
   It mirrors the argv that `codexAgent.buildArgs` in `internal/agent/codex.go` builds.
-- Under the name `gh` the binary is a stub that fails `gh auth status` unless `FAKEAGENT_GH_MODE` selects a scripted mode, so a test cannot reach github.com through an installed `gh`.
+- Under the name `gh` the binary is the fake of `internal/fakegh`, which answers for the repository in the file `FAKEAGENT_GH_FORGE` names and refuses everything without one, so a test cannot reach github.com through an installed `gh`.
+  A test installs it with `fakegh.Install`, and the `github` skill owns it.
 
 ## Recorded fixtures (`cmd/recordfixture`)
 
@@ -56,4 +57,4 @@ metadata:
 - The recordings are committed under `cmd/fakeagent/fixtures/<agent>/`, and `cmd/fakeagent/recorded_fixtures_test.go` replays each of them with `FAKEAGENT_FIXTURE=fixtures`.
   The fake opencode server loads only the `structured` recording, and the plain one is replayed through the rewrite functions.
 - The parser fixtures live in `internal/agent/testdata/`.
-- No test outside `cmd/fakeagent` launches the fake agent today.
+- No test outside `cmd/fakeagent` launches the fake agent today, and `internal/scm/github` launches the fake gh.
