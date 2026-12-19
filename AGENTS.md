@@ -73,6 +73,9 @@ Safest local verification sequence after non-trivial changes:
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
+- A pack's roles and their order come from `internal/pack`, and no program names a role (`TestNoProgramNamesARoleOfAPack`).
+  swarm-forge carries no licence, so none of its text (role files, articles, configurations) is copied into this repository unless a licence comes to allow it.
+  Owner: `packs` skill.
 - `internal/lang` is the one table of languages, manifests, frameworks and the tools that install and check a unit.
   No other package names a language or a tool.
 - A setup recipe is proposed when it is read, from the stored survey and the app's clone, and stored only once a person changes or confirms it.
