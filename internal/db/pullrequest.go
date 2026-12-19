@@ -1,0 +1,131 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// ErrPullRequestExists is returned when a pull request is recorded for a
+// card that has one.
+var ErrPullRequestExists = errors.New("the card has a pull request already")
+
+// PullRequest is one row of the card_pull_request table: the pull request
+// the app opened for a card.
+type PullRequest struct {
+	CardID int64
+	// Number is its number on GitHub, and Base the branch it was opened
+	// into.
+	Number int
+	Base   string
+	// OpenedCommit is the head it was opened at.
+	OpenedAt     time.Time
+	OpenedCommit string
+	// ShownCommit is the head a person was last shown, the only one they
+	// can approve, and SampleID the measurement of that commit, which holds
+	// the app's own test run on it.
+	ShownCommit string
+	ShownAt     time.Time
+	SampleID    int64
+	// MergedAt is the zero time and MergeCommit empty until it is merged.
+	MergedAt    time.Time
+	MergeCommit string
+	// ClosedAt is when it was last seen closed on GitHub without a merge,
+	// and the zero time when it was not.
+	ClosedAt time.Time
+}
+
+// Merged says the pull request was merged.
+func (p PullRequest) Merged() bool { return !p.MergedAt.IsZero() }
+
+// Closed says the pull request was last seen closed without a merge.
+func (p PullRequest) Closed() bool { return !p.ClosedAt.IsZero() }
+
+const pullRequestColumns = `card_id, number, base, opened_at, opened_commit, shown_commit, shown_at, sample_id, merged_at, merge_commit, closed_at`
+
+func scanPullRequest(row scanner) (PullRequest, error) {
+	var (
+		p                             PullRequest
+		opened, shown, merged, closed string
+	)
+	err := row.Scan(&p.CardID, &p.Number, &p.Base, &opened, &p.OpenedCommit, &p.ShownCommit, &shown, &p.SampleID, &merged, &p.MergeCommit, &closed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PullRequest{}, ErrNotFound
+	}
+	if err != nil {
+		return PullRequest{}, fmt.Errorf("read the pull request of a card: %w", err)
+	}
+	if err := times(opened, &p.OpenedAt, shown, &p.ShownAt, merged, &p.MergedAt, closed, &p.ClosedAt); err != nil {
+		return PullRequest{}, err
+	}
+	return p, nil
+}
+
+// RecordPullRequest stores the pull request that was opened for a card, as
+// it was shown when it was opened. It returns ErrPullRequestExists when the
+// card has one.
+func (d *DB) RecordPullRequest(ctx context.Context, p PullRequest) error {
+	result, err := d.sql.ExecContext(ctx,
+		`INSERT INTO card_pull_request (card_id, number, base, opened_at, opened_commit, shown_commit, shown_at, sample_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (card_id) DO NOTHING`,
+		p.CardID, p.Number, p.Base, timeText(p.OpenedAt), p.OpenedCommit, p.ShownCommit, timeText(p.ShownAt), p.SampleID)
+	if err != nil {
+		return fmt.Errorf("record the pull request of card %d: %w", p.CardID, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("record the pull request of card %d: %w", p.CardID, err)
+	} else if changed == 0 {
+		return ErrPullRequestExists
+	}
+	return nil
+}
+
+// PullRequestOfCard returns the pull request of a card, and false when the
+// card has none.
+func (d *DB) PullRequestOfCard(ctx context.Context, cardID int64) (PullRequest, bool, error) {
+	return found(scanPullRequest(d.sql.QueryRowContext(ctx,
+		`SELECT `+pullRequestColumns+` FROM card_pull_request WHERE card_id = ?`, cardID)))
+}
+
+// MarkPullRequestMerged records that the pull request of a card was merged,
+// as the commit given. One that is recorded merged already keeps what it
+// has, so the first record of a merge is the one kept. It returns
+// ErrNotFound when the card has no pull request.
+func (d *DB) MarkPullRequestMerged(ctx context.Context, cardID int64, commit string, at time.Time) error {
+	return d.changePullRequest(ctx, cardID,
+		`UPDATE card_pull_request SET merged_at = ?, merge_commit = ?, closed_at = '' WHERE card_id = ? AND merged_at = ''`,
+		timeText(at), commit, cardID)
+}
+
+// SetPullRequestClosed records when the pull request of a card was seen
+// closed on GitHub without a merge, or, with the zero time, that it was
+// seen open again. A merged one is left as it is. It returns ErrNotFound
+// when the card has no pull request.
+func (d *DB) SetPullRequestClosed(ctx context.Context, cardID int64, at time.Time) error {
+	return d.changePullRequest(ctx, cardID,
+		`UPDATE card_pull_request SET closed_at = ? WHERE card_id = ? AND merged_at = ''`, timeText(at), cardID)
+}
+
+// changePullRequest runs a change of the one row of a card. A statement
+// that changed nothing is no error when the row is there.
+func (d *DB) changePullRequest(ctx context.Context, cardID int64, statement string, values ...any) error {
+	result, err := d.sql.ExecContext(ctx, statement, values...)
+	if err != nil {
+		return fmt.Errorf("change the pull request of card %d: %w", cardID, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("change the pull request of card %d: %w", cardID, err)
+	}
+	if changed > 0 {
+		return nil
+	}
+	if _, ok, err := d.PullRequestOfCard(ctx, cardID); err != nil {
+		return err
+	} else if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
