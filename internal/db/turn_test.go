@@ -162,12 +162,31 @@ func TestTheSetupOfACardIsKeptOncePerCardAndRetriedOnce(t *testing.T) {
 	if _, err := d.CardSetup(ctx, card.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a card nobody set up reads %v", err)
 	}
-	failed := CardSetup{CardID: card.ID, StartedAt: typed, EndedAt: typed.Add(time.Second), Reason: "an install did not pass", Commands: []byte(`[{"folder":"api"}]`)}
+	// A setup is stored when it starts, with no end, and is not retried
+	// while it goes on.
+	if err := d.SetCardSetup(ctx, CardSetup{CardID: card.ID, StartedAt: typed}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.CardSetup(ctx, card.ID); err != nil || !got.Going() || got.Passed || string(got.Commands) != "[]" || string(got.Copied) != "[]" {
+		t.Errorf("a setup that goes on reads %+v, %v", got, err)
+	}
+	if err := d.RetryCardSetup(ctx, card.ID, typed); !errors.Is(err, ErrNotRetried) {
+		t.Errorf("a retry of a setup that goes on: %v", err)
+	}
+	if err := d.SetCardSetup(ctx, CardSetup{CardID: card.ID, StartedAt: typed, Passed: true}); err == nil {
+		t.Error("a setup that passed with no end was stored")
+	}
+	failed := CardSetup{CardID: card.ID, StartedAt: typed, EndedAt: typed.Add(time.Second), Reason: "an install did not pass",
+		Commands: []byte(`[{"folder":"api"}]`), Copied: []byte(`[".env"]`)}
 	if err := d.SetCardSetup(ctx, failed); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := d.CardSetup(ctx, card.ID); err != nil || got.Passed || got.Reason != failed.Reason || string(got.Commands) != string(failed.Commands) {
+	if got, err := d.CardSetup(ctx, card.ID); err != nil || got.Going() || got.Passed || got.Reason != failed.Reason ||
+		string(got.Commands) != string(failed.Commands) || string(got.Copied) != string(failed.Copied) {
 		t.Errorf("CardSetup = %+v, %v", got, err)
+	}
+	if lists, err := d.CopiedIntoCards(ctx, projectOf(t, d, card)); err != nil || len(lists) != 1 || string(lists[0]) != `[".env"]` {
+		t.Errorf("CopiedIntoCards = %q, %v", lists, err)
 	}
 	if err := d.RetryCardSetup(ctx, card.ID, typed); err != nil {
 		t.Fatal(err)
@@ -206,4 +225,13 @@ func TestTheStartedTasksOfAProjectAreItsOpenTasksWithACard(t *testing.T) {
 	if n, _ := d.StartedTasks(ctx, p.ID); n != 0 {
 		t.Errorf("StartedTasks = %d after the task was closed", n)
 	}
+}
+
+func projectOf(t *testing.T, d *DB, card Card) int64 {
+	t.Helper()
+	task, err := d.Task(context.Background(), card.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task.ProjectID
 }

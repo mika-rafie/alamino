@@ -321,47 +321,60 @@ func SumByRole(turns []RoleTurn) []RoleSum {
 type CardSetup struct {
 	CardID    int64
 	StartedAt time.Time
-	EndedAt   time.Time
-	Passed    bool
+	// EndedAt is the zero time while the setup is going on, and for one a
+	// program left when it stopped.
+	EndedAt time.Time
+	Passed  bool
 	// Reason says why it did not pass, in the program's own words.
 	Reason string
 	// Commands is the JSON text of what came of each command, never what
-	// one printed.
+	// one printed, and Copied the JSON list of the files the recipe copied
+	// into the worktree.
 	Commands []byte
+	Copied   []byte
 	// RetriedAt is when a person asked for it to run again, and the zero
 	// time when nobody did.
 	RetriedAt time.Time
 }
 
+// Going says the setup has not ended.
+func (s CardSetup) Going() bool { return s.EndedAt.IsZero() }
+
 // CardSetup returns the last setup of the worktree of a card, or
-// ErrNotFound when none ran to its end.
+// ErrNotFound when none was started.
 func (d *DB) CardSetup(ctx context.Context, cardID int64) (CardSetup, error) {
 	var (
 		s                       = CardSetup{CardID: cardID}
 		started, ended, retried string
-		commands                string
+		commands, copied        string
 	)
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT started_at, ended_at, passed, reason, commands, retried_at FROM card_setup WHERE card_id = ?`, cardID).
-		Scan(&started, &ended, &s.Passed, &s.Reason, &commands, &retried)
+		`SELECT started_at, ended_at, passed, reason, commands, copied, retried_at FROM card_setup WHERE card_id = ?`, cardID).
+		Scan(&started, &ended, &s.Passed, &s.Reason, &commands, &copied, &retried)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CardSetup{}, ErrNotFound
 	}
 	if err != nil {
 		return CardSetup{}, fmt.Errorf("read the setup of card %d: %w", cardID, err)
 	}
-	s.Commands = []byte(commands)
+	s.Commands, s.Copied = []byte(commands), []byte(copied)
 	return s, times(started, &s.StartedAt, ended, &s.EndedAt, retried, &s.RetriedAt)
 }
 
 // SetCardSetup stores the setup of the worktree of a card in the place of
-// the one stored, with no retry asked.
+// the one stored, with no retry asked. One with no end is going on.
 func (d *DB) SetCardSetup(ctx context.Context, s CardSetup) error {
+	if s.Commands == nil {
+		s.Commands = []byte("[]")
+	}
+	if s.Copied == nil {
+		s.Copied = []byte("[]")
+	}
 	_, err := d.sql.ExecContext(ctx,
-		`INSERT INTO card_setup (card_id, started_at, ended_at, passed, reason, commands) VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO card_setup (card_id, started_at, ended_at, passed, reason, commands, copied) VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (card_id) DO UPDATE SET started_at = excluded.started_at, ended_at = excluded.ended_at,
-			passed = excluded.passed, reason = excluded.reason, commands = excluded.commands, retried_at = ''`,
-		s.CardID, timeText(s.StartedAt), timeText(s.EndedAt), s.Passed, s.Reason, string(s.Commands))
+			passed = excluded.passed, reason = excluded.reason, commands = excluded.commands, copied = excluded.copied, retried_at = ''`,
+		s.CardID, timeText(s.StartedAt), timeText(s.EndedAt), s.Passed, s.Reason, string(s.Commands), string(s.Copied))
 	if err != nil {
 		return fmt.Errorf("store the setup of card %d: %w", s.CardID, err)
 	}
@@ -370,9 +383,20 @@ func (d *DB) SetCardSetup(ctx context.Context, s CardSetup) error {
 
 // RetryCardSetup stores that a person asked for the setup of a card that
 // did not pass to run again. It returns ErrNotRetried when one was asked
-// already, or when the setup passed.
+// already, when the setup passed, or while it is going on.
 func (d *DB) RetryCardSetup(ctx context.Context, cardID int64, at time.Time) error {
-	return d.retry(ctx, `UPDATE card_setup SET retried_at = ? WHERE card_id = ? AND retried_at = '' AND passed = 0`, at, cardID)
+	return d.retry(ctx, `UPDATE card_setup SET retried_at = ? WHERE card_id = ? AND retried_at = '' AND passed = 0 AND ended_at <> ''`, at, cardID)
+}
+
+// CopiedIntoCards returns the JSON lists of the files copied into the
+// worktrees of the cards of a project whose task is open.
+func (d *DB) CopiedIntoCards(ctx context.Context, projectID int64) ([][]byte, error) {
+	return readRows(ctx, d.sql, func(row scanner) ([]byte, error) {
+		var copied string
+		err := row.Scan(&copied)
+		return []byte(copied), err
+	}, `SELECT card_setup.copied FROM card_setup JOIN card ON card.id = card_setup.card_id JOIN task ON task.id = card.task_id
+		WHERE task.project_id = ? AND task.closed_as = '' ORDER BY card.id`, projectID)
 }
 
 // StartedTasks counts the open tasks of a project that have a card.

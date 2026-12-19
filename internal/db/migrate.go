@@ -309,7 +309,7 @@ CREATE TABLE role_turn (
 	card_id                       INTEGER NOT NULL REFERENCES card (id) ON DELETE CASCADE,
 	role                          TEXT NOT NULL,
 	item_id                       INTEGER NOT NULL REFERENCES inbox_item (id) ON DELETE CASCADE,
-	step                          TEXT NOT NULL CHECK (step IN ('work', 'audit', 'answer', 'continue', 'retry')),
+	step                          TEXT NOT NULL CHECK (step IN ('work', 'audit', 'answer', 'continue', 'resume', 'retry')),
 	question_id                   INTEGER REFERENCES card_question (id) ON DELETE SET NULL,
 	agent                         TEXT NOT NULL,
 	model                         TEXT NOT NULL DEFAULT '',
@@ -347,8 +347,9 @@ CREATE TABLE card_setup (
 	passed     INTEGER NOT NULL CHECK (passed IN (0, 1)),
 	reason     TEXT NOT NULL DEFAULT '',
 	commands   TEXT NOT NULL DEFAULT '[]',
+	copied     TEXT NOT NULL DEFAULT '[]',
 	retried_at TEXT NOT NULL DEFAULT '',
-	CHECK ((passed = 1) = (reason = ''))
+	CHECK (passed = 0 OR (reason = '' AND ended_at <> ''))
 ) STRICT;
 `
 
