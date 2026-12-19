@@ -18,10 +18,11 @@ import (
 func TestTheWindowCanCallOnlyTheListedMethods(t *testing.T) {
 	want := []string{
 		"About", "AddProject", "AddTask", "AddTaskFromPlanItem", "Board", "CaptureSessions", "CheckRecipe", "ConfirmRecipe",
-		"CopyCandidates", "DropRecipeFolder", "DropTask", "MarkTaskDone", "OpenExternal", "PlanItem", "Plans", "Project",
-		"Projects", "ProposedRecipe", "Recipe", "RecipeNotice", "RefreshPlans", "RefreshProject", "RemoveProject",
-		"ReportViolation", "ResetRecipe", "Sessions", "SetProjectMission", "SetProjectPlanPatterns", "SetProjectTitle",
-		"SetRecipeCopy", "SetRecipeFolder", "StopCheck", "Task", "Tasks",
+		"CopyCandidates", "DropRecipeFolder", "DropTask", "MarkTaskDone", "MeasureQuality", "OpenExternal", "PlanItem",
+		"Plans", "Project", "Projects", "ProposedRecipe", "Quality", "Recipe", "RecipeNotice", "RefreshPlans",
+		"RefreshProject", "RemoveProject", "ReportViolation", "ResetRecipe", "Sessions", "SetProjectMission",
+		"SetProjectPlanPatterns", "SetProjectTitle", "SetRecipeCopy", "SetRecipeFolder", "SetUpTools", "StopCheck",
+		"StopMeasurement", "StopSetup", "Task", "Tasks", "Tools", "ToolsNotice",
 	}
 
 	serviceType := reflect.TypeFor[*Service]()

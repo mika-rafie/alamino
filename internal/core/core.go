@@ -69,6 +69,19 @@ func Open(home *paths.Paths) (*Core, error) {
 	}, nil
 }
 
+// OpenWithSources is Open with the places a setup of the quality tools
+// fetches from given in the place of PyPI and the host of the grammars. The
+// programs call Open: this is for the tests of the packages that drive a
+// core, which set the tools up from toolstest.Sources.
+func OpenWithSources(home *paths.Paths, sources qualitytools.Sources) (*Core, error) {
+	c, err := Open(home)
+	if err != nil {
+		return nil, err
+	}
+	c.toolSources = sources
+	return c, nil
+}
+
 // changeCheck is how often WatchChanges looks at the database. A change made
 // by the other program shows in the window within about this long.
 const changeCheck = 500 * time.Millisecond
