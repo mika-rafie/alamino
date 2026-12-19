@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/paths"
+	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/types"
 )
 
@@ -48,7 +48,7 @@ func buildFake(dir string) error {
 		return fmt.Errorf("build the fake agent: %v\n%s", err, out)
 	}
 	for _, name := range []types.AgentName{types.AgentClaude, types.AgentCopilot} {
-		if err := copyFile(built, fakeProgram(name)); err != nil {
+		if err := standin.Copy(built, fakeProgram(name)); err != nil {
 			return err
 		}
 	}
@@ -64,23 +64,6 @@ func exe(name string) string {
 
 func fakeProgram(name types.AgentName) string {
 	return filepath.Join(fakeBin, exe(string(name)))
-}
-
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 // fixture is one test's home, card worktree, folders for the PATH and fake agent
