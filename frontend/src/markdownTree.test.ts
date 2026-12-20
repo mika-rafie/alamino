@@ -123,6 +123,35 @@ describe("emphasis around a link", () => {
   });
 });
 
+describe("a bare address", () => {
+  it("is not read inside the text of a link, so the link it is in stays whole", () => {
+    expect(parseMarkdown("[see https://a.com/](https://d.com/)")).toEqual([
+      {
+        kind: "paragraph",
+        content: [
+          {
+            kind: "link",
+            address: "https://d.com/",
+            title: "",
+            source: "[see https://a.com/](https://d.com/)",
+            content: [{ kind: "text", text: "see https://a.com/" }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("is not read after a [ that is still open, and is read again after it closes, as on GitHub", () => {
+    const kinds = (text: string) => {
+      const [paragraph] = parseMarkdown(text);
+      return paragraph?.kind === "paragraph" ? paragraph.content.map((inline) => inline.kind) : [];
+    };
+    expect(kinds("[note https://a.com/")).toEqual(["text"]);
+    expect(kinds("[a](b) https://c.com/")).toEqual(["link", "text", "link"]);
+    expect(kinds("[not a link] https://c.com/")).toEqual(["text", "link"]);
+  });
+});
+
 describe("raw HTML is kept as the text it is", () => {
   it("keeps a block of it as one text", () => {
     expect(parseMarkdown("<div onclick=\"x()\">\n*not emphasis*\n</div>\n\n*emphasis*")).toEqual([

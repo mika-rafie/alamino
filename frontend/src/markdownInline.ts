@@ -274,11 +274,15 @@ class InlineParser {
     return piece;
   }
 
-  /** Text with no mark in it, and the bare addresses it holds. */
+  /**
+   * Text with no mark in it, and the bare addresses it holds. As on GitHub,
+   * none is read while a [ or ![ is open, so an address in the text of a
+   * link neither becomes a link inside it nor runs on through its ](...).
+   */
   private run(): void {
     plain.lastIndex = this.pos;
     const run = plain.exec(this.subject)?.[0] ?? this.subject.charAt(this.pos);
-    let from = 0;
+    let from = this.brackets === null ? 0 : run.length;
     for (;;) {
       const found = run.indexOf(bareStart, from);
       if (found === -1) {
