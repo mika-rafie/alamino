@@ -349,7 +349,7 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	}
 	read, ok, err := recipe.Stored(setup.Recipe)
 	if err != nil {
-		return nil, fmt.Errorf("project %s: %w", row.Name, err)
+		return nil, fmt.Errorf("project %s: %w", row.Name, &unreadableError{err})
 	}
 	if !ok {
 		return nil, nil
@@ -360,6 +360,14 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	view.Check = c.checkOf(row.ID, setup.Check, setup.CheckedAt)
 	return &view, nil
 }
+
+// unreadableError is a text a project stored that this program cannot
+// read, such as a recipe that is not one, as against a failure to read the
+// database.
+type unreadableError struct{ err error }
+
+func (e *unreadableError) Error() string { return e.err.Error() }
+func (e *unreadableError) Unwrap() error { return e.err }
 
 // proposedRecipe makes the recipe the program proposes for a project, from
 // the stored survey and the files of the commit that was surveyed.

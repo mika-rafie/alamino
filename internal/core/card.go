@@ -322,26 +322,34 @@ func (c *Core) cardSetup(ctx context.Context, cardID int64) (*db.CardSetup, erro
 	return nil, err
 }
 
-// startFacts reads what starting a task of a project with a pack needs.
+// startFacts reads what starting a task of a project with a pack needs. A
+// survey or a recipe the project stored that cannot be read is said in
+// Unreadable, so it keeps only the tasks of that project from starting and
+// every list of tasks still reads.
 func (c *Core) startFacts(ctx context.Context, project db.Project, packName string) (status.StartFacts, error) {
 	lib, err := c.packs()
 	if err != nil {
 		return status.StartFacts{}, err
 	}
 	_, carried := lib.Pack(packName)
+	start := status.StartFacts{Pack: packName, PackCarried: carried, DefaultBranchKnown: project.DefaultBranch != ""}
 	_, surveyed, err := survey.Stored(project.Survey)
 	if err != nil {
-		return status.StartFacts{}, fmt.Errorf("project %s: %w", project.Name, err)
+		start.Unreadable = fmt.Sprintf("The structure of this project as it was stored cannot be read (%v): refresh the project first.", err)
+		return start, nil
 	}
+	start.Surveyed = surveyed
 	stored, err := c.storedRecipe(ctx, project)
+	var unreadable *unreadableError
+	if errors.As(err, &unreadable) {
+		start.Unreadable = fmt.Sprintf("The recipe of this project as it was stored cannot be read (%v): change the recipe and confirm it again.", unreadable)
+		return start, nil
+	}
 	if err != nil {
 		return status.StartFacts{}, err
 	}
-	return status.StartFacts{
-		Pack: packName, PackCarried: carried, Surveyed: surveyed,
-		DefaultBranchKnown: project.DefaultBranch != "",
-		RecipeConfirmed:    stored != nil && stored.Status.State == status.RecipeConfirmed,
-	}, nil
+	start.RecipeConfirmed = stored != nil && stored.Status.State == status.RecipeConfirmed
+	return start, nil
 }
 
 // Attention is one thing that waits on the person, with the task it is

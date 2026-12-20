@@ -821,3 +821,55 @@ func TestAProjectWhoseTasksAreAllClosedIsRemovedWithThem(t *testing.T) {
 		t.Errorf("removed %+v, %v, want the project and its 2 closed tasks", removed, err)
 	}
 }
+
+// A survey or a recipe a project stored that cannot be read keeps only the
+// tasks of that project from starting, with why, and every list still reads.
+func TestAStoredTextThatCannotBeReadDisablesStartForItsProjectOnly(t *testing.T) {
+	c, _ := newCore(t)
+	shop := project(t, c, "shop", t.TempDir())
+	tools := project(t, c, "tools", t.TempDir())
+	project(t, c, "mill", t.TempDir())
+	if err := c.db.SetProjectSurvey(ctx, tools.ID, db.ProjectSurvey{DefaultBranch: "main", Survey: []byte("{"), At: clock}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.SetProjectSetup(ctx, shop.ID, []byte("{"), clock); err != nil {
+		t.Fatal(err)
+	}
+	reasons := map[string]string{
+		"shop":  "The recipe of this project as it was stored cannot be read",
+		"tools": "The structure of this project as it was stored cannot be read",
+		"mill":  "The structure of this project was not read",
+	}
+	ids := map[string]int64{}
+	for name := range reasons {
+		ids[name] = add(t, c, name, "Sharpen the "+name).ID
+	}
+
+	board, err := c.Board(ctx, "")
+	if err != nil {
+		t.Fatalf("Board: %v", err)
+	}
+	if len(board.Projects) != 3 {
+		t.Errorf("the board has %d projects, want 3", len(board.Projects))
+	}
+	tasks, err := c.Tasks(ctx, TaskQuery{})
+	if err != nil {
+		t.Fatalf("Tasks: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Errorf("%d tasks are listed, want 3", len(tasks))
+	}
+	for name, reason := range reasons {
+		task, err := c.Task(ctx, ids[name])
+		if err != nil {
+			t.Fatalf("Task of %s: %v", name, err)
+		}
+		start, _ := task.Status.Control(status.Start)
+		if start.Enabled || !strings.HasPrefix(start.Reason, reason) {
+			t.Errorf("Start of the task of %s is %+v, want it disabled because %q", name, start, reason)
+		}
+		if _, err := c.StartTask(ctx, ids[name], ""); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("StartTask of %s: %v, want it refused because %q", name, err, reason)
+		}
+	}
+}

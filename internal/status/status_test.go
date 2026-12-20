@@ -397,6 +397,7 @@ func TestATaskStartsOnceWithWhatAStartNeeds(t *testing.T) {
 		"no default":       {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, RecipeConfirmed: true}}, "default branch"},
 		"not confirmed":    {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, DefaultBranchKnown: true}}, StartWithoutRecipe},
 		"a pack not there": {Facts{Start: StartFacts{Pack: "nine-pack", Surveyed: true, DefaultBranchKnown: true, RecipeConfirmed: true}}, `"nine-pack"`},
+		"unreadable":       {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, DefaultBranchKnown: true, Unreadable: "The recipe cannot be read."}}, "The recipe cannot be read."},
 		"started":          {Facts{Start: ready, Card: &working}, "started with the two-pack pack"},
 		"closed":           {Facts{Closed: ClosedDone, Start: ready}, "already done"},
 	} {

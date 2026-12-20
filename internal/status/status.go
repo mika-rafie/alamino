@@ -119,6 +119,9 @@ type StartFacts struct {
 	// RecipeConfirmed says a person confirmed the recipe of the project as
 	// it is, which makes the worktree of a card ready.
 	RecipeConfirmed bool
+	// Unreadable is why what the project stored that starting needs, its
+	// survey or its recipe, cannot be read, and empty when it can.
+	Unreadable string
 }
 
 // Status is where a task stands and what can be done with it.
@@ -204,6 +207,8 @@ func openControls(f Facts) []Control {
 	disable(Answer, "This task was not started, so no role asked anything.")
 	disable(Retry, "This task was not started, so no step of it failed.")
 	switch s := f.Start; {
+	case s.Unreadable != "":
+		disable(Start, s.Unreadable)
 	case !s.Surveyed:
 		disable(Start, "The structure of this project was not read: refresh the project first.")
 	case !s.DefaultBranchKnown:

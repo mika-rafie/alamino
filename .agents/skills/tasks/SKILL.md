@@ -87,6 +87,8 @@ A task is started when it has a card, which goes down the roles of a pack.
 - A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
   `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.
   Regression: `TestACardThatCannotBeReadStandsFailedAndTheRestStillReads`.
+- A survey or a recipe a project stored that cannot be read is `StartFacts.Unreadable`, with why: it disables Start for the tasks of that project alone, and every list still reads.
+  Regression: `TestAStoredTextThatCannotBeReadDisablesStartForItsProjectOnly`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
   A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
   Done and Drop of a task with a card are disabled with the first reason of `closingHolds` in `internal/status/card.go` that holds (`CardFacts.closingHeld`): a turn running, its pull request open, then the worktree and turns every card owns, since nothing cleans up a dropped card yet.
