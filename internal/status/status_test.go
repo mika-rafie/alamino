@@ -467,24 +467,35 @@ func TestARoleResumedAsOftenAsTheBoundAllowsFailed(t *testing.T) {
 	}
 }
 
-// A task with a card cannot be closed until the cleanup of a card comes. Of
-// the reasons, the first that holds is given: a turn that runs, then the
-// worktree and the turns every card owns.
-func TestAStartedTaskCannotBeClosed(t *testing.T) {
+// A started task is dropped when nothing of its card holds it open, and is
+// done only by the merge of its pull request. Of the reasons, the first that
+// holds is given: a turn that runs, then the pull request.
+func TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge(t *testing.T) {
+	const running, byMerge = "A turn of this task is running", "A started task is done when its pull request is merged"
+	const queued = "A turn of this task waits for a slot"
 	for name, tc := range map[string]struct {
-		card CardFacts
-		want string
+		card       CardFacts
+		done, drop string
 	}{
-		"waiting":   {working, "no owner"},
-		"failed":    {failing, "no owner"},
-		"asking":    {asking, "no owner"},
-		"unready":   {unready, "no owner"},
-		"running":   {withRun(working, RunFacts{Running: RunningHere}), "A turn of this task is running"},
-		"elsewhere": {rerunning, "A turn of this task is running"},
+		"waiting":   {working, byMerge, ""},
+		"failed":    {failing, byMerge, ""},
+		"asking":    {asking, byMerge, ""},
+		"unready":   {unready, byMerge, ""},
+		"running":   {withRun(working, RunFacts{Running: RunningHere}), running, running},
+		"elsewhere": {rerunning, running, running},
+		"queued":    {withRun(working, RunFacts{Queued: "2 turns are running, and 2 run at a time."}), queued, queued},
+		// A turn left going on by a program that stopped runs nowhere, and
+		// the drop ends it.
+		"left by a stopped program": {withRun(working, RunFacts{}), byMerge, ""},
 	} {
-		for _, action := range []Action{MarkDone, Drop} {
-			if c, _ := Of(Facts{Card: &tc.card}).Control(action); c.Enabled || !strings.Contains(c.Reason, tc.want) {
-				t.Errorf("%s: %s is %+v, want it refused with %q", name, action, c, tc.want)
+		s := Of(Facts{Card: &tc.card})
+		for action, want := range map[Action]string{MarkDone: tc.done, Drop: tc.drop} {
+			c, _ := s.Control(action)
+			switch {
+			case want == "" && !c.Enabled:
+				t.Errorf("%s: %s is %+v, want it enabled", name, action, c)
+			case want != "" && (c.Enabled || !strings.Contains(c.Reason, want)):
+				t.Errorf("%s: %s is %+v, want it refused with %q", name, action, c, want)
 			}
 		}
 	}

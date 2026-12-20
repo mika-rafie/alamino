@@ -321,7 +321,9 @@ type CardFacts struct {
 // says which role has the card.
 //
 // A closed task has no line: its card has ended, and its closing says where
-// it stands. Only a merged pull request says more.
+// it stands. Only its pull request says more: a task done by a merge says
+// merged, and one dropped when its pull request was closed on GitHub says
+// so.
 //
 // The card of an open task holds back its closing (closingHeld), and Done
 // and Drop say why.
@@ -332,8 +334,11 @@ func Of(f Facts) Status {
 		return s
 	}
 	if f.Closed != NotClosed {
-		if f.Closed == ClosedDone && f.Card.PullRequest.State == PullRequestMerged {
+		switch pr := f.Card.PullRequest.State; {
+		case f.Closed == ClosedDone && pr == PullRequestMerged:
 			s.State, s.Label = Merged, "Merged"
+		case f.Closed == ClosedDropped && pr == PullRequestClosed:
+			s.State, s.Label = NotMerged, "Pull request closed"
 		}
 		return s
 	}
@@ -343,15 +348,22 @@ func Of(f Facts) Status {
 }
 
 // closingHolds are why the task of an open card cannot be closed, in the
-// order the first that holds is given. They are one rule: a task with a card
-// is not closed until the cleanup of a dropped card exists, and each says
-// what closing would leave behind. Each reads only the facts of the card.
+// order the first that holds is given. They are one rule: a card ends by
+// the merge of its pull request, by a drop, or by its pull request being
+// closed on GitHub, and each says what closing it now would leave behind.
+// Each reads only the facts of the card.
 var closingHolds = []func(CardFacts) string{
 	func(c CardFacts) string {
 		if c.Run.Running == NotRunning {
 			return ""
 		}
-		return "A turn of this task is running, and closing the task would leave the turn with no card."
+		return "A turn of this task is running, and closing the task would leave the turn with no card: wait for it to end."
+	},
+	func(c CardFacts) string {
+		if c.Run.Queued == "" {
+			return ""
+		}
+		return "A turn of this task waits for a slot to run, and closing the task would leave the turn with no card: wait for it to end."
 	},
 	func(c CardFacts) string {
 		// The pull request would stay open on GitHub with nothing in the
@@ -359,22 +371,34 @@ var closingHolds = []func(CardFacts) string{
 		if c.PullRequest.State != PullRequestOpen {
 			return ""
 		}
-		return fmt.Sprintf("%s of this card is open: approve it, or close it on GitHub and show it, before the task is closed.", c.PullRequest.name())
+		return fmt.Sprintf("%s of this card is open: approve it, or close it on GitHub, and the card ends once the app sees it closed.", c.PullRequest.name())
 	},
-	func(CardFacts) string {
-		// Every card owns its worktree and the turns of its roles until the
-		// cleanup of a card exists.
-		return "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
+	func(c CardFacts) string {
+		// What follows the merge was cut short, and the next look at the
+		// pull request finishes it, as done.
+		if c.PullRequest.State != PullRequestMerged {
+			return ""
+		}
+		return fmt.Sprintf("%s of this card was merged, so the task is done: show the pull request to finish what follows the merge.", c.PullRequest.name())
 	},
 }
 
-// closingHeld says why the task of an open card cannot be closed, the first
-// of closingHolds that holds, and is empty when none does.
-func (c CardFacts) closingHeld() string {
+// doneByMerge is why Done is disabled for a started task that nothing else
+// holds open: its pull request is what says it is done.
+const doneByMerge = "A started task is done when its pull request is merged: approve it, or drop the task."
+
+// closingHeld says why the task of an open card cannot be closed by an
+// action, the first of closingHolds that holds, and is empty when none does.
+// Done is never the person's to press on a started task, since the merge
+// closes it (doneByMerge).
+func (c CardFacts) closingHeld(action Action) string {
 	for _, hold := range closingHolds {
 		if why := hold(c); why != "" {
 			return why
 		}
+	}
+	if action == MarkDone {
+		return doneByMerge
 	}
 	return ""
 }
