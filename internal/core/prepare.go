@@ -34,6 +34,15 @@ func (c *Core) prepareCard(ctx context.Context, card db.Card) error {
 			CardID: card.ID, StartedAt: started, EndedAt: c.now(), Reason: reason, Copied: listJSON(copied),
 		})
 	}
+	// What an earlier setup copied may still be in the worktree, so every
+	// record of this one keeps it, a refusal included: the clone passes over
+	// what the records list, and a copy it forgot could end up in a commit.
+	var before []string
+	if last, err := c.db.CardSetup(ctx, card.ID); err == nil {
+		_ = json.Unmarshal(last.Copied, &before)
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return err
+	}
 	task, err := c.db.Task(ctx, card.TaskID)
 	if err != nil {
 		return err
@@ -44,21 +53,15 @@ func (c *Core) prepareCard(ctx context.Context, card db.Card) error {
 	}
 	stored, err := c.storedRecipe(ctx, project)
 	if err != nil {
-		return fail(nil, fmt.Sprintf("The recipe of %s cannot be read: %v", project.Name, err))
+		return fail(before, fmt.Sprintf("The recipe of %s cannot be read: %v", project.Name, err))
 	}
 	if stored == nil || stored.Status.State != status.RecipeConfirmed {
-		return fail(nil, status.StartWithoutRecipe+" Confirm the recipe of "+project.Name+", then retry.")
+		return fail(before, status.StartWithoutRecipe+" Confirm the recipe of "+project.Name+", then retry.")
 	}
 	r := stored.Recipe
 	// What an earlier setup copied goes first: a copy is refused where a
 	// file is, and a file a changed recipe no longer copies has no place in
 	// the worktree.
-	var before []string
-	if last, err := c.db.CardSetup(ctx, card.ID); err == nil {
-		_ = json.Unmarshal(last.Copied, &before)
-	} else if !errors.Is(err, db.ErrNotFound) {
-		return err
-	}
 	copied := union(before, r.Copy)
 	if err := c.db.SetCardSetup(ctx, db.CardSetup{CardID: card.ID, StartedAt: started, Copied: listJSON(copied)}); err != nil {
 		return err

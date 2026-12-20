@@ -753,6 +753,47 @@ func TestATurnBeyondTheCapIsQueuedWithItsReason(t *testing.T) {
 	})
 }
 
+// A file an earlier preparation copied stays passed over by git while the
+// worktree may hold it, whatever becomes of a retry: here the second
+// preparation is refused, since the recipe was changed and not confirmed,
+// and the next list the clone passes over still holds the copy.
+func TestACopiedFileStaysExcludedAcrossAFailedAndARefusedPreparation(t *testing.T) {
+	f := newCardRunWith(t, nil, preparable("exit 3"), "actions:\n"+handsOff("coder", "cleaner", "feature.txt"))
+	task := f.start("Show the total", "")
+	f.run()
+	excluded := func(when string) {
+		t.Helper()
+		text, err := os.ReadFile(filepath.Join(f.home.CloneDir("1"), "info", "exclude"))
+		if err != nil || !strings.Contains(string(text), "\n/api/.env\n") {
+			t.Errorf("%s, the clone passes over %q (err %v), want the copied api/.env", when, text, err)
+		}
+	}
+	excluded("after the failed preparation")
+
+	changed := preparable("exit 3")
+	changed.Copy = nil
+	if _, err := f.c.SetRecipe(ctx, "shop", changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.c.RetryTask(ctx, task.ID); err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	f.run()
+	if prep := f.task(task.ID).Card.Preparation; prep == nil || !strings.Contains(prep.Reason, "Confirm the recipe") {
+		t.Fatalf("the retry with a recipe not confirmed ended as %+v", prep)
+	}
+	// The next list written, here by a preparation of a recipe that copies
+	// nothing, still holds what the worktree may hold.
+	project, err := f.c.db.Project(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.exclude(ctx, project, nil); err != nil {
+		t.Fatal(err)
+	}
+	excluded("after the refused preparation")
+}
+
 // A run that ends when nothing is left to run does not end while a step
 // that ended during its read of the cards left a turn to run: here the
 // coder's turn ends while the run reads the cards, and the cleaner still
