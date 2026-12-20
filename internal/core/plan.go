@@ -243,7 +243,7 @@ func (c *Core) tasksByPlanItem(ctx context.Context, project db.Project) (map[int
 	if err != nil {
 		return nil, err
 	}
-	cards, err := c.started(ctx)
+	cards, err := c.started(ctx, project.ID)
 	if err != nil {
 		return nil, err
 	}

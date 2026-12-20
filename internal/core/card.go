@@ -6,6 +6,7 @@ import (
 
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
+	"github.com/mika-rafie/alamino/internal/pack"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
@@ -27,22 +28,24 @@ type Attention struct {
 type started map[int64]*status.CardFacts
 
 // started reads what is recorded of the card of every started task that is
-// open. A task that is not in it stands where its closing says: it was not
-// started, or it is closed and its card has ended.
-func (c *Core) started(ctx context.Context) (started, error) {
-	cards, err := c.db.Cards(ctx)
+// open in a project, or in every project for 0. A task that is not in it
+// stands where its closing says: it was not started, or it is closed and its
+// card has ended.
+//
+// A card whose records cannot be read is in it as unreadable, so one card
+// never keeps a board, a list of tasks or a plan from being read.
+func (c *Core) started(ctx context.Context, project int64) (started, error) {
+	cards, err := c.db.OpenCards(ctx, project)
 	if err != nil || len(cards) == 0 {
 		return started{}, err
 	}
-	engine, err := c.Handoffs()
+	r, err := c.cardReader()
 	if err != nil {
 		return nil, err
 	}
 	all := make(started, len(cards))
 	for _, card := range cards {
-		if all[card.TaskID], err = cardFacts(ctx, engine, card); err != nil {
-			return nil, err
-		}
+		all[card.TaskID] = r.facts(ctx, card)
 	}
 	return all, nil
 }
@@ -60,25 +63,47 @@ func (c *Core) cardOf(ctx context.Context, task db.Task) (*status.CardFacts, err
 	if err != nil {
 		return nil, err
 	}
-	engine, err := c.Handoffs()
+	r, err := c.cardReader()
 	if err != nil {
 		return nil, err
 	}
-	return cardFacts(ctx, engine, card)
+	return r.facts(ctx, card), nil
 }
 
-// cardFacts reads what the status of a card is derived from: what the
-// handoff engine recorded of it, in one reading, as plain facts. It decides
-// nothing.
+// cardReader reads the facts of cards, with one handoff engine and one
+// library of packs for a whole read.
+type cardReader struct {
+	engine *handoff.Engine
+	packs  *pack.Library
+}
+
+func (c *Core) cardReader() (cardReader, error) {
+	packs, err := c.packs()
+	if err != nil {
+		return cardReader{}, err
+	}
+	return cardReader{engine: handoff.New(c.db, c.home, packs, c.now), packs: packs}, nil
+}
+
+// facts reads what the status of a card is derived from: what the handoff
+// engine recorded of it, in one reading, as plain facts. It decides
+// nothing. A card whose records cannot be read is unreadable, with why, and
+// with the roles of its pack when this program carries it.
 //
 // Run and PullRequest are left as they are, which says that no turn runs, is
 // queued or failed, and that the card has no pull request: nothing records a
 // turn or a pull request yet. The change that runs cards sets Run here, and
 // the change that ends them sets PullRequest.
-func cardFacts(ctx context.Context, engine *handoff.Engine, card db.Card) (*status.CardFacts, error) {
-	recorded, err := engine.Facts(ctx, card.ID)
+func (r cardReader) facts(ctx context.Context, card db.Card) *status.CardFacts {
+	recorded, err := r.engine.Facts(ctx, card.ID)
 	if err != nil {
-		return nil, err
+		facts := &status.CardFacts{Pack: card.Pack, Unreadable: err.Error()}
+		if p, carried := r.packs.Pack(card.Pack); carried {
+			for _, role := range p.RoleNames() {
+				facts.Roles = append(facts.Roles, status.RoleFacts{Name: role})
+			}
+		}
+		return facts
 	}
 	facts := &status.CardFacts{Pack: card.Pack, FullyRun: recorded.FullyRun}
 	for _, role := range recorded.Roles {
@@ -90,7 +115,7 @@ func cardFacts(ctx context.Context, engine *handoff.Engine, card db.Card) (*stat
 	for _, asked := range recorded.Unanswered() {
 		facts.Questions = append(facts.Questions, status.Question{ID: asked.ID, Role: asked.Role, Text: asked.Text})
 	}
-	return facts, nil
+	return facts
 }
 
 // of returns what is recorded of the cards of some tasks, in their order,

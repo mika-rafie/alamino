@@ -73,6 +73,9 @@ On `main` a card is made only through the handoff engine (`Engine.Start`): no co
 
 - The facts are plain values that default to nothing.
   `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) and `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) are left at their zero value by `cardFacts` until the changes that run cards and end them set them there.
+- A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
+  `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.
+  Regression: `TestACardThatCannotBeReadStandsFailedAndTheRestStillReads`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
   A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
 - The line has one step per role of the pack, then the pull request, then the approval.

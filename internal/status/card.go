@@ -270,6 +270,11 @@ type CardFacts struct {
 	Run RunFacts
 	// PullRequest is what is recorded of the pull request of the card.
 	PullRequest PullRequestFacts
+	// Unreadable is why what is recorded of the card could not be read,
+	// such as a branch missing from the clone or a pack this program does
+	// not carry, and empty when it was read. Of an unreadable card only Pack
+	// is known, and Roles when this program carries the pack.
+	Unreadable string
 }
 
 // Of derives the status of a task from its facts.
@@ -357,6 +362,18 @@ func place(c CardFacts) placed {
 
 	holder := c.holder()
 	switch {
+	case c.Unreadable != "":
+		// Nothing is known of where the card is, so it stands at the start
+		// of its line and says why.
+		behind = 0
+		p.state, p.label, mark = Failed, "Failed", StepFailed
+		p.lane = BacklogLane
+		if len(c.Roles) > 0 {
+			p.lane = RoleLane(c.Pack, c.Roles[0].Name)
+		}
+		note = because("The card could not be read", c.Unreadable)
+		p.waits = append(p.waits, Wait{Kind: WaitFailed, Label: "Failed", What: "The card could not be read.", Text: c.Unreadable})
+
 	case pr.State == PullRequestMerged:
 		p.state, p.label = Merged, "Merged"
 

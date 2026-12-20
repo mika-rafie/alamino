@@ -233,6 +233,18 @@ func TestAStartedTaskStandsWhereItsCardDoes(t *testing.T) {
 				line: lineOf(p, 0, StepWaiting), note: "1 question waits for your answer.",
 				waits: []Wait{asked, {Kind: WaitFailed, Label: "Failed", What: "The last turn of " + first + " failed.", Text: "exit status 1"}},
 			},
+			"the card could not be read": {
+				card:  with(card(p, 0, ""), func(c *CardFacts) { c.Unreadable = "the branch of the card is not in the clone" }),
+				state: Failed, label: "Failed", lane: RoleLane(p.Name, first),
+				line: lineOf(p, 0, StepFailed), note: "The card could not be read: the branch of the card is not in the clone",
+				waits: []Wait{{Kind: WaitFailed, Label: "Failed", What: "The card could not be read.", Text: "the branch of the card is not in the clone"}},
+			},
+			"the card of a pack this program does not carry": {
+				card:  CardFacts{Pack: "gone", Unreadable: `the pack "gone" is not carried`},
+				state: Failed, label: "Failed", lane: BacklogLane,
+				line: "failed not-reached", note: `The card could not be read: the pack "gone" is not carried`,
+				waits: []Wait{{Kind: WaitFailed, Label: "Failed", What: "The card could not be read.", Text: `the pack "gone" is not carried`}},
+			},
 			"handed on to the second role": {
 				card:  card(p, 1, second),
 				state: Queued, label: "Queued", lane: RoleLane(p.Name, second),

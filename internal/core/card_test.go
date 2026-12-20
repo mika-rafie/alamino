@@ -642,3 +642,63 @@ func TestACopyBackLeavesTheCardWithTheRoleItWasHandedTo(t *testing.T) {
 		t.Errorf("the copies back are %v, want %v", copies, want)
 	}
 }
+
+// A card whose records cannot be read, such as one whose branch is not in
+// the clone or whose pack this program does not carry, stands failed with
+// the reason, and every other card and project still reads.
+func TestACardThatCannotBeReadStandsFailedAndTheRestStillReads(t *testing.T) {
+	p := newPipeline(t)
+	tools := gittest.NewRepo(t)
+	tools.Write("README.md", "# tools\n")
+	tools.Commit("start the tools")
+	if _, err := p.c.AddProject(ctx, NewProject{Path: p.github.Checkout("acme/tools", tools).Dir}); err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	fine, fineCard := p.start("Holy Hand Grenade", "pair")
+	sharpen := add(t, p.c, "tools", "Sharpen the tools")
+	lost, err := p.e.Start(ctx, sharpen.ID, "relay")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	p.receive(fineCard, "maker")
+	p.ask(fineCard, "maker", "Three?\n")
+	// The branch of the tools card is gone from the clone, as when the
+	// program was stopped between recording the card and making its branch.
+	gittest.Run(t, p.home.CloneDir("2"), "update-ref", "-d", "refs/heads/"+lost.Branch)
+
+	board := p.board()
+	if got, want := stand(t, board, fine.ID), "pair/maker | waiting | waiting not-reached not-reached not-reached"; got != want {
+		t.Errorf("the card that reads stands at %q, want %q", got, want)
+	}
+	if got, want := stand(t, board, sharpen.ID), "relay/scout | failed | failed not-reached not-reached not-reached not-reached not-reached not-reached"; got != want {
+		t.Errorf("the card that cannot be read stands at %q, want %q", got, want)
+	}
+	if len(board.Attention) != 2 || board.Attention[1].Task != sharpen.ID || board.Attention[1].Wait.Kind != status.WaitFailed ||
+		board.Attention[1].Wait.What != "The card could not be read." || !strings.Contains(board.Attention[1].Wait.Text, lost.Branch) {
+		t.Errorf("Attention is %+v, want the question and the card that cannot be read, with why", board.Attention)
+	}
+	for _, q := range []TaskQuery{{}, {Project: "shop"}, {Project: "tools"}} {
+		if _, err := p.c.Tasks(ctx, q); err != nil {
+			t.Errorf("Tasks(%+v): %v", q, err)
+		}
+	}
+	if _, err := p.c.Plans(ctx, "shop"); err != nil {
+		t.Errorf("Plans: %v", err)
+	}
+
+	// A program that carries other packs reads a card of a pack it does not
+	// know as failed too, outside every lane of a role.
+	p.c.packs = pack.Builtin
+	p.engine()
+	board, err = p.c.Board(ctx, "")
+	if err != nil {
+		t.Fatalf("Board with packs this program does not carry: %v", err)
+	}
+	if got, want := stand(t, board, fine.ID), "backlog | failed | failed not-reached"; got != want {
+		t.Errorf("a card of a pack this program does not carry stands at %q, want %q", got, want)
+	}
+	task, err := p.c.Task(ctx, fine.ID)
+	if err != nil || !strings.Contains(task.Status.Steps[0].Note, `"pair"`) {
+		t.Errorf("alone the task is %+v (err %v), want it failed because of its pack", task.Status, err)
+	}
+}

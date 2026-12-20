@@ -232,7 +232,7 @@ func (c *Core) Tasks(ctx context.Context, q TaskQuery) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	cards, err := c.started(ctx)
+	cards, err := c.started(ctx, only)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +311,7 @@ func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
-	cards, err := c.started(ctx)
+	cards, err := c.started(ctx, 0)
 	if err != nil {
 		return Board{}, err
 	}
