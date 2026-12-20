@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -92,6 +93,79 @@ func TestEachTestGetsACopyOfATemplateThatIsMadeOnce(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join(third.Dir, "README.md")); err != nil || string(text) != "# a\n" {
 		t.Errorf("a later copy reads %q, %v", text, err)
+	}
+}
+
+func TestABuildCanStartFromAnotherTemplate(t *testing.T) {
+	run := runs.Add(1)
+	inner, outer := fmt.Sprintf("%s inner %d", t.Name(), run), fmt.Sprintf("%s outer %d", t.Name(), run)
+	innerBuilds, outerBuilds := 0, 0
+	buildInner := func(r *Repo) {
+		innerBuilds++
+		r.Write("README.md", "# inner\n")
+		r.Commit("start the inner")
+	}
+	buildOuter := func(r *Repo) {
+		outerBuilds++
+		from := Template(t, inner, buildInner)
+		r.Write("inner-head", from.Git("rev-parse", "HEAD")+"\n")
+		r.Commit("start from the inner")
+	}
+	copied := make(chan *Repo, 2)
+	go func() {
+		copied <- Template(t, outer, buildOuter)
+		copied <- Template(t, outer, buildOuter)
+	}()
+	var copies []*Repo
+	for range 2 {
+		select {
+		case r := <-copied:
+			copies = append(copies, r)
+		case <-time.After(time.Minute):
+			t.Fatal("a build that asks for another template waits for ever")
+		}
+	}
+	if innerBuilds != 1 || outerBuilds != 1 {
+		t.Errorf("the inner template was made %d times and the outer %d, want once each", innerBuilds, outerBuilds)
+	}
+	head := Template(t, inner, buildInner).Git("rev-parse", "HEAD")
+	for _, r := range copies {
+		if got, err := os.ReadFile(filepath.Join(r.Dir, "inner-head")); err != nil || string(got) != head+"\n" {
+			t.Errorf("a copy of the outer template read %q (err %v), want %s", got, err, head)
+		}
+	}
+}
+
+func TestTemplatesOfOtherNamesAreMadeSideBySide(t *testing.T) {
+	run := runs.Add(1)
+	slow, quick := fmt.Sprintf("%s slow %d", t.Name(), run), fmt.Sprintf("%s quick %d", t.Name(), run)
+	quickMade := make(chan *Repo)
+	slowMade := make(chan *Repo)
+	// The build of the slow template ends only once the quick one is made,
+	// which a lock held for every build would never let happen.
+	go func() {
+		slowMade <- Template(t, slow, func(r *Repo) {
+			select {
+			case <-quickMade:
+			case <-time.After(time.Minute):
+			}
+			r.Write("README.md", "# slow\n")
+			r.Commit("start the slow one")
+		})
+	}()
+	go func() {
+		quickMade <- Template(t, quick, func(r *Repo) {
+			r.Write("README.md", "# quick\n")
+			r.Commit("start the quick one")
+		})
+	}()
+	select {
+	case r := <-slowMade:
+		if log := r.Git("log", "--format=%s"); log != "start the slow one" {
+			t.Errorf("the slow template has the history %q", log)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal("the slow template was never made")
 	}
 }
 

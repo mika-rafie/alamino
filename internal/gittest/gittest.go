@@ -46,7 +46,7 @@ func With(run func() int) int {
 		panic(err)
 	}
 	templates = filepath.Join(templates, "templates")
-	defer func() { templates, made = "", map[string]string{} }()
+	defer func() { templates, made = "", map[string]*template{} }()
 	// A file that does not exist: the person's commit.gpgsign and
 	// url.insteadOf rules are not read. HOME alone would not do it, because
 	// git also reads $XDG_CONFIG_HOME/git/config.
@@ -144,10 +144,21 @@ var (
 	// templates is the folder of the repositories Template makes, which With
 	// gives the test process.
 	templates string
-	// made holds the folder of each repository Template made, by its name.
-	made        = map[string]string{}
+	// made holds each repository Template made or is making, by its name. The
+	// lock guards the map alone, and is never held while a repository is made
+	// or copied.
+	made        = map[string]*template{}
 	templatesMu sync.Mutex
 )
+
+// template is a repository Template made or is making.
+type template struct {
+	// done is closed once the build has ended, well or not.
+	done chan struct{}
+	// dir is the folder of the repository, set before done is closed when
+	// the build went well, and empty when it did not.
+	dir string
+}
 
 // Template gives the test its own copy of a repository that build makes out
 // of an empty one. Build runs once in the test process for each name, in the
@@ -158,7 +169,8 @@ var (
 //
 // Build must make the same repository whichever test asks first: it writes
 // and commits files and reads nothing of the test. The copies hold the same
-// commits, so two tests see the same commit IDs. In a package whose TestMain
+// commits, so two tests see the same commit IDs. A build may start from
+// another template, but never from its own. In a package whose TestMain
 // does not call With, each test makes its own.
 func Template(t testing.TB, name string, build func(*Repo)) *Repo {
 	t.Helper()
@@ -167,23 +179,7 @@ func Template(t testing.TB, name string, build func(*Repo)) *Repo {
 		build(r)
 		return r
 	}
-	templatesMu.Lock()
-	defer templatesMu.Unlock()
-	source, ok := made[name]
-	if !ok {
-		if err := os.MkdirAll(templates, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		dir, err := os.MkdirTemp(templates, "template-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		// A build that fails ends the test, and leaves nothing in made, so
-		// the next test that asks builds it again and fails with its own
-		// message.
-		build(initRepo(t, dir))
-		made[name], source = dir, dir
-	}
+	source := templateOf(t, name, build)
 	r := &Repo{t: t, Dir: tempDir(t)}
 	if err := copyTree(source, r.Dir); err != nil {
 		t.Fatalf("gittest: copy the template %s: %v", name, err)
@@ -194,6 +190,58 @@ func Template(t testing.TB, name string, build func(*Repo)) *Repo {
 	// index is written again here, as a commit leaves it.
 	r.Git("update-index", "-q", "--refresh")
 	return r
+}
+
+// templateOf returns the folder of the repository of a name, which the first
+// test that asks makes while the others that ask for it wait. Tests that ask
+// for other names do not wait.
+func templateOf(t testing.TB, name string, build func(*Repo)) string {
+	t.Helper()
+	for {
+		templatesMu.Lock()
+		entry, ok := made[name]
+		if !ok {
+			entry = &template{done: make(chan struct{})}
+			made[name] = entry
+		}
+		templatesMu.Unlock()
+		if ok {
+			<-entry.done
+			if entry.dir != "" {
+				return entry.dir
+			}
+			// The build of another test failed and was forgotten, so this
+			// test builds it again and fails with its own message.
+			continue
+		}
+		return makeTemplate(t, name, entry, build)
+	}
+}
+
+// makeTemplate runs the build of a template. A build that fails ends the
+// test, and leaves nothing in made.
+func makeTemplate(t testing.TB, name string, entry *template, build func(*Repo)) string {
+	t.Helper()
+	var dir string
+	defer func() {
+		if dir == "" {
+			templatesMu.Lock()
+			delete(made, name)
+			templatesMu.Unlock()
+		}
+		entry.dir = dir
+		close(entry.done)
+	}()
+	if err := os.MkdirAll(templates, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := os.MkdirTemp(templates, "template-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build(initRepo(t, folder))
+	dir = folder
+	return dir
 }
 
 // copyTree copies the files and folders under from to the folder to, with
