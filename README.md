@@ -131,6 +131,9 @@ The window is drawn by the WebView2 Runtime.
 It is part of Windows 11, and most Windows 10 machines already have it.
 If it is missing, install the Evergreen Runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
 
+Running the roles of a card needs [Git for Windows](https://gitforwindows.org/).
+The commands a role runs to take, finish and hand on its work are `#!/bin/sh` scripts, which run in its Git Bash.
+
 #### From a release
 
 Download `alamino-<version>-windows-amd64.zip` and `checksums.txt` into one folder, then run this in PowerShell in that folder:
