@@ -433,23 +433,38 @@ func TestAClosedTaskStandsWhereItsClosingSays(t *testing.T) {
 	}
 }
 
+// cardCase is the facts of a card, and the facts of its end that the core
+// reads from the same records, which give the line what it shows of the pull
+// request (CardEndFacts.Summary).
+type cardCase struct {
+	card CardFacts
+	end  CardEndFacts
+}
+
 // everyCard is the facts of a card in every combination this package tells
 // apart, for one pack.
-func everyCard(p PackRoles) map[string]CardFacts {
-	all := map[string]CardFacts{}
+func everyCard(p PackRoles) map[string]cardCase {
+	all := map[string]cardCase{}
 	nexts := append([]string{"", "nobody"}, p.Roles...)
 	for handedOn := 0; handedOn <= len(p.Roles); handedOn++ {
 		for _, next := range nexts {
 			for _, running := range []Running{NotRunning, RunningHere, RunningElsewhere} {
-				for _, pr := range []PullRequestFacts{
-					{}, {NotOpened: "a test failed"},
-					{State: PullRequestOpen, Number: 3}, {State: PullRequestOpen, Number: 3, ApproveBlocked: "A check is pending."},
-					{State: PullRequestOpen, Number: 3, Outdated: true, ApproveBlocked: "The pull request does not show the head."},
-					{State: PullRequestClosed}, {State: PullRequestMerged},
+				for _, pr := range []struct {
+					name string
+					end  CardEndFacts
+				}{
+					{"none", CardEndFacts{}},
+					{"a copied file", CardEndFacts{Copied: ".env"}},
+					{"open", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1"}},
+					{"open and failing", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", CommandsFailed: 1}},
+					{"open at another head", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2"}},
+					{"open and updating", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", Updating: true}},
+					{"closed", CardEndFacts{Number: 3, Shown: "c1", Closed: true}},
+					{"merged", CardEndFacts{Number: 3, Shown: "c1", Merged: true}},
 				} {
 					for bits := range 32 {
 						c := card(p, handedOn, next)
-						c.Run.Running, c.PullRequest = running, pr
+						c.Run.Running = running
 						if bits&1 != 0 {
 							c.Questions = []Question{{ID: 1, Role: p.Roles[0], Text: "Why?"}}
 						}
@@ -464,8 +479,16 @@ func everyCard(p PackRoles) map[string]CardFacts {
 						}
 						// A card is fully run only with nothing left to do.
 						c.FullyRun = bits&16 != 0 && next == "" && handedOn == len(p.Roles)
-						name := fmt.Sprintf("%d handed on, next %q, running %q, pull request %+v, bits %05b", handedOn, next, running, pr, bits)
-						all[name] = c
+						// A role with a question, a failed turn or a failed
+						// preparation has its item still, and a queued turn
+						// waits to run.
+						end := pr.end
+						end.Started, end.RecipeConfirmed, end.FullyRun = true, true, c.FullyRun
+						end.Busy = next != "" || bits&7 != 0
+						end.Running = running != NotRunning || bits&8 != 0
+						c.PullRequest = end.Summary()
+						name := fmt.Sprintf("%d handed on, next %q, running %q, pull request %s, bits %05b", handedOn, next, running, pr.name, bits)
+						all[name] = cardCase{card: c, end: end}
 					}
 				}
 			}
@@ -484,7 +507,8 @@ func TestWhateverIsRecordedTheLineAndTheStatusAgree(t *testing.T) {
 		for _, lane := range Lanes(card(p, 0, p.Roles[0])) {
 			lanes[lane.ID] = true
 		}
-		for name, c := range everyCard(p) {
+		for name, cc := range everyCard(p) {
+			c := cc.card
 			s := Of(Facts{Card: &c})
 			fail := func(format string, args ...any) {
 				t.Helper()
@@ -530,6 +554,32 @@ func TestWhateverIsRecordedTheLineAndTheStatusAgree(t *testing.T) {
 						fail("%s is enabled on the step %d, which is %s", control.Action, i, step.State)
 					}
 				}
+			}
+
+			// A control of the pull request on the line is the one the
+			// status of the pull request has, as it is once GitHub says
+			// nothing holds it back: the line never offers what the core
+			// refuses, nor holds back what it does.
+			asked := cc.end
+			asked.Asked, asked.Head = true, asked.Shown
+			of := OfPullRequest(asked)
+			approves := 0
+			for i, step := range s.Steps {
+				for _, control := range step.Controls {
+					want, ok := of.Control(control.Action)
+					if !ok {
+						continue
+					}
+					if control.Action == Approve {
+						approves++
+					}
+					if control.Enabled != want.Enabled {
+						fail("%s is enabled %v on the step %d, and %v for the pull request: %q", control.Action, control.Enabled, i, want.Enabled, want.Reason)
+					}
+				}
+			}
+			if approves != 1 {
+				fail("the line holds Approve %d times", approves)
 			}
 
 			mark := StepState("")

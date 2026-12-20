@@ -123,7 +123,8 @@ type PullRequestStatus struct {
 // Only what was shown is merged: Approve takes the commit the app showed
 // and tested, and is disabled while it is not the head GitHub has, while
 // the pull request conflicts or GitHub cannot merge it yet, while the card
-// runs again or its branch is at a commit the pull request does not show,
+// runs again, has not gone down its whole pack since it was given back, or
+// its branch is at a commit the pull request does not show,
 // when the app's own run of the recipe did not pass, and while a check on
 // GitHub fails or has not finished. A pull request on which no check runs
 // is not held back by checks.
@@ -276,8 +277,11 @@ func updateControl(f CardEndFacts) Control {
 	return update
 }
 
+// approveLabel is what the Approve control is called.
+const approveLabel = "Approve"
+
 func approveControl(f CardEndFacts) Control {
-	approve := Control{Action: Approve, Label: "Approve", Enabled: true}
+	approve := Control{Action: Approve, Label: approveLabel, Enabled: true}
 	reason := ""
 	switch {
 	case f.Number == 0:
@@ -290,6 +294,8 @@ func approveControl(f CardEndFacts) Control {
 		reason = "This task is closed."
 	case f.Running || f.Busy:
 		reason = "A role of this card has it again, so what the pull request holds is not settled."
+	case !f.FullyRun:
+		reason = "The card has not gone down its whole pack since it was given back, so what the pull request holds is not settled."
 	case f.Updating:
 		reason = updating
 	case f.moved():
@@ -380,12 +386,16 @@ func (p PullRequestFacts) returnControls(fullyRun bool, held string) []Control {
 	}
 }
 
-// approveControl is the Approve control of the line of steps of a card,
-// drawn from what Summary said. held is why nothing is done with its pull
-// request from the line now, or empty.
+// approveControl is the Approve control of the line of steps of a card:
+// the one OfPullRequest derives from the records (Summary), and so enabled
+// only where the card is at the approval of its pull request. held is why
+// nothing is done with its pull request from the line now, or empty.
 func (p PullRequestFacts) approveControl(held string) Control {
-	f := CardEndFacts{Number: p.Number, Merged: p.State == PullRequestMerged, Closed: p.State == PullRequestClosed, Asked: true}
-	return holdBack(approveControl(f), p.ApproveBlocked, held)
+	approve := Control{Action: Approve, Label: approveLabel, Enabled: true}
+	if p.State != PullRequestOpen {
+		approve = approveControl(CardEndFacts{Number: p.Number, Merged: p.State == PullRequestMerged, Closed: p.State == PullRequestClosed})
+	}
+	return holdBack(approve, p.ApproveBlocked, held)
 }
 
 // holdBack disables a control of the line that the records alone leave

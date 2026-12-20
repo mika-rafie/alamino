@@ -564,13 +564,12 @@ func place(c CardFacts, controls []Control) placed {
 			steps[i].Controls = controls
 		}
 	}
-	// Approve is at its step whatever the card does, enabled only while
-	// the card is there and nothing recorded holds it back. The card's
-	// controls of a task (Start, Answer, Retry) are never at that step, and
-	// Send back and Update from base follow Approve there.
-	if held == "" && behind != approve && pr.State == PullRequestOpen {
-		held = "The card is not at the approval of its pull request, which shows only the head of a card that went down its whole pack."
-	}
+	// Approve is at its step whatever the card does, as OfPullRequest
+	// derives it: it is enabled only for a card that went down its whole
+	// pack to the head its pull request shows, which is where the card is at
+	// that step. The card's controls of a task (Start, Answer, Retry) are
+	// never at that step, and Send back and Update from base follow Approve
+	// there.
 	steps[approve].Controls = []Control{pr.approveControl(held)}
 	if behind == approve {
 		steps[approve].Controls = append(steps[approve].Controls, returns...)
