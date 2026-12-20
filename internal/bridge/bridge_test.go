@@ -2,8 +2,11 @@ package bridge
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -121,6 +124,39 @@ func TestOpenExternalRefusesEverythingElse(t *testing.T) {
 				t.Fatalf("OpenExternal(%q) reached the system browser", address)
 			}
 		})
+	}
+}
+
+// The window draws a link as one it may open only when the address is one
+// this side opens. testdata/addresses.json says, for each address, whether
+// OpenExternal takes it and what the window would send for it, and
+// frontend/src/Markdown.test.tsx reads the same file.
+func TestTheWindowOpensOnlyWhatOpenExternalTakes(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "addresses.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table []struct {
+		Address string  `json:"address"`
+		Bridge  bool    `json:"bridge"`
+		Window  *string `json:"window"`
+	}
+	if err := json.Unmarshal(data, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table) == 0 {
+		t.Fatal("the table holds no address")
+	}
+	for _, row := range table {
+		if _, err := externalAddress(row.Address); (err == nil) != row.Bridge {
+			t.Errorf("externalAddress(%q) error = %v, want taken = %v", row.Address, err, row.Bridge)
+		}
+		if row.Window == nil {
+			continue
+		}
+		if _, err := externalAddress(*row.Window); err != nil {
+			t.Errorf("the window would send %q for %q, and it is refused: %v", *row.Window, row.Address, err)
+		}
 	}
 }
 

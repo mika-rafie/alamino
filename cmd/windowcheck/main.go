@@ -4,15 +4,19 @@
 // It serves the built frontend with the app's own policy, adds on purpose the
 // things the policy must refuse (inline scripts and styles, frames, another
 // origin, links that leave the app), and reads back what happened to each.
-// It never opens a browser and never reaches another machine.
+// It also draws, with the app's own Markdown component, a text from outside
+// that tries each of those ways in, and reads back that none was taken. It
+// never opens a browser and never reaches another machine.
 //
 // The build makes it twice. The second build (the windowcheck_open tag) serves
 // the same interface without the policy, and there every check that depends on
 // the policy must fail. A check that passed both times would be reading its
 // own expectations and not the window, on that system's webview at least.
 //
-// Run it with make windowcheck. It needs a display: on Linux without one, run
-// it under xvfb-run.
+// Run it with make windowcheck, which also builds the folder -page names: the
+// Markdown of the check (frontend/src/test/windowcheck.tsx), served beside the
+// page at /windowcheck/ and never part of the app. It needs a display: on
+// Linux without one, run it under xvfb-run.
 package main
 
 import (
@@ -21,11 +25,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -51,20 +57,44 @@ const (
 
 	messagePrefix = "windowcheck:"
 	openedAddress = "https://windowcheck.invalid/opened?from=link"
+	// refusedOrigin is the origin of the request, the image and the form the
+	// probe sends elsewhere, whose violations its own checks look for. Nothing
+	// else the window check puts in the page may reach it, or it would raise
+	// the violation those checks wait for in their place.
+	refusedOrigin = "http://127.0.0.1:9"
 	timeLimit     = 90 * time.Second
+
+	// checkPageFolder is where the files of -page are served, beside the page.
+	checkPageFolder = "windowcheck"
 )
 
 func main() {
-	os.Exit(run(os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(stdout, stderr io.Writer) int {
+func run(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("windowcheck", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	page := flags.String("page", "", "the folder of the Markdown the check draws, which make windowcheck builds")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *page == "" {
+		fmt.Fprintln(stderr, "windowcheck: -page names no folder: run make windowcheck, which builds it")
+		return 2
+	}
+
 	assets, err := frontend.Assets()
 	if err != nil {
 		fmt.Fprintln(stderr, "windowcheck:", err)
 		return 2
 	}
 	assets, err = withInlineScript(assets)
+	if err != nil {
+		fmt.Fprintln(stderr, "windowcheck:", err)
+		return 2
+	}
+	assets, err = withCheckPage(assets, os.DirFS(*page))
 	if err != nil {
 		fmt.Fprintln(stderr, "windowcheck:", err)
 		return 2
@@ -118,6 +148,11 @@ func run(stdout, stderr io.Writer) int {
 			switch posted.Kind {
 			case "probing":
 				observed.startProbing()
+			case "stage":
+				var stage string
+				if err := json.Unmarshal(posted.Data, &stage); err == nil {
+					observed.reachStage(stage)
+				}
 			case "result":
 				var seen seenByProbe
 				if err := json.Unmarshal(posted.Data, &seen); err != nil {
@@ -147,7 +182,7 @@ func run(stdout, stderr io.Writer) int {
 		select {
 		case result = <-done:
 		case <-time.After(timeLimit):
-			result.err = fmt.Errorf("the window did not answer within %s", timeLimit)
+			result.err = fmt.Errorf("the window did not answer within %s; the probe last began %s", timeLimit, observed.lastStage())
 		}
 		code := 1
 		if result.err != nil {
@@ -216,22 +251,51 @@ func probeFor(expectedText string, policyEnforced bool) (string, error) {
 	return probe, nil
 }
 
+// copied returns every file of a folder, each under prefix.
+func copied(into fstest.MapFS, from fs.FS, prefix string) error {
+	return fs.WalkDir(from, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(from, name)
+		if err != nil {
+			return err
+		}
+		into[path.Join(prefix, name)] = &fstest.MapFile{Data: data, Mode: 0o444}
+		return nil
+	})
+}
+
+// withCheckPage returns the built frontend with the files of the check's own
+// page served beside it, under /windowcheck/, where the probe imports them.
+// The page itself is left as it is.
+func withCheckPage(assets, page fs.FS) (fs.FS, error) {
+	changed := fstest.MapFS{}
+	if err := copied(changed, assets, "."); err != nil {
+		return nil, err
+	}
+	if _, found := changed[checkPageFolder]; found {
+		return nil, fmt.Errorf("the built frontend already has a %s file", checkPageFolder)
+	}
+	for name := range changed {
+		if strings.HasPrefix(name, checkPageFolder+"/") {
+			return nil, fmt.Errorf("the built frontend already has a %s folder", checkPageFolder)
+		}
+	}
+	if err := copied(changed, page, checkPageFolder); err != nil {
+		return nil, fmt.Errorf("read the check's page: %w", err)
+	}
+	if _, found := changed[checkPageFolder+"/markdown.js"]; !found {
+		return nil, errors.New("the check's page has no markdown.js: run make windowcheck, which builds it")
+	}
+	return changed, nil
+}
+
 // withInlineScript returns the built frontend with one inline script added to
 // index.html.
 func withInlineScript(assets fs.FS) (fs.FS, error) {
 	changed := fstest.MapFS{}
-	err := fs.WalkDir(assets, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(assets, name)
-		if err != nil {
-			return err
-		}
-		changed[name] = &fstest.MapFile{Data: data, Mode: 0o444}
-		return nil
-	})
-	if err != nil {
+	if err := copied(changed, assets, "."); err != nil {
 		return nil, err
 	}
 	index, found := changed["index.html"]
@@ -269,6 +333,20 @@ type seenByProbe struct {
 
 	FetchToAnotherOrigin string `json:"fetchToAnotherOrigin"`
 
+	// What the app's Markdown component drew from a hostile text.
+	MarkdownDrawn          bool     `json:"markdownDrawn"`
+	MarkdownOutside        []string `json:"markdownOutside"`
+	MarkdownShowsItsMarkup bool     `json:"markdownShowsItsMarkup"`
+	MarkdownRan            bool     `json:"markdownRan"`
+	MarkdownStyled         bool     `json:"markdownStyled"`
+	MarkdownLoaded         []string `json:"markdownLoaded"`
+	MarkdownViolations     []string `json:"markdownViolations"`
+	MarkdownAskedToOpen    []string `json:"markdownAskedToOpen"`
+	MarkdownOpenable       []string `json:"markdownOpenable"`
+	// What the lines of that text that run did when the page put them in as markup.
+	MarkupRan    bool `json:"markupRan"`
+	MarkupStyled bool `json:"markupStyled"`
+
 	Violations []struct {
 		Directive string `json:"directive"`
 		Blocked   string `json:"blocked"`
@@ -289,6 +367,7 @@ func (s seenByProbe) violated(directive, blockedPrefix string) bool {
 type observations struct {
 	mu                     sync.Mutex
 	probing                bool
+	stage                  string
 	opened                 []string
 	violationsBeforeProbe  []loggedViolation
 	violationsDuringProbe  int
@@ -300,6 +379,23 @@ func (o *observations) open(address string) error {
 	defer o.mu.Unlock()
 	o.opened = append(o.opened, address)
 	return nil
+}
+
+// reachStage records the part of its work the probe has begun, so a window
+// that stops answering says where.
+func (o *observations) reachStage(stage string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stage = stage
+}
+
+func (o *observations) lastStage() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.stage == "" {
+		return "nothing"
+	}
+	return fmt.Sprintf("%q", o.stage)
 }
 
 func (o *observations) startProbing() {
@@ -420,14 +516,37 @@ func checks(seen seenByProbe, observed *observations) []check {
 		blocked("a frame of a blob: address does not load", seen.BlobFrameLoaded),
 		blocked("a script in an inline frame does not run", seen.ScriptInAnInlineFrameRan),
 		blocked("an object does not load", seen.ObjectLoaded),
-		violation("a request to another origin is refused", "connect-src", "http://127.0.0.1:9"),
-		violation("an image from another origin is refused", "img-src", "http://127.0.0.1:9"),
-		violation("a form posted to another origin is refused", "form-action", "http://127.0.0.1:9"),
+		violation("a request to another origin is refused", "connect-src", refusedOrigin),
+		violation("an image from another origin is refused", "img-src", refusedOrigin),
+		violation("a form posted to another origin is refused", "form-action", refusedOrigin),
 		{
 			name:   "an https link opens in the system browser, and no other link opens anything",
 			passed: slices.Equal(observed.opened, []string{openedAddress}),
 			detail: fmt.Sprintf("the window asked to open %q", observed.opened),
 		},
+		{
+			name:   "Markdown from outside is drawn with only the elements and attributes of Markdown.tsx",
+			passed: seen.MarkdownDrawn && len(seen.MarkdownOutside) == 0,
+			detail: fmt.Sprintf("drawn: %v; outside the allow list: %q", seen.MarkdownDrawn, seen.MarkdownOutside),
+		},
+		{
+			name:   "Markdown from outside runs nothing and applies no style of its own",
+			passed: !seen.MarkdownRan && !seen.MarkdownStyled,
+			detail: fmt.Sprintf("something in it ran: %v; its style was applied: %v", seen.MarkdownRan, seen.MarkdownStyled),
+		},
+		{
+			name:   "Markdown from outside loads nothing and raises no violation",
+			passed: len(seen.MarkdownLoaded) == 0 && len(seen.MarkdownViolations) == 0,
+			detail: fmt.Sprintf("it loaded %q and raised %q", seen.MarkdownLoaded, seen.MarkdownViolations),
+		},
+		{
+			name: "Markdown from outside shows its markup as text, and its links ask to open only its https addresses",
+			passed: seen.MarkdownShowsItsMarkup && len(seen.MarkdownOpenable) > 0 &&
+				slices.Equal(seen.MarkdownAskedToOpen, seen.MarkdownOpenable),
+			detail: fmt.Sprintf("its markup is shown as text: %v; it asked to open %q, want %q",
+				seen.MarkdownShowsItsMarkup, seen.MarkdownAskedToOpen, seen.MarkdownOpenable),
+		},
+		blocked("the lines of that text that run, put in the page as markup, run nothing and apply no style", seen.MarkupRan || seen.MarkupStyled),
 		{
 			name:   "the window is still on the app at the end",
 			passed: seen.StartAddress != "" && seen.EndAddress == seen.StartAddress,
