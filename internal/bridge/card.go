@@ -1,0 +1,185 @@
+package bridge
+
+import (
+	"context"
+
+	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/setup"
+)
+
+// OpenPushing is the step of an opening of a pull request told once its
+// measurements ended, as the branch is pushed and the pull request opened
+// on GitHub. The other steps are those of a measurement.
+const OpenPushing = "pushing"
+
+// OpenStep is one step of an opening of a pull request the window started,
+// told to the page as it happens: each measurement, the commit the card
+// started from when it is measured and then its final commit, as it starts,
+// each command of the recipe and each run of a tool as it starts and ends,
+// then the push, then the end. Nothing a command or a tool printed is in
+// it: that stays in the logs of the measurements.
+type OpenStep struct {
+	// Task is the task whose pull request is opened, as the page named it.
+	Task int64 `json:"task"`
+	// Kind is StepStarted, told as each measurement starts, StepRunning,
+	// StepRan, OpenPushing or StepEnded.
+	Kind string `json:"kind"`
+	// Commit is the commit the working tree of a measurement holds, and Log
+	// the file its commands and tools print to, told when it started.
+	Commit string `json:"commit"`
+	Log    string `json:"log"`
+	// Index is the place of the command or the run in the order they run
+	// in one measurement, the commands first, counted from 0. Each is told
+	// running, then ran, at one index.
+	Index int `json:"index"`
+	// Command is the command of the recipe that is running or ran, and Tool
+	// the run of a tool, with the outcome "running" while it runs. Both are
+	// nil for the other kinds, and one of them is nil for the others.
+	Command *setup.Command `json:"command"`
+	Tool    *core.ToolRun  `json:"tool"`
+	// Branch is the branch pushed, told when the push starts.
+	Branch string `json:"branch"`
+	// Error is why the pull request was not opened, told when the opening
+	// ended, and empty when it was.
+	Error string `json:"error"`
+}
+
+// Starting returns what a person is shown before they start a task: the
+// packs this program carries, the one alamino task start takes when none is
+// named, and the notice it prints, sentence by sentence.
+func (s *Service) Starting() (core.Starting, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Starting{}, err
+	}
+	return c.Starting()
+}
+
+// StartTask starts a task with a pack, as alamino task start does with
+// --pack: its card goes down the roles of the pack, run by the app. An empty
+// pack is the one the command takes when none is named. The core refuses it
+// when the status of the task has Start disabled.
+func (s *Service) StartTask(ctx context.Context, id int64, pack string) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.StartTask(ctx, id, pack)
+}
+
+// AnswerTask gives the answer of the person to the first question a role of
+// a started task asked, as alamino card answer does. The core checks the
+// text, and refuses it when the status of the task has Answer disabled.
+func (s *Service) AnswerTask(ctx context.Context, id int64, answer string) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.AnswerTask(ctx, id, answer)
+}
+
+// RetryTask runs again the step of a started task that failed, as alamino
+// card retry does. The core refuses it when the status of the task has
+// Retry disabled.
+func (s *Service) RetryTask(ctx context.Context, id int64) (core.Task, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.Task{}, err
+	}
+	return c.RetryTask(ctx, id)
+}
+
+// ShowPullRequest returns the pull request of the card of a task as GitHub
+// has it now, as alamino pr show --json prints it. It asks GitHub once the
+// pull request is opened, so the page calls it when the screen opens and
+// when the person asks, and never on a change. A merge GitHub reports is
+// recorded and the card cleaned up, as the command does.
+func (s *Service) ShowPullRequest(ctx context.Context, task int64) (core.PullRequest, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.PullRequest{}, err
+	}
+	return c.ShowPullRequest(ctx, task)
+}
+
+// OpenPullRequest opens the pull request of a card that went down its whole
+// pack, as alamino pr open does: it runs the recipe on the final commit and
+// measures it, pushes the branch from the app's clone, and opens the pull
+// request on GitHub. It returns when the opening ends, and the page is told
+// each step as it happens. The core refuses it when the status disables
+// Open.
+//
+// What the commands and the tools print goes to the logs of the
+// measurements only, and never to the page. It is stopped by StopOpening or
+// by quitting the app, and not by the page going away.
+func (s *Service) OpenPullRequest(ctx context.Context, task int64) (core.PullRequest, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.PullRequest{}, err
+	}
+	started := false
+	next := 0
+	opened, err := c.OpenPullRequest(context.WithoutCancel(ctx), task, core.OpenProgress{
+		Measure: core.MeasureOptions{
+			Started: func(commit, log string) {
+				started = true
+				next = 0
+				s.opening(OpenStep{Task: task, Kind: StepStarted, Commit: commit, Log: log})
+			},
+			Running: func(command setup.Command) {
+				s.opening(OpenStep{Task: task, Kind: StepRunning, Index: next, Command: &command})
+			},
+			Ran: func(command setup.Command) {
+				s.opening(OpenStep{Task: task, Kind: StepRan, Index: next, Command: &command})
+				next++
+			},
+			ToolRunning: func(run core.ToolRun) {
+				s.opening(OpenStep{Task: task, Kind: StepRunning, Index: next, Tool: &run})
+			},
+			Tool: func(run core.ToolRun) {
+				s.opening(OpenStep{Task: task, Kind: StepRan, Index: next, Tool: &run})
+				next++
+			},
+		},
+		Pushing: func(branch string) {
+			s.opening(OpenStep{Task: task, Kind: OpenPushing, Branch: branch})
+		},
+	})
+	// An opening refused before its measurement started is the refusal of
+	// the call alone.
+	if started {
+		ended := OpenStep{Task: task, Kind: StepEnded}
+		if err != nil {
+			ended.Error = err.Error()
+		}
+		s.opening(ended)
+	}
+	return opened, err
+}
+
+// StopOpening stops the opening of the pull request of a task that the
+// window started, and returns once it has ended and the working tree of its
+// measurement is gone. The core refuses it when the status disables it: when
+// this program opens no pull request of the card, and for one the alamino
+// command opens, which only the command stops.
+func (s *Service) StopOpening(ctx context.Context, task int64) (core.PullRequest, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.PullRequest{}, err
+	}
+	return c.StopOpening(ctx, task)
+}
+
+// ApprovePullRequest merges the pull request of the card of a task, as
+// alamino pr approve --yes does. head and subject are the head commit and
+// the subject of the squash commit that ShowPullRequest gave and the page
+// showed in its confirmation, so a pull request that changed since is
+// refused by the core, which asks GitHub again first, and so is one whose
+// status disables Approve.
+func (s *Service) ApprovePullRequest(ctx context.Context, task int64, head, subject string) (core.PullRequest, error) {
+	c, err := s.opened()
+	if err != nil {
+		return core.PullRequest{}, err
+	}
+	return c.ApprovePullRequest(ctx, task, core.Approval{Head: head, Subject: subject})
+}

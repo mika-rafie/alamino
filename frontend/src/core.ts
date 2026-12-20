@@ -67,6 +67,21 @@ export type StepState = Listed<statusModels.StepState>;
 export type Wait = Listed<statusModels.Wait>;
 /** One thing that waits on the person, with the project and the task it is about. */
 export type Attention = Listed<models.Attention>;
+/** What a person is shown before they start a task: the packs, the default one, and the notice the command prints. */
+export type Starting = Listed<models.Starting>;
+
+/**
+ * The pull request of the card of a task, as alamino pr show --json prints
+ * it: what the app recorded, what GitHub said when it was asked (null when
+ * it was not), where it stands and every control. Its lists are never null.
+ */
+export type PullRequest = Listed<models.PullRequest>;
+/** What GitHub said of a pull request at one moment. All of it is text from outside. */
+export type OnGitHub = Listed<models.OnGitHub>;
+/** One check GitHub reports on the head of a pull request. */
+export type PullRequestCheck = Listed<models.Check>;
+/** One workflow run GitHub started for the merge commit. */
+export type WorkflowRun = Listed<models.WorkflowRun>;
 
 /** What a look at the sessions of the agents found, as alamino session capture --json prints it. */
 export type Capture = Listed<models.Capture>;
@@ -216,6 +231,35 @@ export interface MeasureStep {
   error: string;
 }
 
+/**
+ * One step of an opening of a pull request that this window started, told by
+ * the Go side as it happens: a measurement started (the commit the card
+ * started from when it is measured, then the final commit), a command of the
+ * recipe or a run of a tool started or ended, the push started, or the
+ * opening ended, with why the pull request was not opened when it was not.
+ * Nothing a command or a tool printed is in it. It is bridge.OpenStep, whose
+ * shape TestAnOpenStepIsWrittenAsThePageReadsIt pins.
+ */
+export interface OpenStep {
+  /** The task whose pull request is opened. */
+  task: number;
+  kind: "started" | "running" | "ran" | "pushing" | "ended";
+  /** The commit the working tree of a measurement holds, told when it started. */
+  commit: string;
+  /** The file the commands and the tools of a measurement print to, told when it started. */
+  log: string;
+  /** The place of the command or the run in the order they run in one measurement, from 0. */
+  index: number;
+  /** The command of the recipe that started or ended, or null. */
+  command: CheckedCommand | null;
+  /** The run of a tool that started or ended, or null. */
+  tool: ToolRun | null;
+  /** The branch pushed, told when the push started. */
+  branch: string;
+  /** Why the pull request was not opened, told when the opening ended, and "" when it was. */
+  error: string;
+}
+
 /** The files git ignores in the checkout of a project, which a recipe could copy. */
 export type CopyCandidates = Listed<models.CopyCandidates>;
 export type CopyCandidate = Listed<models.CopyCandidate>;
@@ -278,7 +322,14 @@ const checkEvent = "alamino:check";
 const setupEvent = "alamino:setup";
 const measureEvent = "alamino:measure";
 
-/** The kinds of step that start or end a check, a setup or a measurement, which change what the screens show. */
+/**
+ * The event the Go side sends for each step of an opening of a pull request
+ * this window started. It is desktop.OpenEvent, kept the same by the same
+ * test.
+ */
+const openEvent = "alamino:open";
+
+/** The kinds of step that start or end a check, a setup, a measurement or an opening, which change what the screens show. */
 function startsOrEnds(step: { kind: string }): boolean {
   return step.kind === "started" || step.kind === "ended";
 }
@@ -322,6 +373,40 @@ export interface Core {
   markTaskDone(id: number): Promise<Task>;
   /** Closes a task that will not be done, as alamino task drop does. Refused when its control is disabled. */
   dropTask(id: number): Promise<Task>;
+  /** What a person is shown before they start a task: the packs this program carries, the default one, and the notice alamino task start prints. */
+  starting(): Promise<Starting>;
+  /**
+   * Starts a task with a pack, as alamino task start does with --pack. An
+   * empty pack is the one the command takes when none is named. Refused when
+   * its control is disabled.
+   */
+  startTask(id: number, pack: string): Promise<Task>;
+  /** Answers the first question a role of a started task asked, as alamino card answer does. Refused when its control is disabled. */
+  answerTask(id: number, answer: string): Promise<Task>;
+  /** Runs again the step of a started task that failed, as alamino card retry does. Refused when its control is disabled. */
+  retryTask(id: number): Promise<Task>;
+  /**
+   * The pull request of the card of a task as GitHub has it now, as alamino
+   * pr show prints it. Once the pull request is opened it asks GitHub, so a
+   * screen calls it when it opens and when asked, never on every change.
+   */
+  showPullRequest(task: number): Promise<PullRequest>;
+  /**
+   * Opens the pull request of a card that went down its whole pack, as
+   * alamino pr open does, and answers once the opening has ended. Each step
+   * is told to onOpen as it happens. Refused when its control is disabled.
+   */
+  openPullRequest(task: number): Promise<PullRequest>;
+  /** Stops the opening this window started, and answers once the working tree of its measurement is gone. */
+  stopOpening(task: number): Promise<PullRequest>;
+  /** Calls listener with each step of an opening this window started, and returns the function that stops it. */
+  onOpen(listener: (step: OpenStep) => void): () => void;
+  /**
+   * Merges the pull request of the card of a task, as alamino pr approve
+   * --yes does, at the head and under the subject the window showed. A pull
+   * request that changed since is refused.
+   */
+  approvePullRequest(task: number, head: string, subject: string): Promise<PullRequest>;
   /**
    * Reads the plan files in the checkout of every project, or of the one
    * named, and stores what was found, as alamino plan list does. A checkout
@@ -424,8 +509,8 @@ export interface Core {
    * Calls listener each time something the window shows may have changed,
    * by the alamino command or by this window, and returns the function that
    * stops it. A write made in this window calls it as soon as it succeeds,
-   * and so does a check, a setup or a measurement this window started as it
-   * starts and as it ends.
+   * and so does a check, a setup, a measurement or an opening this window
+   * started as it starts and as it ends.
    */
   onChange(listener: () => void): () => void;
   /** Opens an https address in the system browser. Any other address is refused. */
@@ -471,6 +556,23 @@ export const core: Core = {
   addTask: ({ project, title, body }) => written(Service.AddTask(project, title, body) as Promise<Task>),
   markTaskDone: (id) => written(Service.MarkTaskDone(id) as Promise<Task>),
   dropTask: (id) => written(Service.DropTask(id) as Promise<Task>),
+  starting: () => Service.Starting() as Promise<Starting>,
+  startTask: (id, pack) => written(Service.StartTask(id, pack) as Promise<Task>),
+  answerTask: (id, answer) => written(Service.AnswerTask(id, answer) as Promise<Task>),
+  retryTask: (id) => written(Service.RetryTask(id) as Promise<Task>),
+  // Showing records a merge GitHub reports, which the Go side's look at the
+  // database tells of: telling the screens here would read again a screen
+  // that shows it.
+  showPullRequest: (task) => Service.ShowPullRequest(task) as Promise<PullRequest>,
+  // An opening keeps its pull request, so the screens hear of it.
+  openPullRequest: (task) => written(Service.OpenPullRequest(task) as Promise<PullRequest>),
+  stopOpening: (task) => written(Service.StopOpening(task) as Promise<PullRequest>),
+  onOpen: (listener) =>
+    Events.On(openEvent, (event) => {
+      listener(event.data as OpenStep);
+    }),
+  approvePullRequest: (task, head, subject) =>
+    written(Service.ApprovePullRequest(task, head, subject) as Promise<PullRequest>),
   // Reading the files stores what was read, so the screens hear of it.
   refreshPlans: (project) => written(Service.RefreshPlans(project) as Promise<PlanReading[]>),
   plans: (project) => Service.Plans(project) as Promise<Plan[]>,
@@ -520,10 +622,10 @@ export const core: Core = {
     };
     changedHere.add(own);
     const stop = Events.On(changedEvent, own);
-    // A check, a setup or a measurement this window started that starts or
-    // ends changes a status at once, and the Go side's look at the locks
+    // A check, a setup, a measurement or an opening this window started that
+    // starts or ends changes a status at once, and the Go side's look at the locks
     // would tell of it only later.
-    const stopSteps = [checkEvent, setupEvent, measureEvent].map((name) =>
+    const stopSteps = [checkEvent, setupEvent, measureEvent, openEvent].map((name) =>
       Events.On(name, (event) => {
         if (startsOrEnds(event.data as { kind: string })) {
           own();

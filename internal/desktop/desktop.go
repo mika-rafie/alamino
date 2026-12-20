@@ -44,6 +44,11 @@ const (
 	MeasureEvent = "alamino:measure"
 )
 
+// OpenEvent is the event the page is sent for each step of an opening of a
+// pull request the window started, carrying a bridge.OpenStep.
+// frontend/src/core.ts listens for this name.
+const OpenEvent = "alamino:open"
+
 // Options are what a program gives to get the window.
 type Options struct {
 	// Assets is the built frontend, with index.html at its root.
@@ -240,6 +245,7 @@ func New(opts Options) (*App, error) {
 		Checking:  func(step bridge.CheckStep) { desktop.app.Event.Emit(CheckEvent, step) },
 		SettingUp: func(step bridge.SetupStep) { desktop.app.Event.Emit(SetupEvent, step) },
 		Measuring: func(step bridge.MeasureStep) { desktop.app.Event.Emit(MeasureEvent, step) },
+		Opening:   func(step bridge.OpenStep) { desktop.app.Event.Emit(OpenEvent, step) },
 	})
 	desktop.app.RegisterService(application.NewService(service))
 

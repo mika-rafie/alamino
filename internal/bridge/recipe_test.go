@@ -13,8 +13,9 @@ import (
 )
 
 // shopWithSecrets registers a project acme/shop whose checkout holds a file
-// git ignores, as a settings file is.
-func shopWithSecrets(t *testing.T) {
+// git ignores, as a settings file is, and returns the repository that stands
+// in for it on GitHub.
+func shopWithSecrets(t *testing.T) *gittest.Repo {
 	t.Helper()
 	repo := gittest.NewRepo(t)
 	repo.Write("go.mod", "module example.com/shop\n\ngo 1.24\n")
@@ -24,6 +25,7 @@ func shopWithSecrets(t *testing.T) {
 	checkout := gittest.NewGitHub(t).Checkout("acme/shop", repo)
 	checkout.Write(".env", "TOKEN=not-a-real-one\n")
 	command(t, "project", "add", checkout.Dir)
+	return repo
 }
 
 // The window shows the recipe of a project as the command does, and each
