@@ -671,6 +671,37 @@ func TestAnAnswerResumesTheSessionOfAnAgentThatResumes(t *testing.T) {
 	}
 }
 
+// A question can be answered as soon as the status offers Answer, while
+// the turn that asked it still runs, and the role is resumed with the
+// answer once that turn ends.
+func TestAQuestionIsAnsweredWhileTheTurnThatAskedItStillRuns(t *testing.T) {
+	f := newCardRun(t, packtest.Library(t), `actions:
+  - env: {SWARMFORGE_ROLE: maker}
+    missing: [tmp/asked]
+    edits:
+      - {path: tmp/question.txt, new: "How many items does a page show?\n"}
+      - {path: tmp/asked, new: "yes\n"}
+    run:
+      - [pack_dashboard_request.sh, clarify, tmp/question.txt]
+    delay_after_ms: 3000
+`+handsOff("maker", "checker", "feature.txt")+handsOff("checker", "maker", "feature.txt"))
+	task := f.start("Page the items", "pair")
+	stop := f.background()
+	defer stop()
+	eventually(t, "the question waits while its turn runs", func() bool {
+		task := f.task(task.ID)
+		control, _ := task.Status.Control(status.Answer)
+		return control.Enabled && task.Card.Turn != nil && !task.Card.Turn.Queued
+	})
+	if _, err := f.c.AnswerTask(ctx, task.ID, "Twenty-five."); err != nil {
+		t.Fatalf("the status offered Answer and AnswerTask refused it: %v", err)
+	}
+	want := strings.Join([]string{"maker work ended", "maker answer ended", "maker audit ended", "checker work ended", "checker audit ended"}, ", ")
+	eventually(t, "the card is fully run and its last turn ended", func() bool {
+		return fullyRun(f.task(task.ID)) && strings.Join(f.turns(task.ID), ", ") == want
+	})
+}
+
 func TestATurnPastItsWallTimeFailsAndIsRetried(t *testing.T) {
 	f := newCardRun(t, packtest.Library(t), `actions:
   - env: {SWARMFORGE_ROLE: maker}

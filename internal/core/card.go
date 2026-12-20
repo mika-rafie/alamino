@@ -128,8 +128,8 @@ func (c *Core) StartTask(ctx context.Context, id int64, packName string) (Task, 
 	return c.Task(ctx, id)
 }
 
-// AnswerTask gives the answer of the person to the question a role of a
-// started task asked. The role is resumed with it in the same session, or,
+// AnswerTask gives the answer of the person to the first question a role
+// of a started task asked that has no answer. The role is resumed with it in the same session, or,
 // for an agent that cannot resume, a new run of its item starts with the
 // question and the answer.
 func (c *Core) AnswerTask(ctx context.Context, id int64, answer string) (Task, error) {
@@ -143,19 +143,21 @@ func (c *Core) AnswerTask(ctx context.Context, id int64, answer string) (Task, e
 	if err := c.allowed(ctx, id, status.Answer); err != nil {
 		return Task{}, err
 	}
+	// The answer is recorded at once, even while the turn that asked still
+	// runs: the role is given it at its next turn.
 	read, err := c.cardOfTask(ctx, id)
 	if err != nil {
 		return Task{}, err
 	}
-	step := stepOf(read, false)
-	if step.kind != atQuestion {
-		return Task{}, fmt.Errorf("task %d was changed by another program: try again", id)
+	asked := read.facts.Unanswered()
+	if len(asked) == 0 {
+		return Task{}, fmt.Errorf("the question of task %d was answered by another program", id)
 	}
 	e, err := c.Handoffs()
 	if err != nil {
 		return Task{}, err
 	}
-	if err := e.Answer(ctx, step.question.ID, text); errors.Is(err, db.ErrAnswered) {
+	if err := e.Answer(ctx, asked[0].ID, text); errors.Is(err, db.ErrAnswered) {
 		return Task{}, fmt.Errorf("the question of task %d was answered by another program", id)
 	} else if err != nil {
 		return Task{}, err
