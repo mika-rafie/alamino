@@ -439,6 +439,9 @@ The role pipeline of phase 3 gives a task a card, which goes down the roles of a
 A task that has a card is shown with its line of steps: one step per role of its pack, then the pull request, then the approval, each done, current, waiting on you, failed or not reached.
 `alamino status` lists what waits on you across the projects first, such as a question a role asked, then the cards of each project with their steps, and the board has a lane for each role of the packs of its cards.
 `alamino task show` and the task panel of the app show the steps of the task's card.
+Once its pull request is open, the card is in review: it waits for your approval, and is listed with what waits on you, unless something alamino recorded holds Approve back, such as its own test run that did not pass, which the approval step then says.
+What only GitHub knows, such as the checks, is read by `alamino pr show` and `alamino pr approve`, and not on every look at the board.
+A task done by a merge says merged.
 
 ### Read your plans
 

@@ -20,6 +20,7 @@ The person approves it, the app merges the commit it showed and tested, and the 
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
 - `internal/cli/pr.go`: `alamino pr open|show|approve <task>`, which print what the core returns.
+- `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants
 
@@ -48,6 +49,9 @@ The person approves it, the app merges the commit it showed and tested, and the 
   It is the one cleanup for a card that ended in any way, so a dropped or closed card and a sweep call it too.
 - `cardRunning` and `roleRuns` are the two inputs the role runner fills: whether a role of the card runs now, and the agent, tokens and wall time of each role's runs.
   Until then a card never runs again and the text says each of those is not recorded.
+- The board is read on every change, so what it shows of a pull request comes from the records alone: the state, the number, a copied file that keeps the branch from being pushed (`NotOpened`), and the reasons Approve is disabled that the app recorded (a role has the card again, its own test run did not pass).
+  What only GitHub knows is read by `ShowPullRequest` and `ApprovePullRequest`, and an open pull request that nothing recorded holds back waits for the person's approval.
+  Regression: `TestTheLineOfACardShowsItsPullRequestFromTheRecordsAlone`, `TestTheApproveStepHoldsTheApproveControl`, `TestThePullRequestOfACardIsShownInTheStatus`.
 - Errors of `gh` and `git` are shown with home folders and credentials taken out.
   Regression: `TestAnErrorOfGitHubOrOfThePushNamesNoHomeAndNoCredentials`.
 - The person's checkout is never touched.
