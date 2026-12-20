@@ -276,6 +276,8 @@ func updateControl(f CardEndFacts) Control {
 		reason = fmt.Sprintf("The worktree of the card holds a change to %s that no role committed: send the card back, and a role commits or undoes it.", f.Changed)
 	case !f.FullyRun:
 		reason = "The card has not gone down its whole pack, and a clean merge would push a head no role audited."
+	case f.Copied != "":
+		reason = copiedReason(f.Copied)
 	case f.RecipeUnreadable != "":
 		reason = recipeUnreadable(f.RecipeUnreadable)
 	case !f.RecipeConfirmed:

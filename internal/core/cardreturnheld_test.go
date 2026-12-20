@@ -136,3 +136,50 @@ func TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason(t *testing.T) {
 		t.Errorf("the update did not leave the stray report as it was: %q, %v", got, err)
 	}
 }
+
+// The recipe came to copy a file the card's branch holds after its pull
+// request was opened. A merge of the default branch would push it, so the
+// update is refused before anything is merged or recorded, and the card is
+// left as it was.
+func TestAnUpdateThatWouldPushACopiedFileIsRefusedBeforeItIsRecorded(t *testing.T) {
+	asPerson(t)
+	en, task, head := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, _ := en.c.packs()
+	p, _ := library.Pack(card.Pack)
+	held := "notes/" + p.Entry().Name + ".txt"
+	r := checkable(printsEnv())
+	r.Copy = append(r.Copy, held)
+	set, err := en.c.SetRecipe(ctx, "shop", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	en.origin.Write("docs/later.md", "# Later\n")
+	en.origin.Commit("a change on main")
+
+	pr := en.pullRequest(task.ID)
+	if update, _ := pr.Status.Control(status.UpdateFromBase); update.Enabled || !strings.Contains(update.Reason, held) {
+		t.Errorf("Update from base is %+v, want it disabled for %s", update, held)
+	}
+	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	refusedFor(t, err, status.UpdateFromBase, held+", a file the recipe copies")
+	work, err := en.c.cardEnd(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if work.work.Head != head || len(work.work.Records.Returns) != 0 {
+		t.Errorf("the refused update moved the card to %s or recorded %+v", work.work.Head, work.work.Records.Returns)
+	}
+	if got := gittest.Run(t, en.c.home.CardDir(itoa(card.ID)), "rev-parse", "HEAD"); got != head {
+		t.Errorf("the worktree moved to %s", got)
+	}
+	if approve, _ := en.show(task.ID).Status.Control(status.Approve); !approve.Enabled {
+		t.Errorf("after the refused update Approve is %+v", approve)
+	}
+}

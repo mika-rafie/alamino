@@ -26,6 +26,7 @@ func TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt(t *testing.
 		{"an update runs", func(f *CardEndFacts) { f.Updating = true }, "being opened or brought up to date", "being opened or brought up to date"},
 		{"stopped short of the end of the pack", func(f *CardEndFacts) { f.FullyRun = false }, "", "has not gone down its whole pack"},
 		{"recipe not confirmed", func(f *CardEndFacts) { f.RecipeConfirmed = false }, "", "recipe of this project is not confirmed"},
+		{"a copied file on the branch", func(f *CardEndFacts) { f.Copied = "api/.env" }, "", "adds api/.env, a file the recipe copies"},
 		{"the recipe cannot be read", func(f *CardEndFacts) { f.RecipeConfirmed, f.RecipeUnreadable = false, "unexpected end of JSON input" }, "", "as it was stored cannot be read (unexpected end of JSON input)"},
 		{"a merge in progress in the worktree", func(f *CardEndFacts) { f.Merging = true }, "", "A merge is in progress in the worktree"},
 		{"a change no role committed", func(f *CardEndFacts) { f.Changed = "api/main.py" }, "", "holds a change to api/main.py that no role committed"},

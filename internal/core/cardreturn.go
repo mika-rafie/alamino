@@ -137,6 +137,16 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 	if done.Made, err = repo.CommitMerge(ctx, tree, head, merged, message); err != nil {
 		return Update{}, err
 	}
+	// The merge is pushed once it is tested, so it is refused as a branch
+	// that adds a copied file is, before it is recorded or the branch moves:
+	// a merge recorded and refused afterwards would leave a card whose pull
+	// request could neither be brought up to date nor approved.
+	if e.facts.Copied, err = copiedIn(ctx, repo, merged, done.Made, e.recipe.Recipe.Copy); err != nil {
+		return Update{}, err
+	}
+	if err := e.allows(status.UpdateFromBase); err != nil {
+		return Update{}, err
+	}
 	// The merge is recorded before the branch moves: a branch at a commit
 	// no role audited is never taken for a card that went down its pack.
 	if err := engine.Updated(ctx, card.ID, head, merged, done.Made); err != nil {
