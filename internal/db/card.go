@@ -119,6 +119,37 @@ type Question struct {
 	AnsweredAt time.Time
 }
 
+// The kinds of a return of a card.
+const (
+	// ReturnSendBack is a person sending the pull request of a card back to
+	// its pack, with a comment.
+	ReturnSendBack = "send-back"
+	// ReturnUpdate is the app bringing the default branch into a card's
+	// branch: Update from base.
+	ReturnUpdate = "update"
+)
+
+// Return is one row of the card_return table: the pull request of a card
+// sent back to its pack, or the default branch brought into it.
+type Return struct {
+	ID     int64
+	CardID int64
+	// Kind is ReturnSendBack or ReturnUpdate.
+	Kind string
+	// HandoffID is the handoff that gave the card back to a role, and 0 for
+	// an update whose merge was clean, which gave it to none.
+	HandoffID int64
+	// Comment is the person's comment of a send back.
+	Comment string
+	// Head is the commit the card's branch was at when it was asked.
+	Head string
+	// Merged is the commit of the default branch an update merged, and Made
+	// the merge commit the app made when the merge was clean.
+	Merged string
+	Made   string
+	At     time.Time
+}
+
 // CardRecords is everything recorded of a card, each list in the order it
 // was recorded.
 type CardRecords struct {
@@ -128,6 +159,18 @@ type CardRecords struct {
 	Items     []InboxItem
 	Audits    []Audit
 	Questions []Question
+	Returns   []Return
+}
+
+// ReturnOf returns the return a handoff delivered, and false for a handoff
+// that is no return.
+func (r CardRecords) ReturnOf(handoffID int64) (Return, bool) {
+	for _, ret := range r.Returns {
+		if ret.HandoffID != 0 && ret.HandoffID == handoffID {
+			return ret, true
+		}
+	}
+	return Return{}, false
 }
 
 // Handoff returns the handoff of that id among the records.
@@ -362,6 +405,11 @@ func loadCard(ctx context.Context, q querier, id int64) (CardRecords, error) {
 		 WHERE handoff.card_id = ? ORDER BY card_question.id`, id); err != nil {
 		return CardRecords{}, err
 	}
+	if r.Returns, err = readRows(ctx, q, scanReturn,
+		`SELECT id, card_id, kind, coalesce(handoff_id, 0), comment, head, merged, made, at
+		 FROM card_return WHERE card_id = ? ORDER BY id`, id); err != nil {
+		return CardRecords{}, err
+	}
 	return r, nil
 }
 
@@ -444,6 +492,17 @@ func scanQuestion(row scanner) (Question, error) {
 	return q, times(asked, &q.AskedAt, answered, &q.AnsweredAt)
 }
 
+func scanReturn(row scanner) (Return, error) {
+	var (
+		ret Return
+		at  string
+	)
+	if err := row.Scan(&ret.ID, &ret.CardID, &ret.Kind, &ret.HandoffID, &ret.Comment, &ret.Head, &ret.Merged, &ret.Made, &at); err != nil {
+		return Return{}, fmt.Errorf("read a return of a card: %w", err)
+	}
+	return ret, times(at, &ret.At)
+}
+
 // CardChange writes the records of one card, inside the transaction of
 // ChangeCard.
 type CardChange struct {
@@ -493,6 +552,41 @@ func (c *CardChange) Send(h NewHandoff, at time.Time) (int64, error) {
 			id, item.Role, done, done); err != nil {
 			return 0, fmt.Errorf("deliver a handoff to %s: %w", item.Role, err)
 		}
+	}
+	return id, nil
+}
+
+// NewReturn is a return of a card to store. To is the role the return gives
+// the card back to, and empty for an update whose merge was clean, which
+// names the merge commit in Made.
+type NewReturn struct {
+	Kind    string
+	To      string
+	Comment string
+	Head    string
+	Merged  string
+	Made    string
+}
+
+// Return stores a return of the card, with the handoff that gives the card
+// back to a role when it names one, and returns the id of the return. That
+// handoff is of type task, from no role, at the priority of the task the
+// card started with.
+func (c *CardChange) Return(n NewReturn, at time.Time) (int64, error) {
+	var handoff any
+	if n.To != "" {
+		id, err := c.Send(NewHandoff{Type: HandoffTask, Recipients: []string{n.To}, Priority: 50, Items: []NewItem{{Role: n.To}}}, at)
+		if err != nil {
+			return 0, err
+		}
+		handoff = id
+	}
+	var id int64
+	if err := c.tx.QueryRowContext(c.ctx,
+		`INSERT INTO card_return (card_id, kind, handoff_id, comment, head, merged, made, at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		c.cardID, n.Kind, handoff, n.Comment, n.Head, n.Merged, n.Made, timeText(at)).Scan(&id); err != nil {
+		return 0, fmt.Errorf("store a return of the card: %w", err)
 	}
 	return id, nil
 }
