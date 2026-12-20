@@ -354,6 +354,14 @@ func Of(f Facts) Status {
 // Each reads only the facts of the card.
 var closingHolds = []func(CardFacts) string{
 	func(c CardFacts) string {
+		// The other facts are then not known: a turn can be running and its
+		// pull request open.
+		if c.Unreadable == "" {
+			return ""
+		}
+		return "What is recorded of the card of this task cannot be read, so whether a turn of it runs or its pull request is open is not known: " + c.Unreadable
+	},
+	func(c CardFacts) string {
 		if c.Run.Running == NotRunning {
 			return ""
 		}

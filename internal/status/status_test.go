@@ -473,6 +473,9 @@ func TestARoleResumedAsOftenAsTheBoundAllowsFailed(t *testing.T) {
 func TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge(t *testing.T) {
 	const running, byMerge = "A turn of this task is running", "A started task is done when its pull request is merged"
 	const queued = "A turn of this task waits for a slot"
+	const unreadable = "What is recorded of the card of this task cannot be read"
+	broken := working
+	broken.Unreadable = "read the handoffs of card 1: disk I/O error"
 	for name, tc := range map[string]struct {
 		card       CardFacts
 		done, drop string
@@ -484,6 +487,8 @@ func TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge(t *testing.T
 		"running":   {withRun(working, RunFacts{Running: RunningHere}), running, running},
 		"elsewhere": {rerunning, running, running},
 		"queued":    {withRun(working, RunFacts{Queued: "2 turns are running, and 2 run at a time."}), queued, queued},
+		// Whether a turn runs or its pull request is open is not known.
+		"unreadable": {broken, unreadable, unreadable},
 		// A turn left going on by a program that stopped runs nowhere, and
 		// the drop ends it.
 		"left by a stopped program": {withRun(working, RunFacts{}), byMerge, ""},
