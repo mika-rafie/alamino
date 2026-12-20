@@ -503,3 +503,39 @@ func TestAPullRequestClosedOnGitHubSaysWhyItsCardWaitsWhileATurnRunsElsewhere(t 
 		t.Errorf("the worktree of the card is gone: %v", err)
 	}
 }
+
+// A card that ends, by a drop or by a look at GitHub in this program or the
+// other, between the read of the list of the cards and the read of the card
+// is passed over by the run, and no problem is told of it.
+func TestACardThatEndsWhileTheRunReadsItIsPassedOverQuietly(t *testing.T) {
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.prepared("Keep the total")
+	ended := false
+	en.c.reading = func(read db.Card) {
+		if read.ID != card.ID || ended {
+			return
+		}
+		ended = true
+		if _, err := en.c.DropTask(ctx, task.ID); err != nil {
+			t.Fatalf("DropTask: %v", err)
+		}
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problems []string
+	err = en.c.RunCards(ctx, CardOptions{
+		Program: program, UntilIdle: true,
+		Problem: func(card int64, err error) { problems = append(problems, err.Error()) },
+	})
+	if err != nil {
+		t.Fatalf("RunCards: %v", err)
+	}
+	if !ended {
+		t.Fatal("the run did not read the card")
+	}
+	if len(problems) != 0 {
+		t.Errorf("a card that ended normally was told as a problem: %q", problems)
+	}
+}

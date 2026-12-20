@@ -285,9 +285,12 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 			if r.isBusy(card.ID) {
 				continue
 			}
+			if c.reading != nil {
+				c.reading(card)
+			}
 			read, step, err := c.nextStep(ctx, r.engine, card)
 			if err != nil {
-				r.tell(ctx, card.ID, err)
+				r.tellUnlessEnded(ctx, c, card, err)
 				continue
 			}
 			// A turn the status says failed waits for Retry.
@@ -306,7 +309,7 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 				} else {
 					err = c.runTurn(ctx, r, read, step)
 				}
-				r.tell(ctx, card.ID, err)
+				r.tellUnlessEnded(ctx, c, card, err)
 			}()
 		}
 		if c.scanned != nil {
@@ -382,6 +385,20 @@ func (r *cardRunner) setBusy(cardID int64, busy bool) {
 // ended fails with words of its own, and nothing of it is told.
 func (r *cardRunner) tell(ctx context.Context, cardID int64, err error) {
 	r.tellOnce(ctx, r.problems, cardID, err)
+}
+
+// tellUnlessEnded is tell for what went wrong with a card the run read
+// from the list of the cards, unless its task was closed meanwhile: a card
+// ends by a drop, or by a look at GitHub in this program or the other, and
+// its branch can be gone before the run reads it. A card that ended is
+// passed over quietly, and leaves the list at the next read.
+func (r *cardRunner) tellUnlessEnded(ctx context.Context, c *Core, card db.Card, err error) {
+	if err != nil {
+		if task, taskErr := c.db.Task(ctx, card.TaskID); taskErr == nil && task.ClosedAs != "" {
+			err = nil
+		}
+	}
+	r.tell(ctx, card.ID, err)
 }
 
 // tellOnce is tell, with the last problem of each card kept in told.
