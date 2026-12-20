@@ -431,3 +431,75 @@ func TestTheProgramThatRunsTheCardsEndsWhatGitHubEndedAndSweepsWhatAKillLeft(t *
 	}
 	sameSnapshot(t, "the checkout", before, snapshot(t, en.checkout.Dir))
 }
+
+// goingTurn records a turn of the last item of a card as going on, as a
+// program that ran it and was killed leaves it.
+func (en *ending) goingTurn(card db.Card) int64 {
+	en.t.Helper()
+	records, err := en.c.db.CardRecords(ctx, card.ID)
+	if err != nil || len(records.Items) == 0 {
+		en.t.Fatalf("the items of card %d: %+v, %v", card.ID, records.Items, err)
+	}
+	item := records.Items[len(records.Items)-1]
+	turn, err := en.c.db.AddRoleTurn(ctx, db.NewRoleTurn{
+		CardID: card.ID, Role: item.Role, ItemID: item.ID, Step: "work",
+		Agent: "claude", Run: "card-" + itoa(card.ID), QueuedAt: en.c.now(),
+	})
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	return turn
+}
+
+func TestAPullRequestClosedOnGitHubEndsTheTurnAKilledProgramLeftAndTheCard(t *testing.T) {
+	en, task, head := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := en.goingTurn(card)
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	shown := en.show(task.ID)
+	if shown.Unfinished != "" {
+		t.Errorf("with no program running the cards, the end was left: %s", shown.Unfinished)
+	}
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDropped) {
+		t.Fatalf("the task is closed as %q, want dropped", row.ClosedAs)
+	}
+	turns, err := en.c.db.RoleTurns(ctx, card.ID)
+	if err != nil || turns[len(turns)-1].ID != turn || turns[len(turns)-1].Kind != string(roleturn.Stopped) {
+		t.Errorf("the turn left going on is %+v, %v, want it stopped", turns, err)
+	}
+	en.assertEnded(card, head)
+}
+
+func TestAPullRequestClosedOnGitHubSaysWhyItsCardWaitsWhileATurnRunsElsewhere(t *testing.T) {
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.goingTurn(card)
+	// Another program runs the cards, and the turn.
+	if err := os.MkdirAll(en.c.home.Root(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{en.c.home.EngineLock(), en.c.home.EngineRunning()} {
+		lock, held, err := filelock.TryLock(name)
+		if err != nil || !held {
+			t.Fatalf("the lock %s: %v, %v", name, held, err)
+		}
+		defer lock.Unlock()
+	}
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	shown := en.show(task.ID)
+	if shown.Status.State != status.PullRequestClosed || !strings.Contains(shown.Unfinished, "a turn of its card runs") {
+		t.Errorf("the pull request closed while a turn runs elsewhere is %s, unfinished %q", shown.Status.State, shown.Unfinished)
+	}
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != "" {
+		t.Errorf("the task was closed as %q while a turn of its card runs", row.ClosedAs)
+	}
+	if _, err := os.Stat(en.c.home.CardDir(itoa(card.ID))); err != nil {
+		t.Errorf("the worktree of the card is gone: %v", err)
+	}
+}

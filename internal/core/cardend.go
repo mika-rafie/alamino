@@ -145,15 +145,24 @@ func (c *Core) goingOn(ctx context.Context, cardID int64) (bool, error) {
 	return slices.ContainsFunc(turns, db.RoleTurn.Going) || setup != nil && setup.Going(), nil
 }
 
+// endWaits is why the end of a card whose pull request GitHub says ended
+// waits: a turn or the preparation of the card goes on in the program that
+// runs the cards.
+type endWaits struct{ reason string }
+
+func (e *endWaits) Error() string { return e.reason }
+
 // finishEnd is what follows when GitHub says the pull request of a card
 // ended: a merge closes its task as done, and a closing without one as
 // dropped, and the card is cleaned up. Both can be done again. With wait it
 // waits for another program that ends the card or opens its pull request;
 // without, it leaves the card to that program.
 //
-// While a role has the card again, as it can once the person sent it back,
-// the task stays open and nothing is removed: the next look at the pull
-// request ends it, once the turn ended.
+// A turn or a preparation that a program which stopped left going on is
+// ended first, as a drop ends it (endLeftGoing). While one goes on in the
+// program that runs the cards, the task stays open, nothing is removed, and
+// the error is an *endWaits that says why: the next look at the pull
+// request ends the card, once the turn ended.
 func (c *Core) finishEnd(ctx context.Context, e cardEnd, wait bool) (err error) {
 	closing := status.ClosedDropped
 	switch {
@@ -169,9 +178,21 @@ func (c *Core) finishEnd(ctx context.Context, e cardEnd, wait bool) (err error) 
 		return err
 	}
 	defer func() { err = errors.Join(err, unlock()) }()
-	switch err := c.db.CloseTask(ctx, e.task.ID, string(closing), c.now()); {
+	release, err := c.endLeftGoing(ctx, *e.card)
+	if err != nil {
+		return err
+	}
+	closed := c.db.CloseTask(ctx, e.task.ID, string(closing), c.now())
+	if err := release(); err != nil {
+		return errors.Join(closed, err)
+	}
+	switch err := closed; {
 	case errors.Is(err, db.ErrCardRunning):
-		return nil
+		how := "closed"
+		if closing == status.ClosedDone {
+			how = "merged"
+		}
+		return &endWaits{fmt.Sprintf("Pull request #%d was %s on GitHub, and task %d stays open while a turn of its card runs in the program that runs the cards: the card ends at the next look at the pull request once the turn ended.", e.pr.Number, how, e.task.ID)}
 	case errors.Is(err, db.ErrNotOpen):
 		// Closed already, by an end of the card that was cut short or by
 		// the other program: what the card left goes all the same.

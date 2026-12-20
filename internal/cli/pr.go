@@ -99,8 +99,10 @@ func newPRShow() *cobra.Command {
 		Short: "Show the pull request of a card as GitHub has it now",
 		Long: "Asks GitHub how the pull request of a card stands now: its title and head, whether it\n" +
 			"can be merged, the checks on its head, and once it is merged, the workflow runs of the\n" +
-			"merge commit. A merge or a closing GitHub reports is recorded, and a merged card is\n" +
-			"cleaned up and its task closed as done. Everything else is only read.",
+			"merge commit. A merge or a closing GitHub reports is recorded, and the card ends: it is\n" +
+			"cleaned up and its task closed, as done for a merge and as dropped for a closing. While\n" +
+			"a turn of the card runs, the card ends at a later look, and the command says so.\n" +
+			"Everything else is only read.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])
@@ -112,10 +114,14 @@ func newPRShow() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				out := cmd.OutOrStdout()
 				if asJSON {
-					return printJSON(cmd.OutOrStdout(), shown)
+					return printJSON(out, shown)
 				}
-				return printPullRequest(cmd.OutOrStdout(), shown)
+				if shown.Unfinished != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(shown.Unfinished))
+				}
+				return printPullRequest(out, shown)
 			})
 		},
 	}

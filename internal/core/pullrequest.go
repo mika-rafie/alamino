@@ -67,7 +67,9 @@ type PullRequest struct {
 	// Unfinished says what was left undone after a merge that worked, and
 	// why, and is empty when nothing was: the card's cleanup, the closing
 	// of its task or the look at GitHub that follows. The next
-	// ShowPullRequest finishes it.
+	// ShowPullRequest finishes it. ShowPullRequest says here why the end
+	// of a card whose pull request was merged or closed on GitHub waits: a
+	// turn of the card runs in the program that runs the cards.
 	Unfinished string `json:"unfinished"`
 }
 
@@ -459,7 +461,8 @@ func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, 
 	if err := c.recordEnd(ctx, &e, read); err != nil {
 		return PullRequest{}, err
 	}
-	if err := c.finishEnd(ctx, e, true); err != nil {
+	var waits *endWaits
+	if err := c.finishEnd(ctx, e, true); err != nil && !errors.As(err, &waits) {
 		return PullRequest{}, err
 	}
 	if e.pr.Merged() {
@@ -469,7 +472,11 @@ func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, 
 		}
 		gh.Runs = runsView(runs)
 	}
-	return c.pullRequestView(e, gh)
+	view, err := c.pullRequestView(e, gh)
+	if waits != nil {
+		view.Unfinished = waits.reason
+	}
+	return view, err
 }
 
 // ask reads the pull request of a card on GitHub, and the checks on its
