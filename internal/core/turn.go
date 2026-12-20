@@ -143,10 +143,16 @@ func (c *Core) promptOf(ctx context.Context, p *pack.Pack, read cardRead, step c
 	if err != nil {
 		return "", nil, err
 	}
+	// An item that gives the card back after its pull request was opened
+	// says so, with the person's comment of a send back.
+	var returned *roleprompt.Return
+	if ret := received.Items[0].Return; ret != nil {
+		returned = &roleprompt.Return{Comment: ret.Comment, Merged: ret.Merged}
+	}
 	whole := func(again bool, asked *roleprompt.Clarification) (string, error) {
 		return roleprompt.Assemble(roleprompt.Run{
-			Pack: p, Role: step.role, Project: article, Base: read.card.BaseCommit, Item: received.Text(),
-			Again: again, Asked: asked,
+			Pack: p, Role: step.role, Project: article, Base: read.facts.Base(), Item: received.Text(),
+			Again: again, Asked: asked, Return: returned,
 		})
 	}
 	switch step.step {
