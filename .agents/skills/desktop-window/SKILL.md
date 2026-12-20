@@ -97,6 +97,24 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - `frontend/src/security.ts` keeps the window on the app: a click on an `https` link goes to `core.openExternal`, any other navigation is prevented, and dropped files are refused.
   ESLint forbids `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML` and `insertAdjacentHTML`, because text from outside is shown as text.
 
+## Markdown from outside
+
+- `Markdown` in `frontend/src/Markdown.tsx` draws a Markdown text from outside, such as the text of a pull request, as React elements: `<Markdown text={body} headingLevel={3} />`, where `headingLevel` is the element a heading of the first level becomes.
+  No screen uses it yet.
+- The text is read by a parser of the app's own, `frontend/src/markdownTree.ts` (blocks) and `frontend/src/markdownInline.ts` (marks in a line), as CommonMark 0.31.2 and GitHub's tables, task lists, struck text and bare `https` addresses.
+  It has no runtime dependency, its tree has no node that holds markup, and every step is bounded: quotes, lists and inline marks nest at most 16 deep, a table has at most 64 columns, a short row is not filled cell by cell, and a run of openers with no end is read once.
+- `frontend/src/markdownTree.test.ts` holds the reading to every example of the specification, through the dev-only package `commonmark-spec` and the HTML writer of `frontend/src/test/markdownHtml.ts`, which only the tests use.
+  The examples it does not draw as the specification does are listed there with their reason (reference links, named references other than those of XML and `&nbsp;`, e-mail autolinks, bare addresses), and the list must stay exact.
+  The same file reads a megabyte of each hostile shape within a bound.
+- Raw HTML is found where the specification finds it and drawn as the text it is, muted in a dashed frame, never dropped: a comment can hide words from a reader on GitHub, and here nothing is hidden.
+  An image is never loaded: its description is drawn, and opens the image in the system browser when its address may be opened.
+- A link opens only an address `openable` accepts, which is what `OpenExternal` opens: `https://` written in full, with a host, without a login or a control character, within 2048 characters.
+  It is drawn with no `href`, with the host the browser would go to beside its text (the punycode one for a name in another script) and its whole address as its title, and a click or Enter calls `core.openExternal` from `useCore`.
+  Any other address is drawn as the link's text followed by the address as text.
+- Every text goes through `written` in `frontend/src/written.ts`, which writes a control character or a direction override out as the command does (`\x1b`, `\u202e`).
+- `frontend/src/Markdown.test.tsx` draws each construct, the golden bodies of `internal/result/testdata`, and hostile texts (`frontend/src/test/hostileMarkdown.ts`), whose elements and attributes it holds to the allow list of `frontend/src/test/markdownAllowed.ts`.
+  A change that draws a new element or attribute changes that list on purpose.
+
 ## The window check
 
 - `go run ./build windowcheck` builds the real interface, plants one inline script in its `index.html`, opens the real window and runs `cmd/windowcheck/probe.js` in the page.
@@ -119,7 +137,13 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   Windows and Linux are only ever seen through CI, so that print is all there is to read a failure from.
 - macOS does not run the page of a window while the screen is locked, so the check times out there.
   It is not a failure of the window.
-- A new kind of content in the window, such as rendered Markdown or an image from a pull request, gets a new check in the probe in the same change.
+- A new kind of content in the window, such as an image from a pull request, gets a new check in the probe in the same change.
+- Markdown has its checks there, though no screen draws it yet.
+  The step builds `frontend/src/test/windowcheck.tsx` with `vite build --mode windowcheck` into `bin/windowcheck-page`, which never ships, and runs both builds with `-page` naming it.
+  The program serves that folder beside the real page at `/windowcheck/`, and the probe imports it and draws `hostileMarkdown` with the real component under the real policy, before anything else it tries, so every violation until it ends is one the text caused.
+  The text must draw only the allowed elements, run and load nothing, raise no violation, show its markup as text, and ask to open exactly `openableAddresses` when every link is pressed.
+  Those checks rest on the component and not on the policy, so they must pass in both builds.
+  The probe then puts the same text in the page as markup, which only the policy stops: that check is marked `needsPolicy`, and its failure without the policy shows the readings can see what they look for on that webview.
 
 ## The sandbox on Linux
 
