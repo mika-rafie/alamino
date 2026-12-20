@@ -172,8 +172,8 @@ const StartWithoutRecipe = "A project without a confirmed recipe cannot be measu
 // A task starts once, with a pack this program carries, in a project whose
 // structure was read, whose default branch is known and whose recipe a
 // person confirmed, since the worktree of its card is made ready with the
-// recipe's commands. A started task cannot be closed yet: its worktree and
-// the turns of its roles would be left with no owner.
+// recipe's commands. A started task is closed only when nothing of its card
+// holds it open (closeBlocked).
 func openControls(f Facts) []Control {
 	list := controls("")
 	disable := func(action Action, reason string) {
@@ -194,9 +194,10 @@ func openControls(f Facts) []Control {
 		case card.Run.Running != NotRunning:
 			disable(Retry, "A turn of this task is running.")
 		}
-		const owned = "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
-		disable(MarkDone, owned)
-		disable(Drop, owned)
+		if why := card.closeBlocked(); why != "" {
+			disable(MarkDone, why)
+			disable(Drop, why)
+		}
 		return list
 	}
 	disable(Answer, "This task was not started, so no role asked anything.")
@@ -212,6 +213,37 @@ func openControls(f Facts) []Control {
 		disable(Start, fmt.Sprintf("This program does not carry the pack %q.", s.Pack))
 	}
 	return list
+}
+
+// closeRules are why a task with a card cannot be closed, in the order the
+// first that holds is given. Each reads only the facts of the card. They are
+// one rule: a task with a card cannot be closed until the cleanup of a
+// dropped card exists, and each entry says what closing would leave behind.
+var closeRules = []struct {
+	holds  func(CardFacts) bool
+	reason string
+}{
+	{
+		holds:  func(c CardFacts) bool { return c.Run.Running != NotRunning },
+		reason: "A turn of this task is running, and closing the task would leave the turn with no card.",
+	},
+	{
+		// Every card owns its worktree and the turns of its roles until
+		// the cleanup of a card exists.
+		holds:  func(CardFacts) bool { return true },
+		reason: "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner.",
+	},
+}
+
+// closeBlocked is why the task of a card cannot be closed, the first of
+// closeRules that holds, and empty when none does.
+func (c CardFacts) closeBlocked() string {
+	for _, rule := range closeRules {
+		if rule.holds(c) {
+			return rule.reason
+		}
+	}
+	return ""
 }
 
 // closed is the status of a task nothing more can be done with.

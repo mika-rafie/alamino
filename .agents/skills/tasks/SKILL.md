@@ -39,7 +39,8 @@ It is open until a person closes it, as done or as dropped.
 ## Invariants
 
 - A task is started once, only when its project was surveyed, its default branch is known, its recipe is confirmed and the program carries the pack asked for (`StartFacts`).
-  A started task cannot be closed yet, since its worktree and the turns of its roles would be left with no owner.
+  A task with a card cannot be closed until the cleanup of a card exists: `closeRules` in `internal/status/status.go` is the one ordered list of why, read from the card's facts, and the first that holds is the reason of Done and Drop (a turn running, then the worktree and turns every card owns).
+  A new reason, such as an open pull request, is an entry of that list, never a check elsewhere.
   Answer is enabled only while a role waits for an answer, and Retry only while a step failed.
   Regression: `TestATaskStartsOnceWithWhatAStartNeeds`, `TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt`, `TestAStartedTaskCannotBeClosed`.
 - A status is never stored.

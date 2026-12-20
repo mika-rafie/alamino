@@ -433,13 +433,24 @@ func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
 	}
 }
 
-// Closing a started task would leave its worktree and its turns with no
-// owner, until the cleanup of a card comes.
+// A task with a card cannot be closed until the cleanup of a card comes. Of
+// the reasons, the first that holds is given: a turn that runs, then the
+// worktree and the turns every card owns.
 func TestAStartedTaskCannotBeClosed(t *testing.T) {
-	for _, card := range []CardFacts{working, failed, asking} {
+	for name, tc := range map[string]struct {
+		card CardFacts
+		want string
+	}{
+		"waiting":   {working, "no owner"},
+		"failed":    {failed, "no owner"},
+		"asking":    {asking, "no owner"},
+		"unready":   {unready, "no owner"},
+		"running":   {withRun(working, RunFacts{Running: RunningHere}), "A turn of this task is running"},
+		"elsewhere": {rerunning, "A turn of this task is running"},
+	} {
 		for _, action := range []Action{MarkDone, Drop} {
-			if c, _ := Of(Facts{Card: &card}).Control(action); c.Enabled || !strings.Contains(c.Reason, "no owner") {
-				t.Errorf("%+v: %s is %+v, want it refused", card, action, c)
+			if c, _ := Of(Facts{Card: &tc.card}).Control(action); c.Enabled || !strings.Contains(c.Reason, tc.want) {
+				t.Errorf("%s: %s is %+v, want it refused with %q", name, action, c, tc.want)
 			}
 		}
 	}
