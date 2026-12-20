@@ -27,17 +27,26 @@ func newTask() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	task.AddCommand(newTaskAdd(), newTaskList(), newTaskShow(),
+	task.AddCommand(newTaskAdd(), newTaskList(), newTaskShow(), newTaskStart(),
 		newTaskClose("done", "Close a task as done", "done", (*core.Core).MarkTaskDone),
 		newTaskClose("drop", "Close a task that will not be done", "dropped", (*core.Core).DropTask))
 	return task
 }
 
+// taskCommand is the command that does an action on a task: the words typed
+// after alamino, then the number of the task, then what follows it.
+type taskCommand struct {
+	path, rest string
+}
+
 // taskCommands is the command that does each action on a task. An action
 // with no command here is done in the app.
-var taskCommands = map[status.Action]string{
-	status.MarkDone: "done",
-	status.Drop:     "drop",
+var taskCommands = map[status.Action]taskCommand{
+	status.Start:    {path: "task start"},
+	status.Answer:   {path: "card answer", rest: ` "<answer>"`},
+	status.Retry:    {path: "card retry"},
+	status.MarkDone: {path: "task done"},
+	status.Drop:     {path: "task drop"},
 }
 
 // maxBodyRead bounds what --body - reads from standard input. The core
@@ -228,6 +237,46 @@ func newTaskShow() *cobra.Command {
 	return show
 }
 
+func newTaskStart() *cobra.Command {
+	var (
+		packName string
+		asJSON   bool
+	)
+	start := &cobra.Command{
+		Use:   "start <number>",
+		Short: "Start a card of a task, to run the roles of a pack on it",
+		Long: "Starts a card of a task: a branch and a worktree in alamino's own clone of the project,\n" +
+			"which the roles of a pack work in one after the other. The project needs a confirmed\n" +
+			"recipe, which makes the worktree ready.\n\n" +
+			"The roles run while the app is open, or while alamino card run runs in a terminal.",
+		Example: "  alamino task start 12\n" +
+			"  alamino task start 12 --pack four-pack",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				task, err := c.StartTask(ctx, id, packName)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, task)
+				}
+				fmt.Fprintf(out, "Started task %d of %s with the %s pack: %s\n", task.ID, printable(task.Project), printable(task.Card.Pack), printable(task.Title))
+				_, err = fmt.Fprintln(out, runnerHint(task.Card.Runner))
+				return err
+			})
+		},
+	}
+	start.Flags().StringVar(&packName, "pack", core.DefaultPack, "the pack whose roles run on the task")
+	start.Flags().BoolVar(&asJSON, "json", false, "print the started task as JSON")
+	return start
+}
+
 // newTaskClose makes a command that closes a task. became is what the task
 // is afterwards, as the command says it.
 func newTaskClose(name, short, became string, act func(*core.Core, context.Context, int64) (core.Task, error)) *cobra.Command {
@@ -269,6 +318,9 @@ func printTask(out io.Writer, task core.Task) error {
 	fmt.Fprintf(table, "  added\t%s\n", moment(&task.CreatedAt))
 	fmt.Fprintf(table, "  closed\t%s\n", moment(task.ClosedAt))
 	fmt.Fprintf(table, "  from\t%s\n", origin(task.From))
+	if task.Card != nil {
+		printCard(table, task.ID, *task.Card)
+	}
 	if err := table.Flush(); err != nil {
 		return err
 	}
@@ -289,18 +341,18 @@ func printTask(out io.Writer, task core.Task) error {
 // commandFor is what a person types to do an action on a task.
 func commandFor(action status.Action, id int64) string {
 	if command, has := taskCommands[action]; has {
-		return fmt.Sprintf("alamino task %s %d", command, id)
+		return fmt.Sprintf("alamino %s %d%s", command.path, id, command.rest)
 	}
 	return "in the app"
 }
 
 // enabledNames is the actions a person can do on a task now, as the words
-// typed after alamino task, or a dash when there is none.
+// typed after alamino, with task left out, or a dash when there is none.
 func enabledNames(s status.Status) string {
 	var names []string
 	for _, control := range s.Enabled() {
 		if command, has := taskCommands[control.Action]; has {
-			names = append(names, command)
+			names = append(names, strings.TrimPrefix(command.path, "task "))
 		} else {
 			names = append(names, printable(control.Label)+" (in the app)")
 		}

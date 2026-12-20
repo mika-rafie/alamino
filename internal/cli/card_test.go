@@ -1,0 +1,204 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/standin"
+)
+
+// The fake agent, built once as claude for the tests that run cards, and
+// removed when the tests end. It is built in the environment the tests
+// started in, since a test gives HOME a folder of its own.
+var (
+	startEnv   = os.Environ()
+	agentsOnce sync.Once
+	agentsDir  string
+	agentsErr  error
+)
+
+func removeAgents() {
+	if agentsDir != "" {
+		os.RemoveAll(agentsDir)
+	}
+}
+
+// fakeClaude puts cmd/fakeagent first on the PATH as claude, doing what a
+// scenario says.
+func fakeClaude(t *testing.T, scenario string) {
+	t.Helper()
+	agentsOnce.Do(func() {
+		if agentsDir, agentsErr = os.MkdirTemp("", "alamino-cli-agents-"); agentsErr != nil {
+			return
+		}
+		fake := filepath.Join(agentsDir, "fakeagent"+exeSuffix())
+		cmd := exec.Command("go", "build", "-o", fake, "github.com/mika-rafie/alamino/cmd/fakeagent")
+		cmd.Env = append(startEnv, "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			agentsErr = fmt.Errorf("build the fake agent: %v\n%s", err, out)
+			return
+		}
+		agentsErr = standin.Copy(fake, filepath.Join(agentsDir, "claude"+exeSuffix()))
+	})
+	if agentsErr != nil {
+		t.Fatal(agentsErr)
+	}
+	t.Setenv("PATH", agentsDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	file := filepath.Join(t.TempDir(), "scenario.yaml")
+	if err := os.WriteFile(file, []byte(scenario), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKEAGENT_SCENARIO", file)
+	t.Setenv("FAKEAGENT_LOG", filepath.Join(t.TempDir(), "calls.jsonl"))
+	// The helper commands of a role call this test binary as the command.
+	t.Setenv(asProgram, "1")
+}
+
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+// roleHandsOff is what a role does with the fake agent: it commits a change,
+// hands it off and passes the audit gate on its next call.
+func roleHandsOff(role, to string) string {
+	draft := "tmp/" + role + ".md"
+	return fmt.Sprintf(`  - env: {SWARMFORGE_ROLE: %[1]s}
+    missing: [%[3]s]
+    edits:
+      - {path: feature.txt, new: "changed by %[1]s\n"}
+      - {path: %[3]s, new: "type: git_handoff\nto: %[2]s\n\nThe work of %[1]s.\n"}
+    git:
+      - [add, feature.txt]
+      - [-c, user.name=Role, -c, user.email=role@example.invalid, commit, -q, -m, "change by %[1]s"]
+    run:
+      - [ready_for_next.sh]
+      - [swarm_handoff.sh, %[3]s]
+  - env: {SWARMFORGE_ROLE: %[1]s}
+    exists: [%[3]s]
+    run:
+      - [swarm_handoff.sh, %[3]s]
+`, role, to, draft)
+}
+
+// confirmedShop registers the shop with a recipe that installs one thing in
+// api, and confirms it.
+func confirmedShop(t *testing.T) {
+	t.Helper()
+	registered(t)
+	set := ok(t, "recipe", "set", "--project", "shop", "--folder", "api", "--install", "echo installed> made.txt", "--drop-folder", "web")
+	if strings.Count(set, "  install  ") != 1 {
+		t.Fatalf("the recipe installs more than the one thing:\n%s", set)
+	}
+	found := fingerprint.FindStringSubmatch(ok(t, "recipe", "confirm", "--project", "shop"))
+	if found == nil {
+		t.Fatal("recipe confirm printed no fingerprint")
+	}
+	ok(t, "recipe", "confirm", "--project", "shop", found[1])
+}
+
+func TestATaskIsStartedAndItsCardRunDownThePack(t *testing.T) {
+	confirmedShop(t)
+	fakeClaude(t, "actions:\n"+roleHandsOff("coder", "cleaner")+roleHandsOff("cleaner", "coder"))
+	ok(t, "task", "add", "--project", "shop", "Show the total")
+	if got := refused(t, "card", "turns", "1"); got != "alamino: task 1 was not started, so no role ran for it\n" {
+		t.Errorf("the turns of a task not started: %q", got)
+	}
+
+	same(t, "task start", ok(t, "task", "start", "1"),
+		"Started task 1 of shop with the two-pack pack: Show the total\n"+
+			"Its roles run while the app is open, or while alamino card run runs.\n")
+	if got := refused(t, "task", "start", "1"); got != "alamino: Start is not possible for task 1. This task was started with the two-pack pack.\n" {
+		t.Errorf("starting a task again: %q", got)
+	}
+	if got := refused(t, "task", "done", "1"); !strings.Contains(got, "A started task cannot be closed yet") {
+		t.Errorf("closing a started task: %q", got)
+	}
+	shown := squeezed(ok(t, "task", "show", "1"))
+	for _, line := range []string{
+		" where the worktree is made ready next\n",
+		" roles run nowhere: open the app, or run alamino card run\n",
+		" Retry No step of this task failed.\n",
+	} {
+		if !strings.Contains(shown, line) {
+			t.Errorf("task show of a started task lacks %q:\n%s", line, shown)
+		}
+	}
+
+	same(t, "card run", squeezed(ok(t, "card", "run")),
+		"ID PROJECT CARD TASK\n1 shop went down the whole two-pack pack Show the total\n")
+	if shown := squeezed(ok(t, "task", "show", "1")); !strings.Contains(shown, " preparation passed, ") {
+		t.Errorf("task show after the run:\n%s", shown)
+	}
+	turns := squeezed(ok(t, "card", "turns", "1"))
+	for _, want := range []string{"1 coder work claude ended", "2 coder audit claude ended", "3 cleaner work claude ended", "4 cleaner audit claude ended", "By role, in the order of the two-pack pack"} {
+		if !strings.Contains(turns, want) {
+			t.Errorf("card turns lacks %q:\n%s", want, turns)
+		}
+	}
+	var listed core.CardTurns
+	if err := json.Unmarshal([]byte(ok(t, "card", "turns", "1", "--json")), &listed); err != nil || len(listed.Turns) != 4 || len(listed.Roles) != 2 {
+		t.Errorf("card turns --json: %+v (err %v)", listed, err)
+	}
+	if got := refused(t, "card", "retry", "1"); got != "alamino: Retry is not possible for task 1. No step of this task failed.\n" {
+		t.Errorf("retrying a card nothing failed on: %q", got)
+	}
+	if got := refused(t, "card", "answer", "1", "Yes."); got != "alamino: Answer is not possible for task 1. No role of this task waits for an answer.\n" {
+		t.Errorf("answering a card no role asks on: %q", got)
+	}
+}
+
+// What a role asks is text from outside, and the command prints it as text.
+func TestTheQuestionOfARoleIsPrintedAsTextAndAnswered(t *testing.T) {
+	confirmedShop(t)
+	question := "How many? \x1b[2J\x1b]0;title\x07"
+	fakeClaude(t, fmt.Sprintf(`actions:
+  - env: {SWARMFORGE_ROLE: coder}
+    missing: [tmp/asked]
+    edits:
+      - {path: tmp/question.txt, new: %q}
+      - {path: tmp/asked, new: "yes\n"}
+    run:
+      - [pack_dashboard_request.sh, clarify, tmp/question.txt]
+`, question)+roleHandsOff("coder", "cleaner")+roleHandsOff("cleaner", "coder"))
+	ok(t, "task", "add", "--project", "shop", "Count")
+	ok(t, "task", "start", "1")
+	same(t, "card run", squeezed(ok(t, "card", "run")),
+		"ID PROJECT CARD TASK\n1 shop the coder role asks a question: alamino task show 1 Count\n")
+	shown := squeezed(ok(t, "task", "show", "1"))
+	if !strings.Contains(shown, ` question How many? \x1b[2J\x1b]0;title\a`) || !strings.Contains(shown, ` Answer alamino card answer 1 "<answer>"`) {
+		t.Errorf("task show of a card that asks:\n%s", shown)
+	}
+	same(t, "card answer", ok(t, "card", "answer", "1", "Three."),
+		"Answered the question of task 1: Count\nIts roles run while the app is open, or while alamino card run runs.\n")
+	same(t, "card run after the answer", squeezed(ok(t, "card", "run")),
+		"ID PROJECT CARD TASK\n1 shop went down the whole two-pack pack Count\n")
+	turns := squeezed(ok(t, "card", "turns", "1"))
+	if !strings.Contains(turns, "2 coder answer claude ended") {
+		t.Errorf("the answer did not resume the role:\n%s", turns)
+	}
+}
+
+// squeezed writes every run of spaces as one, so a test reads what a table
+// says and not how wide its columns are.
+func squeezed(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lead := line[:len(line)-len(strings.TrimLeft(line, " "))]
+		if lead != "" {
+			lead = " "
+		}
+		lines[i] = lead + strings.Join(strings.Fields(line), " ")
+	}
+	return strings.Join(lines, "\n")
+}

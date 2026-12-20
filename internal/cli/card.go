@@ -1,0 +1,312 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mika-rafie/alamino/internal/core"
+)
+
+func newCard() *cobra.Command {
+	card := &cobra.Command{
+		Use:   "card",
+		Short: "Run the roles of the started tasks, answer them, retry what failed",
+		Long: "A started task has a card: a branch and a worktree in alamino's own clone of the\n" +
+			"project, which the roles of its pack work in one after the other. alamino task start\n" +
+			"starts one, and alamino task show says where it stands.\n\n" +
+			"The roles run while the app is open, or while alamino card run runs in a terminal,\n" +
+			"and one program runs them at a time.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+	card.AddCommand(newCardRun(), newCardTurns(), newCardAnswer(), newCardRetry())
+	return card
+}
+
+func newCardRun() *cobra.Command {
+	var (
+		watch       bool
+		maxRunning  int
+		maxWallTime time.Duration
+	)
+	run := &cobra.Command{
+		Use:   "run",
+		Short: "Run the roles of the started tasks, here in the foreground",
+		Long: "Makes the worktree of each started task ready with the confirmed recipe of its project,\n" +
+			"then runs the roles of its pack one turn after the other, until each card went down its\n" +
+			"whole pack, waits for an answer, or failed. A role's agent runs in the card's worktree\n" +
+			"with its permission checks bypassed.\n\n" +
+			"--watch goes on, and takes up a card started meanwhile, until Ctrl-C. The app runs the\n" +
+			"cards on its own while it is open, so this is refused then.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			program, err := os.Executable()
+			if err != nil {
+				return fmt.Errorf("find this program, which the helper commands of a role call: %w", err)
+			}
+			out := cmd.OutOrStdout()
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				err := c.RunCards(ctx, core.CardOptions{
+					Program: program, MaxRunning: maxRunning, MaxWallTime: maxWallTime, UntilIdle: !watch,
+					Problem: func(card int64, err error) {
+						fmt.Fprintf(cmd.ErrOrStderr(), "card %d: %s\n", card, printable(err.Error()))
+					},
+				})
+				if errors.Is(err, core.ErrCardsRunElsewhere) {
+					return fmt.Errorf("%w. It takes up the cards started here too", err)
+				}
+				if err != nil {
+					return err
+				}
+				return printStarted(ctx, out, c)
+			})
+		},
+	}
+	run.Flags().BoolVar(&watch, "watch", false, "go on until Ctrl-C, and take up the cards started meanwhile")
+	run.Flags().IntVar(&maxRunning, "max-running", 0, "the most turns of roles that run at one time (default 2)")
+	run.Flags().DurationVar(&maxWallTime, "max-wall-time", 0, "how long one turn of a role may run before it is stopped and fails (default 1h)")
+	return run
+}
+
+// printStarted says where each open started task stands once the cards were
+// run.
+func printStarted(ctx context.Context, out io.Writer, c *core.Core) error {
+	tasks, err := c.Tasks(ctx, core.TaskQuery{})
+	if err != nil {
+		return err
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	listed := false
+	for _, task := range tasks {
+		if task.Card == nil {
+			continue
+		}
+		if !listed {
+			fmt.Fprintln(table, "ID\tPROJECT\tCARD\tTASK")
+			listed = true
+		}
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\n", task.ID, printable(task.Project), cardState(task.ID, *task.Card), printable(task.Title))
+	}
+	if !listed {
+		_, err := fmt.Fprintln(out, "No open task was started. Start one with alamino task start.")
+		return err
+	}
+	return table.Flush()
+}
+
+// cardState is where a card stands, on one line, with the command that
+// moves it when a person is waited for.
+func cardState(id int64, card core.Card) string {
+	switch {
+	case card.FullyRun:
+		return "went down the whole " + printable(card.Pack) + " pack"
+	case card.Question != nil:
+		return fmt.Sprintf("the %s role asks a question: alamino task show %d", printable(card.Question.Role), id)
+	case card.Failed != nil && card.Failed.Role == "":
+		return fmt.Sprintf("the preparation of the worktree failed: alamino card retry %d", id)
+	case card.Failed != nil:
+		return fmt.Sprintf("a turn of the %s role failed: alamino card retry %d", printable(card.Failed.Role), id)
+	case card.Turn != nil && card.Turn.Queued:
+		return fmt.Sprintf("the %s role waits for a slot", printable(card.Turn.Role))
+	case card.Turn != nil:
+		return fmt.Sprintf("the %s role runs (%s)", printable(card.Turn.Role), printable(card.Turn.Step))
+	case card.Preparation != nil && card.Preparation.State == "going":
+		return "the worktree is being made ready"
+	case card.Next != nil:
+		return fmt.Sprintf("the %s role runs next (%s)", printable(card.Next.Role), printable(card.Next.Step))
+	case card.Preparation == nil:
+		return "the worktree is made ready next"
+	}
+	return "no role has anything to do"
+}
+
+// printCard adds what is known of the card of a task to the table of the
+// task.
+func printCard(table io.Writer, id int64, card core.Card) {
+	fmt.Fprintf(table, "  card\t%s pack, on the branch %s, started %s\n", printable(card.Pack), printable(card.Branch), moment(&card.StartedAt))
+	fmt.Fprintf(table, "  worktree\t%s\n", printable(card.Worktree))
+	fmt.Fprintf(table, "  where\t%s\n", cardState(id, card))
+	switch card.Runner {
+	case core.Here:
+		fmt.Fprintf(table, "  roles run\there\n")
+	case core.Elsewhere:
+		fmt.Fprintf(table, "  roles run\tin another alamino program\n")
+	default:
+		fmt.Fprintf(table, "  roles run\tnowhere: open the app, or run alamino card run\n")
+	}
+	if p := card.Preparation; p != nil {
+		fmt.Fprintf(table, "  preparation\t%s, %s\n", printable(p.State), printable(p.Log))
+	}
+	if t := card.Turn; t != nil && t.Queued {
+		fmt.Fprintf(table, "  queued\t%s\n", printable(t.Reason))
+	}
+	if f := card.Failed; f != nil {
+		fmt.Fprintf(table, "  failed\t%s\n", printable(f.Reason))
+	}
+	if q := card.Question; q != nil {
+		fmt.Fprintf(table, "  question\t%s\n", printable(q.Text))
+	}
+}
+
+// runnerHint says what runs the roles of a card that was just changed.
+func runnerHint(runner core.Where) string {
+	switch runner {
+	case core.Here, core.Elsewhere:
+		return "The program that runs the cards takes it up."
+	}
+	return "Its roles run while the app is open, or while alamino card run runs."
+}
+
+func newCardTurns() *cobra.Command {
+	var asJSON bool
+	turns := &cobra.Command{
+		Use:   "turns <number>",
+		Short: "List the turns of the roles of a started task, and what they came to",
+		Long: "Lists each call of a role's agent on the card of a task, in order: the role, why it was\n" +
+			"called, how it ended, how long it ran and the tokens it reported. Then the sums of each\n" +
+			"role, in the order of the pack. Nothing the agent said is kept: the log of a call is where\n" +
+			"it printed, and stays under alamino's home.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				turns, err := c.TurnsOfTask(ctx, id)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, turns)
+				}
+				return printTurns(out, turns)
+			})
+		},
+	}
+	turns.Flags().BoolVar(&asJSON, "json", false, "print the turns as JSON")
+	return turns
+}
+
+func printTurns(out io.Writer, turns core.CardTurns) error {
+	if len(turns.Turns) == 0 {
+		_, err := fmt.Fprintf(out, "No role of task %d has run yet.\n", turns.Task)
+		return err
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "#\tROLE\tSTEP\tAGENT\tENDED\tWALL\tTOKENS IN/OUT\tREASON")
+	for i, t := range turns.Turns {
+		kind := t.Kind
+		if kind == "" && t.StartedAt == nil {
+			kind = "queued"
+		} else if kind == "" {
+			kind = "running"
+		}
+		fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, printable(t.Role), printable(t.Step), printable(t.Agent),
+			printable(kind), millis(t.WallMillis), tokens(t.Tokens), printable(t.Reason))
+	}
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\nBy role, in the order of the %s pack\n", printable(turns.Pack))
+	table = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "  ROLE\tAGENT\tCALLS\tWALL\tTOKENS IN/OUT")
+	for _, r := range turns.Roles {
+		sum := fmt.Sprintf("%d/%d", r.Tokens.Input, r.Tokens.Output)
+		if r.Unreported > 0 {
+			sum += fmt.Sprintf(" (%s reported none)", counted(r.Unreported, "call"))
+		}
+		fmt.Fprintf(table, "  %s\t%s\t%d\t%s\t%s\n", printable(r.Role), printable(r.Agent), r.Calls, millis(r.WallMillis), sum)
+	}
+	return table.Flush()
+}
+
+func millis(ms int64) string {
+	if ms <= 0 {
+		return "-"
+	}
+	return (time.Duration(ms) * time.Millisecond).Round(time.Second).String()
+}
+
+func tokens(t *core.Tokens) string {
+	if t == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d/%d", t.Input, t.Output)
+}
+
+func newCardAnswer() *cobra.Command {
+	var asJSON bool
+	answer := &cobra.Command{
+		Use:   "answer <number> <answer>",
+		Short: "Answer the question a role of a started task asked",
+		Long: "Answers the question alamino task show shows. The role is given the answer at its next\n" +
+			"turn: it resumes its session on an agent that resumes one, and starts again with the\n" +
+			"question and the answer on one that cannot.",
+		Example: "  alamino card answer 12 \"Twenty-five items a page.\"",
+		Args:    cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				task, err := c.AnswerTask(ctx, id, args[1])
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, task)
+				}
+				fmt.Fprintf(out, "Answered the question of task %d: %s\n", task.ID, printable(task.Title))
+				_, err = fmt.Fprintln(out, runnerHint(task.Card.Runner))
+				return err
+			})
+		},
+	}
+	answer.Flags().BoolVar(&asJSON, "json", false, "print the task as JSON")
+	return answer
+}
+
+func newCardRetry() *cobra.Command {
+	var asJSON bool
+	retry := &cobra.Command{
+		Use:   "retry <number>",
+		Short: "Run again the step of a started task that failed",
+		Long: "Runs again what failed on the card of a task: the preparation of its worktree, or the\n" +
+			"turn of a role, which starts a new run of the role on the same item.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				task, err := c.RetryTask(ctx, id)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, task)
+				}
+				fmt.Fprintf(out, "Task %d will run again what failed: %s\n", task.ID, printable(task.Title))
+				_, err = fmt.Fprintln(out, runnerHint(task.Card.Runner))
+				return err
+			})
+		},
+	}
+	retry.Flags().BoolVar(&asJSON, "json", false, "print the task as JSON")
+	return retry
+}

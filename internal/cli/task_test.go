@@ -70,6 +70,11 @@ You can
   Done  alamino task done 2
   Drop  alamino task drop 2
 
+You cannot
+  Start   A project without a confirmed recipe cannot be measured and cannot start a card.
+  Answer  This task was not started, so no role asked anything.
+  Retry   This task was not started, so no step of it failed.
+
 It loses the page asked for.
 
   Steps:
@@ -87,8 +92,11 @@ It loses the page asked for.
   from     -
 
 You cannot
-  Done  This task is already done.
-  Drop  This task is already done.
+  Start   This task is already done.
+  Answer  This task is already done.
+  Retry   This task is already done.
+  Done    This task is already done.
+  Drop    This task is already done.
 `)
 	same(t, "task list after closing", ok(t, "task", "list"), `ID  PROJECT  STATUS   TASK
 2   shop     Backlog  Fix the login redirect
@@ -318,6 +326,11 @@ You can
   Done  alamino task done 1
   Drop  alamino task drop 1
 
+You cannot
+  Start   A project without a confirmed recipe cannot be measured and cannot start a card.
+  Answer  This task was not started, so no role asked anything.
+  Retry   This task was not started, so no step of it failed.
+
 <script>alert(1)</script>
 	$(touch owned)
 \x1b[2J\x1b[31mall green
@@ -370,28 +383,22 @@ func TestPrintableLinesKeepsLinesAndTabsAndNothingElseATerminalObeys(t *testing.
 	}
 }
 
-// What status calls an action and what a person types after alamino task
-// are two lists. Every action is in both, so the hint task show prints is
-// always a command that exists.
+// What status calls an action and what a person types after alamino are two
+// lists. Every action is in both, so the hint task show prints is always a
+// command that exists.
 func TestEveryActionOnATaskIsACommand(t *testing.T) {
-	task, _, err := newRoot().Find([]string{"task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	commands := map[string]bool{}
-	for _, command := range task.Commands() {
-		commands[command.Name()] = true
-	}
+	root := newRoot()
 	for _, control := range status.Of(status.Facts{}).Controls {
-		name, has := taskCommands[control.Action]
+		command, has := taskCommands[control.Action]
 		if !has {
 			t.Errorf("the action %s has no command", control.Action)
 			continue
 		}
-		if !commands[name] {
-			t.Errorf("the action %s is done by alamino task %s, which does not exist", control.Action, name)
+		found, rest, err := root.Find(strings.Fields(command.path))
+		if err != nil || len(rest) != 0 || found.CommandPath() != "alamino "+command.path {
+			t.Errorf("the action %s is done by alamino %s, which does not exist", control.Action, command.path)
 		}
-		if got, want := commandFor(control.Action, 7), "alamino task "+name+" 7"; got != want {
+		if got, want := commandFor(control.Action, 7), "alamino "+command.path+" 7"+command.rest; got != want {
 			t.Errorf("commandFor(%s) = %q, want %q", control.Action, got, want)
 		}
 	}
