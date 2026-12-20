@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +41,16 @@ func TestMain(m *testing.M) {
 // of whoever runs it.
 func useHome(t *testing.T) string {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "home")
+	home := useFreshHome(t)
 	dbtest.Put(t, paths.WithRoot(home).DB())
+	return home
+}
+
+// useFreshHome is useHome with no database yet, so the first command creates
+// it and runs the whole migration chain, as on a person's first run.
+func useFreshHome(t *testing.T) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "home")
 	t.Setenv("ALAMINO_HOME", home)
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	agents := t.TempDir()
@@ -112,11 +121,18 @@ func steady(t *testing.T, printed string) string {
 }
 
 func TestAProjectIsAddedShownAndListed(t *testing.T) {
-	useHome(t)
+	// The one test of the package that starts from a home with no database,
+	// as the first run does.
+	home := useFreshHome(t)
 	checkout := gittest.NewGitHub(t).Checkout("acme/shop", shop(t))
 
 	if got, want := ok(t, "project", "list"), "No project is registered. Run alamino project add inside a checkout.\n"; got != want {
 		t.Errorf("an empty list prints %q, want %q", got, want)
+	}
+	if info, err := os.Stat(paths.WithRoot(home).DB()); err != nil {
+		t.Fatalf("the database cannot be read: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the database is %v, want 0600", info.Mode().Perm())
 	}
 
 	shown := `shop

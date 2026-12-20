@@ -26,6 +26,7 @@ metadata:
 - A repository many tests start from is made once in the test process with `gittest.Template` and copied for each test, as `shop` and `lockedShop` in `internal/core` and `internal/cli` are.
   Its build writes and commits files and reads nothing of the test, and the copies share their commit IDs.
 - A test that opens a home starts from a database already brought up to date, which `dbtest.Put` copies in (`newCore` in `internal/core`, `useHome` in `internal/cli`), so the migration chain is not run again in every test; `internal/db` tests the chain itself.
+  One test of each package starts from a home with no database, as a person's first run does, through `newFreshCore` or `useFreshHome`, and checks the file is its owner's alone.
 - No test reads the sessions of whoever runs it.
   `newCore` in `internal/core` gives the agents a home of its own (`Core.sessions`), and `useHome` in `internal/cli` does it through the environment: the home folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
   A new test that opens a core or runs the command goes through one of the two.

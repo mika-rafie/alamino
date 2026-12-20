@@ -31,9 +31,21 @@ var clock = time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 // gh settings out of the question of which hosts are GitHub.
 func newCore(t *testing.T) (*Core, *paths.Paths) {
 	t.Helper()
-	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
 	dbtest.Put(t, home.DB())
+	return openCore(t, home)
+}
+
+// newFreshCore opens a core on a home with no database yet, so Open creates
+// it and runs the whole migration chain, as on a person's first run.
+func newFreshCore(t *testing.T) (*Core, *paths.Paths) {
+	t.Helper()
+	return openCore(t, paths.WithRoot(filepath.Join(t.TempDir(), "home")))
+}
+
+func openCore(t *testing.T, home *paths.Paths) (*Core, *paths.Paths) {
+	t.Helper()
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	c, err := Open(home)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
