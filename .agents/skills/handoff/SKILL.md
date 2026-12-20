@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Use when changing cards, how a card goes down the roles of its pack, the handoffs, inbox items, audits and questions of a card, the audit gate, the helper commands a role runs (ready_for_next.sh and the others) or their shims, or the alamino handoff commands.
+description: Use when changing cards, how a card goes down the roles of its pack, the handoffs, inbox items, audits and questions of a card, the audit gate, a card given back to its pack by a send back or an update from base, the helper commands a role runs (ready_for_next.sh and the others) or their shims, or the alamino handoff commands.
 user-invocable: false
 metadata:
   internal: true
@@ -25,7 +25,8 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
   `Engine.Reader` reads the facts of many cards with one look at the branches of each project's clone (`clone.BranchHeads`), which a board needs: a git program per project, not two per card (`TestTheBoardLooksAtTheBranchesOfEachProjectOnce`).
 - `internal/handoff/shims.go`: `Helpers` and `WriteShims`, the helper commands as POSIX shell scripts under `paths.HelpersDir()`.
 - `internal/handoff/tool.go`: `Tool` (swarm_tool.sh).
-- `internal/db/card.go`: the tables `card`, `handoff`, `inbox_item`, `handoff_audit` and `card_question` (migration step 8), and `ChangeCard`, the one way they change.
+- `internal/handoff/return.go`: `SendBack`, `Conflicted` and `Updated`, the returns that give a card with a pull request back to its pack or record a clean update from base, and `Facts.Base`, the commit the work of the card is counted from.
+- `internal/db/card.go`: the tables `card`, `handoff`, `inbox_item`, `handoff_audit` and `card_question` (migration step 8) and `card_return` (step 11), and `ChangeCard`, the one way they change.
 - `internal/clone/worktree.go`: `AddBranchWorktree` and `BranchHead`, and `/tmp/` in the exclude file of the clone.
 - `internal/cli/handoff.go`: `alamino handoff ready|done|send|merge|request|tool`, which print what the engine returns as swarm-forge's scripts print it.
   `exitError` in `internal/cli/cli.go` carries a helper's own exit code.
@@ -58,9 +59,15 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
   Regression: `TestADraftOutsideTmpOfTheWorktreeIsRefused`, `TestExcludedFilesAreNotSeenAsNewInAWorktree`.
 - What a draft says reaches git as an argument only, and the prose after its headers is never stored.
   Regression: `TestTheHeadersEndAtTheFirstLineThatIsNotOne`.
-- A card is fully run when the last role's terminal broadcast is recorded, its commit is the head of the card's branch, and nothing waits or is in process.
+- A card is fully run when the last role's terminal broadcast is recorded after the last return, the head of the card's branch is its commit or a merge commit a clean update made on top of it, and nothing waits or is in process.
   `Facts` says so, and the status of a card is derived from `Facts` (`cardFacts` in `internal/core/card.go`), never stored.
-  Regression: `TestACardIsFullyRunWhenTheLastRolesAuditedCommitIsTheHeadOfItsBranch`.
+  Regression: `TestACardIsFullyRunWhenTheLastRolesAuditedCommitIsTheHeadOfItsBranch`, `TestACleanUpdateLeavesTheCardFullyRunAtTheMergeCommitTheAppMade`.
+- A return is recorded in `card_return` with a handoff of type task from no role, as the task a card starts with: no role passes the audit gate for it, and its one item waits, is taken and is completed as any other.
+  A send back gives the item to the entry role with the person's comment, and an update from base whose merge conflicts gives it to `pack.Author` with the commit merged; a clean update records the merge commit the app made and gives no item.
+  A return is refused while a role has work waiting or in process (`ErrCardBusy`).
+  A role's handoffs before a return that gave the card to it or to a role before it move the card on no more (`HandedOn`), so the steps from that role on are open again.
+  The item's payload says what the return is, and the role's turn gets the comment as data, between the marked lines of `internal/roleprompt`.
+  Regression: `TestASendBackGivesTheCardToTheEntryRoleAndReopensEveryRole`, `TestAConflictGivesTheCardToTheAuthorAndReopensTheRolesFromIt`, `TestTheCommentOfASendBackIsGivenAsData`.
 - A card is recorded before its worktree is made, so a program that stops in between leaves a card whose worktree `EnsureWorktree` makes, never a worktree no card owns.
 - The helper commands print outside text (a task's title and body, a draft's name) through `printable` and `printableLines`, and their failures without the `alamino:` prefix, with swarm-forge's exit codes: 2 for a state the helper will not guess about and for an invalid draft, 1 for the rest.
 - The shims quote the home and the program as one shell word each, and pass the role's arguments as `"$@"`.
@@ -70,7 +77,8 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 
 ## Left out of swarm-forge, and why
 
-- The shared-worktree cases: merging an inbound commit, merge conflicts, and the `master` branch as integration point.
+- The shared-worktree cases: merging an inbound commit, merge conflicts between roles, and the `master` branch as integration point.
+  The one merge conflict a role sees is the one an update from base leaves for `pack.Author`.
 - The `non-forwarding` header: a merge-only item never reaches a role, so there is no inbound non-forwarding handoff to refuse.
 - Approval holds (`WAITING_FOR_APPROVAL`) and the board's task ids: the card is the task.
 - `pack_dashboard_request.sh` `create`, `list` and `answer`: a person answers a question in alamino (`Engine.Answer`).

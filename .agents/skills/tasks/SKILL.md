@@ -81,7 +81,7 @@ A task is started when it has a card, which goes down the roles of a pack.
 - The facts are plain values that default to nothing.
   `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) is set by `cardReader.facts` from what the runner of cards recorded (`runFacts`, from `stepOf`).
   Regression: `TestTheTurnsThatRunWaitAndFailShowInTheStatus`, `TestAFailedPreparationShowsInTheStatusWithItsRetry`.
-  `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) is `status.CardEndFacts.Summary` of the records, read by `pullRequestSummary` without asking GitHub (the `card-end` skill).
+  `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve, Send back and Update from base are disabled, whether it shows the card's head) is `status.CardEndFacts.Summary` of the records, read by `pullRequestSummary` without asking GitHub (the `card-end` skill).
 - A closed task whose pull request was merged gets `CardFacts` of its pack and its merged pull request only, from one query of every such card (`db.MergedCards`), so it says merged and no closed task costs a read of its own.
   Its card ended and its worktree is gone, so nothing of its turns or its worktree is read, and the task has no `Card`.
 - A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
@@ -96,9 +96,11 @@ A task is started when it has a card, which goes down the roles of a pack.
 - The line has one step per role of the pack, then the pull request, then the approval.
   The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
-  The step the card is at holds the task's Start, Answer and Retry, as the task's own controls say them, and every other step none, except that the approve step always holds Approve, enabled only while the card waits there for approval.
+  Only a return reopens steps: a send back every role step and the pull request step, an update from base that conflicts the steps from `pack.Author` on and the pull request step (the `handoff` skill).
+  The pull request step is done once the pull request is open and shows the head of the fully run card; while the card is fully run again at a head it does not show (`PullRequestFacts.Outdated`), the card is at the pull request step, in review.
+  The step the card is at holds the task's Start, Answer and Retry, as the task's own controls say them, then Send back and Update from base while its pull request is open, and every other step none, except that the approve step always holds Approve, enabled only while the card waits there for approval, and then Send back and Update from base when the card is there.
   `alamino task show` lists the controls of the step the card is at, with the command that does each.
-  Regression: `TestTheStepACardIsAtHoldsItsStartAnswerAndRetry`.
+  Regression: `TestTheStepACardIsAtHoldsItsStartAnswerAndRetry`, `TestTheStepACardIsAtHoldsSendBackAndUpdateFromBase`.
   Regression: `TestAStartedTaskStandsWhereItsCardDoes`, `TestWhateverIsRecordedTheLineAndTheStatusAgree`, `TestACardMovesThroughTheLanesAndTheStepsOfItsPack`, `TestTheLineIsTheSameAfterTheProgramStartsAgain`.
 - A band's lanes come from the packs of its open cards, which `status.Lanes` chooses and orders by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
   Regression: `TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach`.

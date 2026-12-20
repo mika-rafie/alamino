@@ -1,6 +1,6 @@
 ---
 name: card-end
-description: Use when changing how the pull request of a fully run card is opened, shown or approved, what Open and Approve are disabled by, the record of a card's pull request, the cleanup of a card that ended, or the alamino pr commands.
+description: Use when changing how the pull request of a fully run card is opened, shown, brought up to date or approved, Send back and Update from base, what Open, Approve, Send back and Update from base are disabled by, the record of a card's pull request, the cleanup of a card that ended, or the alamino pr commands.
 user-invocable: false
 metadata:
   internal: true
@@ -10,16 +10,20 @@ metadata:
 
 A card that went down its whole pack ends in a pull request: the app runs the recipe on its final commit and measures it, pushes its branch from the app's clone, and opens the pull request.
 The person approves it, the app merges the commit it showed and tested, and the card is cleaned up.
+While it is open, the person can send the card back to its pack with a comment, or bring the default branch into it, and the app then brings the pull request up to date.
 
 ## Owners
 
 - `internal/core/pullrequest.go`: `PullRequest` (records only), `ShowPullRequest` (asks GitHub), `OpenPullRequest`, `ApprovePullRequest`, `compose` (the facts handed to `internal/result`), `finishMerge` and `endCard`.
   `cardEnd` reads every fact the status is derived from, and `allows` turns a disabled control into a `Refusal`.
 - `internal/core/measure.go`: `measure`, the one measurement, for the default branch (`MeasureQuality`) and for a card (`target.cardID`), with or without the quality tools.
-- `internal/status/pullrequest.go`: `PullRequestFacts`, `OfPullRequest`, and the controls Open and Approve with their reasons.
+- `internal/core/cardreturn.go`: `SendBack`, `UpdateFromBase` and `bringUpToDate`, which `OpenPullRequest` calls for an open pull request.
+  What a return records and how it reopens the roles is the `handoff` skill's (`internal/handoff/return.go`).
+- `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve, Send back and Update from base with their reasons.
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
-- `internal/cli/pr.go`: `alamino pr open|show|approve <task>`, which print what the core returns.
+- `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `Settled`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
+- `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants
@@ -37,8 +41,21 @@ The person approves it, the app merges the commit it showed and tested, and the 
   Regression: `TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady`, `TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore`, `TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened`, `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`, `TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid`.
 - A retry of Open after a push or a `gh pr create` that failed takes the sample of the final commit the first try stored for the card (`finalRun`, `db.SampleOfCard`), by the same tools or as surely without them, when it ran the recipe as it is now and every command passed; any other is measured again.
   Regression: `TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain`.
-- One program at a time opens the pull request of a card: `lockPullRequest` holds `paths.PullRequestLock` from before the measurement until the record is written, though the tools are let go before the push, and Open reads the card again once it holds it.
-  Regression: `TestAPullRequestIsOpenedByOneProgramAtATime`.
+- One program at a time opens the pull request of a card, brings it up to date, sends its card back or updates its card from its base: `lockedCardEnd` checks the control, `lockPullRequest` holds `paths.PullRequestLock` from before the measurement until the record is written, though the tools are let go before the push, and the card is read and checked again once it is held.
+  The lock also holds `paths.PullRequestRunning`, which a look sees (`Core.updating`, `CardEndFacts.Updating`), so the other controls say why they wait.
+  Regression: `TestAPullRequestIsOpenedByOneProgramAtATime`, `TestAReturnIsRefusedWhileAnotherProgramUpdatesThePullRequest`.
+- Send back and Update from base are enabled only for an open pull request of an open task while no role has the card and no program holds its pull request; Update from base also needs a fully run card, a confirmed recipe and the tools free, as Open does.
+  What GitHub says holds neither back: a conflict is what an update is for.
+  Regression: `TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`.
+- Send back posts the person's comment with `scm.Host.Comment`, on gh's standard input, and only then records the return (`handoff.Engine.SendBack`): a comment gh refused leaves the card as it was.
+  The comment reaches the entry role as data (the `handoff` skill), and nothing runs it.
+  Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`.
+- Update from base fetches the default branch into the clone and merges it only when the card's branch does not have it, and only into a worktree with no merge in progress and nothing uncommitted.
+  The merge is worked out in the clone (`MergeTree`); a clean one is made there under the person's git identity, recorded (`handoff.Engine.Updated`) before the worktree moves to it, and the pull request is brought up to date.
+  A conflict is left in progress in the worktree, uncommitted, and given to `pack.Author` (`handoff.Engine.Conflicted`); a merge that cannot be recorded is aborted.
+  Regression: `TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest`, `TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt`.
+- Once the card of an open pull request is fully run again at a head the pull request does not show (`CardEndFacts.CardHead`), Approve is disabled, and Open, labelled "Update the pull request", brings it up to date (`bringUpToDate`): the recipe runs on the head and the tools measure it (`finalRun`), the head is pushed, which only moves the branch forward, and `db.ShowPullRequestAt` records the commit and the sample shown.
+  The title, the text and the base sample are not written again, and the files the recipe copies are looked for from `handoff.Facts.Base`, the commit of the default branch the last update merged.
 - The branch is pushed from the app's clone to origin, never from or into the person's checkout, and only after the measurement.
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.
@@ -66,10 +83,11 @@ The person approves it, the app merges the commit it showed and tested, and the 
   A card whose branch was cleaned up already is looked at only for what is recorded going on, since what its roles recorded cannot be read any more.
   `roleRuns` gives per role the agent of its last turn as resolved (`claude (opus, high)` when a model or an effort was), the tokens of its ended turns, reported only when every one reported them, and the wall time of its agents.
   Regression: `TestThePipelineOfACardItsRolesRanNamesTheAgentTokensAndTimeOfEachRole`.
-- The board is read on every change, so what it shows of a pull request comes from the records alone: the state, the number, a copied file that keeps the branch from being pushed (`NotOpened`), and the reasons Approve is disabled that the app recorded (a role has the card again, its own test run did not pass).
+- The board is read on every change, so what it shows of a pull request comes from the records alone: the state, the number, a copied file that keeps the branch from being pushed (`NotOpened`), the reasons Approve is disabled that the app recorded (a role has the card again, a head the pull request does not show, its own test run did not pass), whether it shows the card's head (`Outdated`), and the reasons of Send back and Update from base.
+  The step the card is at holds Send back and Update from base while its pull request is open, after Approve when that is the approval.
   What only GitHub knows is read by `ShowPullRequest` and `ApprovePullRequest`, and an open pull request that nothing recorded holds back waits for the person's approval.
   Regression: `TestTheLineOfACardShowsItsPullRequestFromTheRecordsAlone`, `TestTheApproveStepHoldsTheApproveControl`, `TestThePullRequestOfACardIsShownInTheStatus`.
 - Errors of `gh` and `git` are shown with home folders and credentials taken out.
   Regression: `TestAnErrorOfGitHubOrOfThePushNamesNoHomeAndNoCredentials`.
 - The person's checkout is never touched.
-  Regression: `TestAPullRequestIsOpenedWithItsFiveSectionsInTheConventionOfTheProject` compares it before and after.
+  Regression: `TestAPullRequestIsOpenedWithItsFiveSectionsInTheConventionOfTheProject` and the tests of Send back and Update from base compare it before and after.
