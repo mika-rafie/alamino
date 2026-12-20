@@ -22,14 +22,21 @@ var (
 // Main runs the tests of a package that installs the fake gh, and removes
 // the fake when they end. Call it from TestMain.
 func Main(m *testing.M) {
+	os.Exit(With(m.Run))
+}
+
+// With is Main for a package whose TestMain prepares more, such as
+// gittest.With: it runs the tests, given as run (m.Run, or a function that
+// calls it), with the fake gh ready to install, removes the fake when they
+// end, and returns their exit code.
+func With(run func() int) int {
 	dir, err := os.MkdirTemp("", "alamino-fakegh-")
 	if err != nil {
 		panic(err)
 	}
 	root = dir
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
+	defer os.RemoveAll(dir)
+	return run()
 }
 
 // Fake is the fake gh of one test and the forge it answers for.
