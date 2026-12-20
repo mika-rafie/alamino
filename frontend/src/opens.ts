@@ -44,6 +44,12 @@ export interface Openings {
    * goes and how it ends arrive in runs.
    */
   start: (task: number) => Promise<void>;
+  /**
+   * Forgets the last opening of a task once it ended, for a pull request
+   * that turned up opened, by a retry or by the command: how an opening
+   * before it ended says nothing of it any more.
+   */
+  forget: (task: number) => void;
 }
 
 /** The run of an opening after one more step. */
@@ -123,5 +129,14 @@ export function useOpenings(): Openings {
     [core],
   );
 
-  return { runs, start };
+  const forget = useCallback((task: number) => {
+    setRuns((before) => {
+      if (before[task]?.ended !== true) {
+        return before;
+      }
+      return Object.fromEntries(Object.entries(before).filter(([told]) => told !== String(task)));
+    });
+  }, []);
+
+  return { runs, start, forget };
 }

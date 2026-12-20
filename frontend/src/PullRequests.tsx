@@ -187,9 +187,10 @@ interface PullRequestReading extends Shown {
  * Reads the pull request of the card of a task when the screen opens and
  * when asked. Once the pull request is opened each read asks GitHub, so a
  * change of the data reads it again only while it is not, when the Go side
- * asks GitHub nothing: never in the background.
+ * asks GitHub nothing: never in the background. onOpened is called with
+ * each pull request read or kept that is opened.
  */
-function usePullRequest(task: number): PullRequestReading {
+function usePullRequest(task: number, onOpened: (task: number) => void): PullRequestReading {
   const core = useCore();
   const [shown, setShown] = useState<Shown>({
     value: null,
@@ -214,6 +215,9 @@ function usePullRequest(task: number): PullRequestReading {
         if (current.current && asked === latest.current) {
           setShown({ value, readAt: new Date().toISOString(), error: null });
           setReading(false);
+          if (value.number !== 0) {
+            onOpened(task);
+          }
         }
       },
       (error: unknown) => {
@@ -223,7 +227,7 @@ function usePullRequest(task: number): PullRequestReading {
         }
       },
     );
-  }, [core, task]);
+  }, [core, task, onOpened]);
 
   useEffect(() => {
     read();
@@ -232,12 +236,18 @@ function usePullRequest(task: number): PullRequestReading {
   const unopened = shown.value?.number === 0;
   useEffect(() => (unopened ? core.onChange(read) : undefined), [core, read, unopened]);
 
-  const keep = useCallback((value: PullRequest) => {
-    // A read on its way would answer with what was before the action.
-    latest.current++;
-    setShown({ value, readAt: new Date().toISOString(), error: null });
-    setReading(false);
-  }, []);
+  const keep = useCallback(
+    (value: PullRequest) => {
+      // A read on its way would answer with what was before the action.
+      latest.current++;
+      setShown({ value, readAt: new Date().toISOString(), error: null });
+      setReading(false);
+      if (value.number !== 0) {
+        onOpened(value.task);
+      }
+    },
+    [onOpened],
+  );
 
   const again = useCallback(() => {
     setReading(true);
@@ -257,7 +267,8 @@ interface PullRequestViewProps {
 
 /** The pull request of the card of one task, as alamino pr show prints it, and what can be done with it. */
 function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) {
-  const { value: pr, readAt, error, reading, again, keep } = usePullRequest(task);
+  // An opening that did not open the pull request says nothing once it is opened.
+  const { value: pr, readAt, error, reading, again, keep } = usePullRequest(task, openings.forget);
   const titleId = useId();
 
   const back = (
@@ -573,7 +584,8 @@ function Act({ pr, run, openings, keep }: ActProps) {
  */
 function OpenProgress({ pr, run }: { pr: PullRequest; run: OpenRun | undefined }) {
   const openingHere = pr.status.opening;
-  const stopped = !openingHere && run !== undefined && run.ended && run.error !== "";
+  // How the last opening failed is said only while nothing opened the pull request since.
+  const stopped = !openingHere && pr.number === 0 && run !== undefined && run.ended && run.error !== "";
   if (!openingHere && !stopped) {
     return null;
   }

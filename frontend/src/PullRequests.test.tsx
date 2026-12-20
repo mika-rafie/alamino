@@ -173,14 +173,18 @@ function Screen({ task }: { task: number | null }) {
   const openings = useOpenings();
   const [shown, setShown] = useState(task);
   return (
-    <PullRequests
-      project=""
-      onProject={() => undefined}
-      onAddProject={() => undefined}
-      task={shown}
-      onTask={setShown}
-      openings={openings}
-    />
+    <>
+      <PullRequests
+        project=""
+        onProject={() => undefined}
+        onAddProject={() => undefined}
+        task={shown}
+        onTask={setShown}
+        openings={openings}
+      />
+      {/* The tasks the app keeps the last opening of. */}
+      <output data-testid="runs">{Object.keys(openings.runs).join(" ")}</output>
+    </>
   );
 }
 
@@ -522,6 +526,42 @@ describe("Open", () => {
     const stopped = await screen.findByRole("group", { name: "The opening that did not open the pull request" });
     expect(within(stopped).getByRole("status").textContent).toBe("Gh: the retry failed.");
     expect(within(stopped).queryByText("go test ./...")).toBeNull();
+  });
+
+  it("says an opening failed only while the pull request is not opened, and forgets it once it is", async () => {
+    let pr = anUnopenedPullRequest();
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), openPullRequest: () => never<PullRequest>() }, 4);
+    const step = (told: Partial<OpenStep>): OpenStep => ({
+      task: 4,
+      kind: "begun",
+      commit: "",
+      log: "",
+      index: 0,
+      command: null,
+      tool: null,
+      branch: "",
+      error: "",
+      ...told,
+    });
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 4" });
+    fireEvent.click(within(controls).getByRole("button", { name: "Open the pull request" }));
+    await act(async () => {
+      stand.openStep(step({ kind: "begun" }));
+      stand.openStep(step({ kind: "ended", error: "opening the pull request of task 4 was stopped" }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole("group", { name: "The opening that did not open the pull request" })).toBeTruthy();
+    expect(screen.getByTestId("runs").textContent).toBe("4");
+
+    // The command opens it, and a change reads it again.
+    pr = { ...anOpenPullRequest(), task: 4, branch: "alamino/4-fix-the-login" };
+    await act(async () => {
+      stand.change();
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("In review", { selector: ".recipe-state" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "The opening that did not open the pull request" })).toBeNull();
+    expect(screen.getByTestId("runs").textContent).toBe("");
   });
 
   it("stops the opening this window started, with Stop opening", async () => {
