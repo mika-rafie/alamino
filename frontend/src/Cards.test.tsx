@@ -323,7 +323,7 @@ describe("The card in the task panel", () => {
     expect(within(ofTask).getAllByRole("button").map((button) => button.textContent)).toEqual(["Done", "Drop"]);
   });
 
-  it("leaves Send back and Update from base out of the line, which a follow-up adds", async () => {
+  it("draws Send back and Update from base at the step that holds them, after Approve", async () => {
     const approve: Control = { action: "approve", label: "Approve", enabled: true, reason: "" };
     const sendBack: Control = { action: "send-back", label: "Send back", enabled: true, reason: "" };
     const update: Control = { action: "update-from-base", label: "Update from base", enabled: true, reason: "" };
@@ -338,9 +338,14 @@ describe("The card in the task panel", () => {
     );
 
     const atStep = await screen.findByRole("group", { name: "What can be done at the step Approve" });
-    expect(within(atStep).getAllByRole("button").map((button) => button.textContent)).toEqual(["Approve"]);
-    expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Update from base" })).toBeNull();
+    expect(
+      within(atStep)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Approve", "Send back", "Update from base"]);
+    // They are the step's, and not drawn again with the controls of the task.
+    expect(screen.getAllByRole("button", { name: "Send back" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Update from base" })).toHaveLength(1);
   });
 
   it("shows what of it waits on the person, a question as typed", async () => {

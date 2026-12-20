@@ -1,11 +1,12 @@
 // The pull requests screen: the cards of each project, and the pull request
-// of one as alamino pr show prints it, with what alamino pr open and alamino
-// pr approve do. GitHub is asked when a pull request is shown and when the
-// person asks, never in the background.
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+// of one as alamino pr show prints it, with what alamino pr open, pr
+// send-back, pr update and pr approve do. GitHub is asked when a pull
+// request is shown, when the person asks and after the screen's own actions,
+// never in the background.
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 
 import { Controls } from "./Controls";
-import type { Board, Core, Project, PullRequest, Sample } from "./core";
+import type { Board, Core, Project, PullRequest, Sample, SentBack, Update } from "./core";
 import { useCore } from "./CoreContext";
 import { cancelOnEscape, short } from "./Edit";
 import { Markdown } from "./Markdown";
@@ -18,9 +19,16 @@ import { sentence } from "./Recipes";
 import { ListLoading, ReadFailed, ScreenFailed, ScreenLoading } from "./States";
 import type { Measured } from "./toolruns";
 import { useWrite } from "./write";
+import { written } from "./written";
 
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
 const readBoard = (core: Core): Promise<Board> => core.board();
+
+/** The form of a send back asked for by the control of the line of a card, counted so each press brings the person to it. */
+export interface PullAsked {
+  task: number;
+  count: number;
+}
 
 interface PullRequestsProps {
   /** The project chosen, or "" for every project. */
@@ -31,8 +39,14 @@ interface PullRequestsProps {
   /** The task whose pull request is shown, or null for the list of cards. */
   task: number | null;
   onTask: (task: number | null) => void;
-  /** The openings this window started, and the way to start one. */
+  /** The openings and the updates this window started, and the ways to start one. */
   openings: Openings;
+  /** The form of a send back the line of a card asked for, or null. */
+  asked?: PullAsked | null;
+  /** Says the form asked for was closed. */
+  onTaken?: () => void;
+  /** Why an update from base pressed on the line of a card was refused, with its task, or null. */
+  refused?: { task: number; reason: string } | null;
 }
 
 /**
@@ -40,7 +54,17 @@ interface PullRequestsProps {
  * the project chosen, read from the board and again whenever the data
  * changes; with one chosen, its pull request.
  */
-export function PullRequests({ project, onProject, onAddProject, task, onTask, openings }: PullRequestsProps) {
+export function PullRequests({
+  project,
+  onProject,
+  onAddProject,
+  task,
+  onTask,
+  openings,
+  asked = null,
+  onTaken,
+  refused = null,
+}: PullRequestsProps) {
   const { value: projects, error, again } = useRead(readProjects);
 
   if (projects === null) {
@@ -84,6 +108,9 @@ export function PullRequests({ project, onProject, onAddProject, task, onTask, o
           task={task}
           run={openings.runs[task]}
           openings={openings}
+          asked={asked?.task === task ? asked : null}
+          onTaken={onTaken}
+          refused={refused?.task === task ? refused.reason : null}
           onBack={() => {
             onTask(null);
           }}
@@ -259,17 +286,23 @@ function usePullRequest(task: number, onOpened: (task: number) => void): PullReq
 
 interface PullRequestViewProps {
   task: number;
-  /** The last opening this window started for the task, once it started. */
+  /** The last opening or update this window started for the task, once it started. */
   run: OpenRun | undefined;
   openings: Openings;
+  /** The form of a send back the line of the card asked for, or null. */
+  asked: PullAsked | null;
+  onTaken: (() => void) | undefined;
+  /** Why an update from base pressed on the line of the card was refused, or null. */
+  refused: string | null;
   onBack: () => void;
 }
 
 /** The pull request of the card of one task, as alamino pr show prints it, and what can be done with it. */
-function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) {
+function PullRequestView({ task, run, openings, asked, onTaken, refused, onBack }: PullRequestViewProps) {
   // An opening that did not open the pull request says nothing once it is opened.
   const { value: pr, readAt, error, reading, again, keep } = usePullRequest(task, openings.forget);
   const titleId = useId();
+  useReadAsRunsGo(pr, run, again);
 
   const back = (
     <p className="pull-request-back">
@@ -318,7 +351,16 @@ function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) 
             </button>
           </div>
         )}
-        <Act pr={pr} run={run} openings={openings} keep={keep} />
+        <Act
+          pr={pr}
+          run={run}
+          openings={openings}
+          keep={keep}
+          again={again}
+          asked={asked}
+          onTaken={onTaken}
+          refused={refused}
+        />
         {gh !== null && pr.status.state === "open" && <Checks pr={pr} />}
         {gh !== null && pr.status.state === "merged" && <Runs pr={pr} />}
         <TestRun sample={pr.testRun} />
@@ -432,7 +474,11 @@ function Head({ pr, titleId, readAt, reading, again }: HeadProps) {
         {pr.status.opening && (
           <span className="recipe-state recipe-state-checking">
             <span className="recipe-run-light" aria-hidden="true" />
-            Opening now
+            {pr.status.fromBase
+              ? "Updating from base now"
+              : pr.number !== 0
+                ? "Bringing up to date now"
+                : "Opening now"}
           </span>
         )}
       </div>
@@ -535,38 +581,113 @@ function Head({ pr, titleId, readAt, reading, again }: HeadProps) {
   );
 }
 
+/**
+ * Reads the pull request again, which asks GitHub, as an opening or an update
+ * this window runs for an opened pull request begins and ends: the status
+ * then says this program does it, and its stop can be pressed, and once it
+ * ended GitHub shows what it pushed. A pull request not opened is read again
+ * on every change, which an opening tells as it begins and ends.
+ */
+function useReadAsRunsGo(pr: PullRequest | null, run: OpenRun | undefined, again: () => void) {
+  const phase = run === undefined ? "" : `${String(run.seq)} ${String(run.ended)}`;
+  const seen = useRef(phase);
+  const opened = pr !== null && pr.number !== 0;
+  useEffect(() => {
+    if (phase === seen.current) {
+      return;
+    }
+    seen.current = phase;
+    if (phase !== "" && opened) {
+      again();
+    }
+  }, [phase, opened, again]);
+}
+
 interface ActProps {
   pr: PullRequest;
   run: OpenRun | undefined;
   openings: Openings;
   keep: (pr: PullRequest) => void;
+  /** Reads the pull request again, which asks GitHub. */
+  again: () => void;
+  asked: PullAsked | null;
+  onTaken: (() => void) | undefined;
+  refused: string | null;
+}
+
+/** A send back that went through, with the comment the person wrote. */
+interface Sent {
+  sent: SentBack;
+  comment: string;
 }
 
 /**
  * What can be done with the pull request, as its status says: open it, which
- * runs the recipe on the final commit first, stop the opening this window
- * started, and approve it behind a confirmation of what is merged.
+ * runs the recipe on the final commit first, send its card back with a
+ * comment, update it from its base, stop the opening or the update this
+ * window started, and approve it behind a confirmation of what is merged.
+ * The line of a card leads here for a send back, with its form open, and
+ * for an update from base, which the app started and which is followed here.
  */
-function Act({ pr, run, openings, keep }: ActProps) {
+function Act({ pr, run, openings, keep, again, asked, onTaken, refused }: ActProps) {
   const core = useCore();
   const [confirming, setConfirming] = useState(false);
+  const [sendingHere, setSendingHere] = useState(false);
+  const [sent, setSent] = useState<Sent | null>(null);
+  const sending = sendingHere || asked !== null;
 
   return (
-    <Section title="Open and approve">
+    <Section title="What can be done">
       <Controls
         controls={pr.status.controls}
         label={`What can be done with the pull request of task ${String(pr.task)}`}
         calls={{
-          "open-pr": () => openings.start(pr.task),
+          "open-pr": () => openings.start(pr.task, pr.number !== 0),
           approve: () => {
             setConfirming(true);
             return Promise.resolve();
           },
+          "send-back": () => {
+            setSendingHere(true);
+            return Promise.resolve();
+          },
+          "update-from-base": () => {
+            setSent(null);
+            return openings.update(pr.task);
+          },
           "stop-open": () => core.stopOpening(pr.task).then(keep),
-          // Send back and Update from base are in the status, and Controls
-          // leaves them out until a follow-up adds their calls here.
         }}
       />
+      {refused !== null && (
+        <p className="controls-failure" role="alert">
+          {refused}
+        </p>
+      )}
+      {sending && (
+        <SendBackForm
+          pr={pr}
+          onSent={(answer, comment) => {
+            setSent({ sent: answer, comment });
+            keep(answer.pullRequest);
+            // The comment is on GitHub now, which the screen reads again.
+            again();
+          }}
+          onDone={() => {
+            setSendingHere(false);
+            if (asked !== null) {
+              onTaken?.();
+            }
+          }}
+        />
+      )}
+      {sent !== null && (
+        <SentBackNotice
+          sent={sent}
+          onDismiss={() => {
+            setSent(null);
+          }}
+        />
+      )}
       {confirming && (
         <ApproveConfirm
           pr={pr}
@@ -577,30 +698,291 @@ function Act({ pr, run, openings, keep }: ActProps) {
         />
       )}
       <OpenProgress pr={pr} run={run} />
+      <RunOutcome
+        pr={pr}
+        run={run}
+        onDismiss={() => {
+          openings.dismiss(pr.task);
+        }}
+      />
     </Section>
   );
 }
 
+interface SendBackFormProps {
+  pr: PullRequest;
+  /** Called with what the send back did and the comment sent, once it went through. */
+  onSent: (sent: SentBack, comment: string) => void;
+  /** Closes the form, once the card was sent back or when the person cancels. */
+  onDone: () => void;
+}
+
 /**
- * The opening this window runs, each measurement with one line per command
- * and run of a tool as it starts and ends, then the push, or how the last one
- * it started ended when it did not open the pull request. What the commands
- * and the tools print is never shown here: it stays in the logs.
+ * The comment of a send back, which is posted on the pull request and given
+ * to the first role of the pack, and what that does. The comment is sent as
+ * typed, as alamino pr send-back sends it: the Go side checks it, refuses an
+ * empty one, and passes it to gh on its standard input and to the role as
+ * data. It is sent only while Send back is enabled, and says its reason while
+ * it is not.
+ */
+function SendBackForm({ pr, onSent, onDone }: SendBackFormProps) {
+  const core = useCore();
+  const [comment, setComment] = useState("");
+  const writing = useWrite();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const titleId = useId();
+  const commentId = useId();
+  const reasonId = useId();
+  const control = pr.status.controls.find((c) => c.action === "send-back");
+  const enabled = control?.enabled === true;
+
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
+
+  const submit = (event?: SyntheticEvent) => {
+    event?.preventDefault();
+    if (!enabled) {
+      return;
+    }
+    writing.run(
+      () => core.sendBack(pr.task, comment),
+      (answer) => {
+        onSent(answer, comment);
+        onDone();
+      },
+    );
+  };
+
+  return (
+    <form
+      className="confirm pull-request-confirm"
+      aria-labelledby={titleId}
+      noValidate
+      onSubmit={submit}
+      onKeyDown={cancelOnEscape(onDone)}
+    >
+      <h5 id={titleId} className="recipe-confirm-title">
+        Send task {pr.task} back to its pack
+      </h5>
+      <p className="confirm-text">
+        Your comment is posted on pull request #{pr.number} of {pr.repo}, then given to the first role of the pack as
+        what it is to change. The card goes down its whole pack again on the same branch, and the pull request stays
+        open.
+      </p>
+      <p className="confirm-text">
+        Approve waits until the card went down its pack again and the pull request was brought up to date.
+      </p>
+      <label className="field-label pull-request-comment-label" htmlFor={commentId}>
+        Your comment
+      </label>
+      <textarea
+        ref={box}
+        id={commentId}
+        className="input pull-request-comment"
+        rows={5}
+        spellCheck
+        value={comment}
+        onChange={(event) => {
+          setComment(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          // A new line is what Enter means here, so the shortcut of the form is Ctrl or Cmd with Enter.
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            submit();
+          }
+        }}
+      />
+      {control !== undefined && !control.enabled && (
+        <p id={reasonId} className="controls-reason">
+          {control.reason}
+        </p>
+      )}
+      <div className="edit-actions">
+        <button
+          type="submit"
+          className="button button-primary"
+          aria-disabled={enabled ? undefined : true}
+          aria-describedby={enabled ? undefined : reasonId}
+          aria-busy={writing.busy ? true : undefined}
+        >
+          {writing.busy ? "Sending back…" : "Post the comment and send back"}
+        </button>
+        <button type="button" className="button" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+      {writing.failure !== null && (
+        <p className="form-failure" role="alert">
+          {writing.failure}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Where the roles of a card run, which a send back or a conflict gives it back to. */
+const whereCardsRun =
+  "It goes down its pack again where the cards run: in this app while it is open, or with alamino card run.";
+
+/** What a send back did: the comment posted, or found posted by an earlier try, and the comment as the person wrote it. */
+function SentBackNotice({ sent: { sent, comment }, onDismiss }: { sent: Sent; onDismiss: () => void }) {
+  const pr = sent.pullRequest;
+  return (
+    <div className="notice pull-request-done" role="status" aria-label="What the send back did">
+      {sent.undid !== "" && <p>{sent.undid}</p>}
+      <p>
+        {sent.foundPosted
+          ? `Found your comment on pull request #${String(pr.number)} already, from an earlier try that gh did not confirm, so it was not posted again, and sent task ${String(pr.task)} back to its pack.`
+          : `Commented on pull request #${String(pr.number)} and sent task ${String(pr.task)} back to its pack.`}{" "}
+        {whereCardsRun}
+      </p>
+      <p className="form-text">Your comment, as the first role is given it:</p>
+      <p className="pull-request-comment-text">{written(comment.trim())}</p>
+      <div className="edit-actions">
+        <button type="button" className="button" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the last update from base this window ran did, once it ended: the
+ * merge brought into the pull request, the conflict given to a role, nothing
+ * to merge, or a pull request brought up to date with what an earlier update
+ * merged; or why it did not end well, and why the last opening that was to
+ * bring an opened pull request up to date did not. It stays until it is
+ * dismissed or another opening or update begins.
+ */
+function RunOutcome({ pr, run, onDismiss }: { pr: PullRequest; run: OpenRun | undefined; onDismiss: () => void }) {
+  if (run === undefined || !(run.fromBase || run.opened) || !run.ended) {
+    return null;
+  }
+  const dismiss = (
+    <div className="edit-actions">
+      <button type="button" className="button" onClick={onDismiss}>
+        Dismiss
+      </button>
+    </div>
+  );
+  if (run.error !== "") {
+    const log = run.measurements.at(-1)?.log ?? "";
+    return (
+      <div
+        className="recipe-run recipe-run-stopped pull-request-done"
+        role="group"
+        aria-label={
+          run.fromBase
+            ? "The update that did not end well"
+            : "The bringing of the pull request up to date that did not end well"
+        }
+      >
+        <p className="recipe-run-title" role="status">
+          {sentence(run.error)}
+        </p>
+        {log !== "" && (
+          <p className="form-text">
+            What the commands and the tools printed is in <span className="fact-path">{log}</span>, until the next
+            measurement.
+          </p>
+        )}
+        {dismiss}
+      </div>
+    );
+  }
+  if (!run.fromBase || run.outcome === null) {
+    return null;
+  }
+  return (
+    <div className="notice pull-request-done" role="status" aria-label="What the update did">
+      <UpdateSaid done={run.outcome} base={run.outcome.pullRequest.base || pr.base} />
+      {dismiss}
+    </div>
+  );
+}
+
+/** What an update did, in the words alamino pr update prints. */
+function UpdateSaid({ done, base }: { done: Update; base: string }) {
+  const pr = done.pullRequest;
+  const commit = <code className="recipe-commit">{short(done.merged)}</code>;
+  const branch = <code className="recipe-path">{base}</code>;
+  return (
+    <>
+      {done.undid !== "" && <p>{done.undid}</p>}
+      {done.broughtUpToDate ? (
+        <p>
+          The branch of task {pr.task} had commit {commit} of {branch} already, from an earlier update whose pull
+          request was not brought up to date, so nothing was merged, and pull request #{pr.number} shows the branch now.
+        </p>
+      ) : done.upToDate ? (
+        <p>
+          The branch of task {pr.task} has commit {commit} of {branch} already: nothing was merged.
+        </p>
+      ) : done.conflicts.length > 0 ? (
+        <>
+          <p>
+            Merging commit {commit} of {branch} into the branch of task {pr.task} conflicts in{" "}
+            {counted(done.conflicts.length, "file")}:
+          </p>
+          <ul className="pull-request-files">
+            {done.conflicts.map((file) => (
+              <li key={file}>
+                <code className="recipe-path">{file}</code>
+              </li>
+            ))}
+          </ul>
+          <p>
+            The merge is left in the card&apos;s worktree for {done.role}, and the card goes down its pack again from
+            there. {whereCardsRun}
+          </p>
+        </>
+      ) : (
+        <p>
+          Merged commit {commit} of {branch} into the branch of task {pr.task} as{" "}
+          <code className="recipe-commit">{short(done.made)}</code>, and pull request #{pr.number} shows it now.
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The opening or the update this window runs, each measurement with one line
+ * per command and run of a tool as it starts and ends, then the push, or how
+ * the last opening it started ended when it did not open the pull request.
+ * What the commands and the tools print is never shown here: it stays in the
+ * logs.
  */
 function OpenProgress({ pr, run }: { pr: PullRequest; run: OpenRun | undefined }) {
   const openingHere = pr.status.opening;
-  // How the last opening failed is said only while nothing opened the pull request since.
-  const stopped = !openingHere && pr.number === 0 && run !== undefined && run.ended && run.error !== "";
+  // How the last opening failed is said here only while nothing opened the pull request since.
+  const stopped =
+    !openingHere &&
+    pr.number === 0 &&
+    run !== undefined &&
+    !run.fromBase &&
+    !run.opened &&
+    run.ended &&
+    run.error !== "";
   if (!openingHere && !stopped) {
     return null;
   }
   const shown = run !== undefined && (stopped || !run.ended) ? run : undefined;
+  const fromBase = pr.status.fromBase || shown?.fromBase === true;
   const last = shown?.measurements.at(-1);
   return (
     <div
       className={stopped ? "recipe-run recipe-run-stopped" : "recipe-run"}
       role="group"
-      aria-label={stopped ? "The opening that did not open the pull request" : "The opening that runs now"}
+      aria-label={
+        stopped
+          ? "The opening that did not open the pull request"
+          : fromBase
+            ? "The update that runs now"
+            : "The opening that runs now"
+      }
     >
       {stopped ? (
         <p className="recipe-run-title" role="status">
@@ -611,11 +993,21 @@ function OpenProgress({ pr, run }: { pr: PullRequest; run: OpenRun | undefined }
           <span className="recipe-run-light" aria-hidden="true" />
           {shown !== undefined && shown.pushing !== "" ? (
             <>
-              Pushing the branch <code className="recipe-path">{shown.pushing}</code> and opening the pull request on
-              GitHub…
+              Pushing the branch <code className="recipe-path">{shown.pushing}</code> and{" "}
+              {pr.number !== 0
+                ? `writing pull request #${String(pr.number)} on GitHub again…`
+                : "opening the pull request on GitHub…"}
             </>
           ) : last === undefined || last.commit === "" ? (
-            "Getting the opening ready…"
+            fromBase ? (
+              <>
+                Fetching <code className="recipe-path">{pr.base}</code> and merging it into the branch of the card…
+              </>
+            ) : pr.number !== 0 ? (
+              "Getting ready to bring the pull request up to date…"
+            ) : (
+              "Getting the opening ready…"
+            )
           ) : (
             <>
               Measuring a fresh working tree of commit <code className="recipe-commit">{short(last.commit)}</code>…

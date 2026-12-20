@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ActsProvider, type Ask, type TaskActs } from "./acts";
+import { ActsProvider, type Ask, type PullAct, type TaskActs } from "./acts";
 import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import { useCapture } from "./capture";
 import { useChecks } from "./check";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
+import { messageOf } from "./read";
 import { useOpenings } from "./opens";
 import { PlanItemPanel } from "./PlanItemPanel";
 import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
-import { PullRequests } from "./PullRequests";
+import { type PullAsked, PullRequests } from "./PullRequests";
 import { Quality } from "./Quality";
 import { useToolRuns } from "./toolruns";
 import { Recipes } from "./Recipes";
@@ -55,6 +56,11 @@ export function App() {
   const openings = useOpenings();
   // The task whose pull request the screen of the pull requests shows, or null for the list of its cards.
   const [pullTask, setPullTask] = useState<number | null>(null);
+  // The form of a send back a control of the line of a card asked for there, until it closes.
+  const [pullAsked, setPullAsked] = useState<PullAsked | null>(null);
+  // Why an update from base pressed on the line of a card was refused, said on the screen of its pull request.
+  const [pullRefused, setPullRefused] = useState<{ task: number; reason: string } | null>(null);
+  const { update } = openings;
   // The form asked for in the panel of the task open, by a control there or elsewhere.
   const [asked, setAsked] = useState<Asked | null>(null);
 
@@ -100,15 +106,23 @@ export function App() {
         setOpened({ kind: "task", id: task });
         setAsked((before) => ({ act, count: (before?.count ?? 0) + 1 }));
       },
-      pullRequest: (task: number) => {
+      pullRequest: (task: number, act?: PullAct) => {
         setOpened(null);
         setAsked(null);
         opener.current = null;
         setPullTask(task);
+        setPullAsked((before) => (act === "send-back" ? { task, count: (before?.count ?? 0) + 1 } : null));
+        setPullRefused(null);
         setScreen("pulls");
+        // The update runs from here, and its screen follows it from the steps it tells.
+        if (act === "update-from-base") {
+          update(task).catch((error: unknown) => {
+            setPullRefused({ task, reason: messageOf(error) });
+          });
+        }
       },
     }),
-    [],
+    [update],
   );
 
   const page = (
@@ -127,6 +141,8 @@ export function App() {
                 setScreen(id);
                 if (id === "pulls") {
                   setPullTask(null);
+                  setPullAsked(null);
+                  setPullRefused(null);
                 }
               }}
             >
@@ -171,6 +187,11 @@ export function App() {
               task={pullTask}
               onTask={setPullTask}
               openings={openings}
+              asked={pullAsked}
+              onTaken={() => {
+                setPullAsked(null);
+              }}
+              refused={pullRefused}
             />
           )}
           {screen === "plans" && (

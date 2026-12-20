@@ -1,13 +1,14 @@
 // The controls that act on a task and its card, in the window: Start, behind
 // the notice alamino task start prints and with its pack; Answer, in a box
 // under the question; Retry at the failed step; and the way to the pull
-// request from its steps, from what waits and from the panel. Each is drawn
+// request from its steps, from what waits and from the panel, where Send
+// back and Update from base pressed at a step are done. Each is drawn
 // from the answer of the Go side, and a disabled one sends nothing.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import type { Board, Control, Core, ProjectBoard, PullRequest, Starting, Step, Task } from "./core";
+import type { Board, Control, Core, ProjectBoard, PullRequest, SentBack, Starting, Step, Task, Update } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { TaskPanel } from "./TaskPanel";
 import { aProject, never, standIn } from "./test/core";
@@ -203,7 +204,7 @@ const thePullRequest: PullRequest = {
   mergeCommit: "",
   closedAt: null,
   github: null,
-  status: { state: "open", label: "In review", awaitsApproval: true, opening: false, controls: [] },
+  status: { state: "open", label: "In review", awaitsApproval: true, opening: false, fromBase: false, controls: [] },
   unfinished: "",
   waits: "",
 };
@@ -482,4 +483,107 @@ describe("The way to the pull request", () => {
     expect(await screen.findByRole("article")).toBeTruthy();
     expect(screen.queryByRole("complementary")).toBeNull();
   });
+
+  it("goes from Send back at its step to the pull request, with the form of the comment open", async () => {
+    const sendBack = vi.fn(() => never<SentBack>());
+    renderApp({ showPullRequest: () => Promise.resolve(returnablePullRequest), sendBack }, [
+      inReviewReturnable(enabled("send-back", "Send back"), enabled("update-from-base", "Update from base")),
+    ]);
+
+    const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    fireEvent.click(within(step).getByRole("button", { name: "Send back" }));
+
+    expect(await screen.findByRole("heading", { name: "Pull requests", level: 2 })).toBeTruthy();
+    const form = await screen.findByRole("form", { name: "Send task 5 back to its pack" });
+    expect(document.activeElement).toBe(within(form).getByRole("textbox", { name: "Your comment" }));
+    expect(sendBack).not.toHaveBeenCalled();
+  });
+
+  it("goes from Update from base at its step to the pull request, where the update runs once", async () => {
+    const updateFromBase = vi.fn(() => never<Update>());
+    renderApp({ showPullRequest: () => Promise.resolve(returnablePullRequest), updateFromBase }, [
+      inReviewReturnable(enabled("send-back", "Send back"), enabled("update-from-base", "Update from base")),
+    ]);
+
+    const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    fireEvent.click(within(step).getByRole("button", { name: "Update from base" }));
+
+    expect(await screen.findByRole("article")).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(updateFromBase).toHaveBeenCalledWith(5);
+    });
+    // Showing the pull request again does not start the update again.
+    fireEvent.click(screen.getByRole("button", { name: "All the cards" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add the cart" }));
+    expect(await screen.findByRole("article")).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(updateFromBase).toHaveBeenCalledTimes(1);
+  });
+
+  it("says on the pull request why Update from base pressed at its step was refused", async () => {
+    const reason =
+      "task 5: The worktree of the card holds a change to cart.go that no role committed: send the card back, and a role commits or undoes it.";
+    const updateFromBase = vi.fn(() => Promise.reject(new Error(reason)));
+    renderApp({ showPullRequest: () => Promise.resolve(returnablePullRequest), updateFromBase }, [
+      inReviewReturnable(enabled("send-back", "Send back"), enabled("update-from-base", "Update from base")),
+    ]);
+
+    const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    fireEvent.click(within(step).getByRole("button", { name: "Update from base" }));
+
+    expect(await screen.findByRole("article")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toBe(reason);
+  });
+
+  it("draws Send back and Update from base disabled at the step with their reasons, which send nothing and lead nowhere", async () => {
+    const held = "A role of this card has it now: it goes back to its pack only once that role is through.";
+    const showPullRequest = vi.fn(() => never<PullRequest>());
+    renderApp({ showPullRequest }, [
+      inReviewReturnable(
+        disabled("send-back", "Send back", held),
+        disabled("update-from-base", "Update from base", held),
+      ),
+    ]);
+
+    const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    for (const name of ["Send back", "Update from base"]) {
+      const button = within(step).getByRole("button", { name });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(button.getAttribute("title")).toBe(held);
+      fireEvent.click(button);
+    }
+
+    expect(screen.getByText(held).className).toBe("controls-reason");
+    expect(screen.queryByRole("heading", { name: "Pull requests", level: 2 })).toBeNull();
+    expect(showPullRequest).not.toHaveBeenCalled();
+  });
 });
+
+/** The card of task 5 in review, whose step of approval holds Send back and Update from base too, as the status gives them. */
+function inReviewReturnable(sendBack: Control, update: Control): Task {
+  return {
+    ...inReview,
+    status: {
+      ...inReview.status,
+      steps: inReview.status.steps.map((step) =>
+        step.kind === "approve" ? { ...step, controls: [enabled("approve", "Approve"), sendBack, update] } : step,
+      ),
+    },
+  };
+}
+
+/** The pull request of task 5, whose card can be sent back and updated from its base. */
+const returnablePullRequest: PullRequest = {
+  ...thePullRequest,
+  status: {
+    ...thePullRequest.status,
+    controls: [
+      enabled("approve", "Approve"),
+      enabled("send-back", "Send back"),
+      enabled("update-from-base", "Update from base"),
+      disabled("stop-open", "Stop opening", "This program is not opening the pull request of this card."),
+    ],
+  },
+};

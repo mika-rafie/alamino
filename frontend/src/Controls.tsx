@@ -22,23 +22,13 @@ interface ControlsProps {
 }
 
 /**
- * The actions the Go side lists that the window does not draw yet. Send back
- * and Update from base are done with the command for now: a follow-up adds
- * their buttons and their calls to the Go side, and until then they are left
- * out here rather than drawn as buttons that do nothing. The status that
- * lists them is not changed for the window.
- */
-const notDrawnYet: ReadonlySet<Action> = new Set<Action>(["send-back", "update-from-base"]);
-
-/**
  * The controls of something the Go side gave a status: every one it lists, in
  * its order, enabled or disabled with the reason it gives. Pressing a disabled
  * one sends nothing. Whether a control is enabled is never decided here, and
  * the Go side refuses an action its status disables, so a thing changed
  * meanwhile by the command is refused with the reason the command would print.
  */
-export function Controls({ controls: listed, label, calls, compact = false }: ControlsProps) {
-  const controls = listed.filter((control) => !notDrawnYet.has(control.action));
+export function Controls({ controls, label, calls, compact = false }: ControlsProps) {
   const [acting, setActing] = useState<Action | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [asked, setAsked] = useState<Action | null>(null);
