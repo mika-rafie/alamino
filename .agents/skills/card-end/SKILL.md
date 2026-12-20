@@ -22,15 +22,15 @@ While it is open, the person can send the card back to its pack with a comment, 
 - `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve, Send back and Update from base with their reasons.
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
-- `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `Settled`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
+- `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `WorkState`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
 - `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants
 
 - Open is enabled only for a fully run card (`handoff.Facts.FullyRun`) with no pull request, an open task, no turn of it recorded as going on, a confirmed recipe and the tools free, and no commit from the base to the head that adds, changes or removes a path the recipe copies.
-  Every commit counts and not only the final diff, since a push sends each of them.
-  Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`, `TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns`.
+  Every commit counts and not only the final diff, since a push sends each of them; a merge commit counts for what it wrote itself, against all of its parents (`Touched`), and the default branch's own commits are left out by the range, which starts at `handoff.Facts.Base`.
+  Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestTouchedCountsAMergeForWhatItWroteItself`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`, `TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns`.
 - One measurement takes the scores: the final commit is measured with the tools when they are ready, and without them otherwise, so the recipe still runs.
   A run without the tools stores an empty tools digest, so it is never taken for a measurement by them, and the text compares no score with it.
   The base is the sample of the card's base commit by the same tools, whoever took it, as long as its mutation ran on exactly the card's files there (`mutatedAt`, read from the commit with nothing checked out), since those are the files whose mutation the final commit has.
@@ -44,18 +44,26 @@ While it is open, the person can send the card back to its pack with a comment, 
 - One program at a time opens the pull request of a card, brings it up to date, sends its card back or updates its card from its base: `lockedCardEnd` checks the control, `lockPullRequest` holds `paths.PullRequestLock` from before the measurement until the record is written, though the tools are let go before the push, and the card is read and checked again once it is held.
   The lock also holds `paths.PullRequestRunning`, which a look sees (`Core.updating`, `CardEndFacts.Updating`), so the other controls say why they wait.
   Regression: `TestAPullRequestIsOpenedByOneProgramAtATime`, `TestAReturnIsRefusedWhileAnotherProgramUpdatesThePullRequest`.
-- Send back and Update from base are enabled only for an open pull request of an open task while no role has the card and no program holds its pull request; Update from base also needs a fully run card, a confirmed recipe and the tools free, as Open does.
+- The end of a card reads only the recipe a person stored (`cardRecipe`), as starting a task does: one that cannot be read is `CardEndFacts.RecipeUnreadable`, which disables Open and Update from base with its reason, and nothing else, so a pull request is still shown, drawn and approved; a recipe nobody stored is never confirmed and copies nothing, so the proposed one, and the survey it needs, are not read.
+  Regression: `TestAnOpenPullRequestIsShownAndApprovedWhateverBecameOfTheRecipe`.
+- Send back and Update from base are enabled only for an open pull request of an open task while no role has the card and no program holds its pull request; Update from base also needs a fully run card with no copied file on its branch, a worktree with no merge in progress that a return gave a role (`CardEndFacts.Merging`) and no change to a tracked file that no role committed (`CardEndFacts.Changed`), a confirmed recipe that can be read, and the tools free.
+  The worktree is read with no lock taken (`clone.WorkState`), so a role that commits there at the same time is not refused for it.
+  A file git neither tracks nor ignores, such as a report a test run left, holds nothing back, since a merge leaves it as it is; one where the default branch has a file, which the merge would write over, refuses the update once it is fetched, before anything is merged.
   What GitHub says holds neither back: a conflict is what an update is for.
-  Regression: `TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`.
+  Regression: `TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason`.
 - Send back posts the person's comment with `scm.Host.Comment`, on gh's standard input, and only then records the return (`handoff.Engine.SendBack`): a comment gh did not confirm leaves the card as it was, and says gh did not confirm it, since gh can post a comment and answer with something that is not its address.
   A comment is not posted twice: when the person gh is signed in as has more comments of that text on the pull request (`scm.Host.Comments`) than the sends back recorded with it, an earlier try posted it (`postedBefore`), and the send back records it without posting again.
   Regression: `TestACommentGhDidNotConfirmIsNotPostedTwice`.
   The comment reaches the entry role as data (the `handoff` skill), and nothing runs it.
   Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`.
-- Update from base fetches the default branch into the clone and merges it only when the card's branch does not have it, and only into a worktree with no merge in progress and nothing uncommitted.
-  The merge is worked out in the clone (`MergeTree`); a clean one is made there under the person's git identity, recorded (`handoff.Engine.Updated`) before the worktree moves to it, and the pull request is brought up to date.
+- Update from base fetches the default branch into the clone and merges it only when the card's branch does not have it.
+  It is refused before anything is merged when the default branch tracks a file the recipe copies (`trackedCopy`), since the recipe copies only files git does not track and could not run on the merge.
+  The merge is worked out in the clone (`MergeTree`); a clean one is made there under the person's git identity, asked of the status for a copied file it would push (`copiedIn` from the merged commit), then recorded (`handoff.Engine.Updated`) before the worktree moves to it, and the pull request is brought up to date.
+  So a merge is never recorded that could leave a card whose pull request can be neither brought up to date nor approved.
   A conflict is left in progress in the worktree, uncommitted, and given to `pack.Author` (`handoff.Engine.Conflicted`); a merge that cannot be recorded is aborted.
-  Regression: `TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest`, `TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt`.
+  The merge comes before the record, since a return recorded first would, after a kill, give a role a conflict its worktree does not hold, and a return is never taken back.
+  A merge in progress that no return covers (`covered`: a conflicting update merged that commit into the head the branch is at) was left by an update that stopped in between: it holds nothing back, and Update from base and Send back abort it first and say so (`undoStray`, `Update.Undid`, `SentBack.Undid`).
+  Regression: `TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest`, `TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt`, `TestAnUpdateThatWouldPushACopiedFileIsRefusedBeforeItIsRecorded`, `TestAnUpdateBringsInADefaultBranchThatChangedACopiedFile`, `TestAnUpdateUndoesAMergeAStoppedUpdateLeftAndSaysSo`, `TestASendBackUndoesAMergeAStoppedUpdateLeftAndSaysSo`.
 - Once the card of an open pull request is fully run again at a head the pull request does not show (`CardEndFacts.CardHead`), Approve is disabled, and Open, labelled "Update the pull request", brings it up to date (`bringUpToDate`): the recipe runs on the head and the tools measure it (`finalRun`), the head is pushed, which only moves the branch forward, and `db.ShowPullRequestAt` records the commit and the sample shown.
   It measures and writes the text as Open does (`measuredText`): the base sample, the diff and the work of each role are counted from `handoff.Facts.Base`, the commit of the default branch the last update merged, and the title and the text are written again on GitHub (`scm.Host.EditPR`) after the push and before the record, so a text that could not be written leaves Open enabled.
   The files the recipe copies are looked for from `handoff.Facts.Base` too.
@@ -64,9 +72,9 @@ While it is open, the person can send the card back to its pack with a comment, 
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.
   What GitHub says (state, head, checks, runs) is read each time and never stored as truth, except that a merge or a closing it reports is recorded.
-- Approve is disabled while there is no open pull request, once the task is closed, while a role of the card runs again, when the app's own test or lint commands on the commit shown did not pass, before GitHub was asked, while the head is not the commit shown, on a conflict, while GitHub has not settled mergeability, while the branch is behind and GitHub requires it up to date, and while a check failed, was cancelled or has not finished.
+- Approve is disabled while there is no open pull request, once the task is closed, while a role of the card runs again, while the card has not gone down its whole pack since it was given back, while its branch is at a commit the pull request does not show, when the app's own test or lint commands on the commit shown did not pass, before GitHub was asked, while the head is not the commit shown, on a conflict, while GitHub has not settled mergeability, while the branch is behind and GitHub requires it up to date, and while a check failed, was cancelled or has not finished.
   No check at all does not hold it back.
-  Regression: `TestApproveIsRefusedWhileSomethingHoldsItBack`, `TestApproveIsAllowedOnceEveryCheckPassed`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestThePullRequestOfAClosedTaskIsNotMerged`.
+  Regression: `TestApproveIsRefusedWhileSomethingHoldsItBack`, `TestACardSentBackIsNotApprovedUntilItWentDownItsPackAgain`, `TestApproveIsAllowedOnceEveryCheckPassed`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestThePullRequestOfAClosedTaskIsNotMerged`.
 - A task whose pull request is open is not closed: Done and Drop are disabled with the reason, one of the ordered `closingHolds` that `CardFacts.closingHeld` in `internal/status/card.go` reads (the `tasks` skill).
   A pull request closed on GitHub lifts that reason but not the last one, that a started task owns its worktree and its turns, since nothing yet cleans up after a dropped card: only a merge closes a started task for now.
   `closeTask` reads the card, so the core refuses what the status disables.

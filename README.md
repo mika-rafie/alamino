@@ -734,6 +734,9 @@ It reaches `gh` on its standard input and the role as data, and nothing in it is
 `alamino pr update` fetches the default branch into alamino's clone and merges it into the card's branch, unless the branch has it already.
 A clean merge is made in alamino's clone, under the git identity you commit with, then tested and measured like the final commit, pushed, and the pull request shows it, with its title and text written again.
 A merge that conflicts is left in the card's worktree for the role that writes the change, and the card goes down the pack again from that role.
+It waits while the card's worktree holds a change to a tracked file that no role committed: send the card back, and a role commits or undoes it.
+A file git neither tracks nor ignores, such as a report a test run left, stays as it is, unless the default branch has a file at that path.
+An update that was stopped in the middle of a conflicting merge is undone by the next update or send back, which says so.
 
 Once a card sent back or given a conflict went down its pack again, `alamino pr open` brings the pull request up to date: it runs the recipe on the new head and measures it, pushes it, writes the title and the text of the pull request again from what was recorded, and the pull request shows the new head.
 So the tests, the scores and the risks in its text are of the commit Approve merges.
