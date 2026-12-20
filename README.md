@@ -465,6 +465,7 @@ The app runs the cards while it is open, and `alamino card run` runs them in a t
 One program runs them at a time: `alamino card run` is refused while the app is open, and the app takes up a card you started with the command.
 A turn runs for an hour at most, and two run at one time across the cards; `--max-wall-time` and `--max-running` change that for `alamino card run`.
 A turn that alamino stopped when it quit is resumed when the cards run again.
+A role that ends its turns without handing its work on, finishing it or asking anything is resumed five times in a row at most, and then its step failed and waits for Retry.
 
 | Command | What it does |
 | --- | --- |
@@ -681,8 +682,7 @@ One setup or measurement runs at a time, in either program.
 ### Open and approve the pull request of a card
 
 A task started with a pack becomes a card: a branch of alamino's clone with a worktree under `cards/` in the data folder, where the roles of the pack take turns.
-Once its last role handed off, the card's pull request can be opened.
-No command starts a card or runs its roles yet.
+Once its last role handed off and no turn of it runs, the card's pull request can be opened.
 
 ```sh
 alamino pr open 12
@@ -691,7 +691,7 @@ alamino pr open 12
 `alamino pr open` runs the recipe on the final commit of the card and measures it, as a measurement does, and measures the commit the card started from too when the tools are set up and it was not measured.
 With the tools not set up, the recipe still runs and the scores are said to be not taken.
 When the commit the card started from cannot be measured, an install broken there say, it is said to be not measured and the pull request still opens.
-It writes the title in the project's convention and the text from what was recorded of the card: the task, what changed and who changed it, the risks, the testing, and what each role did.
+It writes the title in the project's convention and the text from what was recorded of the card: the task, what changed and who changed it, the risks, the testing, and what each role did, with the agent it ran on, the tokens it reported and how long it ran.
 Then it pushes the card's branch from alamino's clone to GitHub and opens the pull request into the default branch.
 When the push or the opening failed, running it again keeps the run of the final commit the first try took, as long as the recipe is the same and every command of it passed.
 A branch with a commit that adds a file the recipe copies from your checkout is not pushed, and the command names the file.
@@ -711,7 +711,7 @@ A merge can start a deploy. To merge it, run:
 ```
 
 Approve merges the head commit alamino showed and tested, as one squashed commit, and nothing else: GitHub refuses the merge when the head moved.
-It is disabled while the head is not that commit, while the pull request conflicts with its base, when alamino's own run of the recipe did not pass, and while a check on GitHub failed or has not finished.
+It is disabled while a role of the card has it again, while the head is not that commit, while the pull request conflicts with its base, when alamino's own run of the recipe did not pass, and while a check on GitHub failed or has not finished.
 A pull request with no check is not held back by checks.
 Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
 A merge made on GitHub is found the same way by the next `alamino pr show`.
