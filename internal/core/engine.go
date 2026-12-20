@@ -242,6 +242,11 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 		if err != nil {
 			return nilWhenStopped(ctx, err)
 		}
+		// Whether a step ran is looked at before the read: a step that ends
+		// while the cards are read can leave a turn to run, which only the
+		// next read sees, so the run ends only when no step ran during the
+		// read and none was started by it.
+		idle := r.idle()
 		started := false
 		for _, card := range cards {
 			if ctx.Err() != nil {
@@ -273,7 +278,10 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 				r.tell(ctx, card.ID, err)
 			}()
 		}
-		if r.opts.UntilIdle && !started && r.idle() {
+		if c.scanned != nil {
+			c.scanned(started, r.isBusy)
+		}
+		if r.opts.UntilIdle && idle && !started {
 			return nil
 		}
 		select {

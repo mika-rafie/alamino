@@ -41,6 +41,11 @@ type Core struct {
 	// the place of the one found on the PATH: nil for the programs, and the
 	// fake agent in tests.
 	agentPrograms map[types.AgentName]string
+	// scanned is called by the run of the cards each time it has read
+	// every card, with whether it started a step and a look at whether a
+	// card has a step running. It is nil for the programs: a test sets it
+	// to end a step at a moment of its choosing.
+	scanned func(started bool, busy func(cardID int64) bool)
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex

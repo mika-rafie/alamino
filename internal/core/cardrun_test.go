@@ -753,6 +753,35 @@ func TestATurnBeyondTheCapIsQueuedWithItsReason(t *testing.T) {
 	})
 }
 
+// A run that ends when nothing is left to run does not end while a step
+// that ended during its read of the cards left a turn to run: here the
+// coder's turn ends while the run reads the cards, and the cleaner still
+// runs.
+func TestARunUntilIdleDoesNotEndWhileAStepEndsDuringItsRead(t *testing.T) {
+	f := newCardRun(t, nil, `actions:
+  - env: {SWARMFORGE_ROLE: coder}
+    missing: [tmp/waited]
+    edits:
+      - {path: tmp/waited, new: "yes\n"}
+    delay_ms: 1500
+`+handsOff("coder", "cleaner", "feature.txt")+handsOff("cleaner", "coder", "feature.txt"))
+	task := f.start("Show the total", "")
+	// When a read of the cards started nothing while a step runs, the step
+	// ends before the run looks at whether anything runs.
+	f.c.scanned = func(started bool, busy func(int64) bool) {
+		if started || !busy(task.ID) {
+			return
+		}
+		for deadline := time.Now().Add(time.Minute); busy(task.ID) && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	f.run()
+	if task := f.task(task.ID); !fullyRun(task) {
+		t.Fatalf("the run ended with the card at %+v:\n%s", task.Status, f.ran())
+	}
+}
+
 // The app runs the cards while it is open. The command started at the same
 // time is refused, sees the cards run elsewhere, and a card it starts is
 // taken up by the app.
