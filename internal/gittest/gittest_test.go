@@ -169,6 +169,26 @@ func TestTemplatesOfOtherNamesAreMadeSideBySide(t *testing.T) {
 	}
 }
 
+func TestATemplateKeepsItsSymbolicLinks(t *testing.T) {
+	if err := os.Symlink("target", filepath.Join(t.TempDir(), "link")); err != nil {
+		t.Skipf("this system makes no symbolic link for a test: %v", err)
+	}
+	name := fmt.Sprintf("%s %d", t.Name(), runs.Add(1))
+	r := Template(t, name, func(r *Repo) {
+		r.Write("README.md", "# links\n")
+		if err := os.Symlink("README.md", filepath.Join(r.Dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		r.Commit("link to the readme")
+	})
+	if link, err := os.Readlink(filepath.Join(r.Dir, "link")); err != nil || link != "README.md" {
+		t.Errorf("the link of the copy leads to %q (err %v), want README.md", link, err)
+	}
+	if status := r.Git("--no-optional-locks", "status", "--porcelain"); status != "" {
+		t.Errorf("a copy with a link is not clean:\n%s", status)
+	}
+}
+
 func TestACheckoutIsOfTheAddressOnGitHubOnItsBranchMain(t *testing.T) {
 	repo := NewRepo(t)
 	repo.Write("README.md", "# a\n")

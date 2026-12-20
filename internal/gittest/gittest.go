@@ -244,8 +244,9 @@ func makeTemplate(t testing.TB, name string, entry *template, build func(*Repo))
 	return dir
 }
 
-// copyTree copies the files and folders under from to the folder to, with
-// their permissions.
+// copyTree copies the files, folders and symbolic links under from to the
+// folder to, files and folders with their permissions and links as they
+// read.
 func copyTree(from, to string) error {
 	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -265,8 +266,14 @@ func copyTree(from, to string) error {
 			return os.MkdirAll(target, info.Mode().Perm()|0o700)
 		case info.Mode().IsRegular():
 			return copyFile(path, target, info.Mode().Perm())
+		case info.Mode()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
 		default:
-			return fmt.Errorf("%s is neither a file nor a folder", path)
+			return fmt.Errorf("%s is neither a file, a folder nor a symbolic link", path)
 		}
 	})
 }
