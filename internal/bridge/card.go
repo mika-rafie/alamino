@@ -98,8 +98,8 @@ func (s *Service) RetryTask(ctx context.Context, id int64) (core.Task, error) {
 // ShowPullRequest returns the pull request of the card of a task as GitHub
 // has it now, as alamino pr show --json prints it. It asks GitHub once the
 // pull request is opened, so the page calls it when the screen opens and
-// when the person asks, and never on a change. A merge GitHub reports is
-// recorded and the card cleaned up, as the command does.
+// when the person asks, and never on a change. A merge or a closing GitHub
+// reports is recorded and the card ended, as the command does.
 func (s *Service) ShowPullRequest(ctx context.Context, task int64) (core.PullRequest, error) {
 	c, err := s.opened()
 	if err != nil {
