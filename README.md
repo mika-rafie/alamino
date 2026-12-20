@@ -15,7 +15,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
-| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, and the pull request of a card is opened, shown and approved from the command |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, and the pull request of a card is opened, shown and approved from the command and from the Pull requests screen of the app |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
@@ -34,6 +34,10 @@ What works today:
 - In Quality you set up the quality tools, after reading what the setup reaches, and you measure a project, as `alamino tools setup` and `alamino quality measure` do, see each step as it runs, and stop either.
   It shows the tools as `alamino tools status` does, and the scores of each project commit by commit as `alamino quality show` does, with a score that was not taken said as such.
   A setup or a measurement that the command runs shows there too, and the window starts none until it ends.
+- In the window you start a task of the backlog, after reading what starting exposes, with the pack you choose, answer the question a role asked in a box under it, and run again a step that failed, as `alamino task start`, `alamino card answer` and `alamino card retry` do.
+  What waits on you on the board leads to the box that answers a question, and to the pull request that waits for your approval.
+- In Pull requests you read the pull request of a card as `alamino pr show` prints it: its title and description, its files, the checks on its head, alamino's own test run, and the workflow runs of its merge commit once it is merged.
+  You open it there as `alamino pr open` does, see each step as it runs, and stop it, and you approve it after reading the branch it merges into and the subject of its commit.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -480,6 +484,9 @@ The control that moves a card, Answer or Retry, is on the step it is at.
 A started task cannot be closed yet, since its worktree and its turns would be left with no owner.
 `task start`, `card turns`, `card answer` and `card retry` print JSON with `--json`.
 
+In the window, Start on a task of the backlog opens a form in the panel of the task with the notice `alamino task start` prints and the packs, `two-pack` chosen.
+A question waits under What waits on you, on the board and in the panel, with a box that answers it, and Retry is on the step that failed.
+
 ### Read your plans
 
 A plan file is a Markdown file of your checkout in which you wrote what you mean to do.
@@ -725,6 +732,11 @@ Once the merge is done, `alamino pr approve` exits 0 even when what follows it f
 
 Each prints JSON with `--json`: `alamino pr approve` without `--yes` prints the pull request it would merge.
 
+In the window, the Pull requests screen lists the started cards, and the steps of a card, what waits on you and the panel of a task lead to the pull request of one.
+It shows what `alamino pr show` prints, asks GitHub when it opens and when you ask, and never in the background.
+Open there shows each command and tool as it runs, then the push, and Stop opening stops it, as Ctrl-C stops `alamino pr open`.
+Approve shows the branch it merges into and the subject of its commit, as `alamino pr approve` says them, and merges that head under that subject only: a pull request that changed since it was shown is refused.
+
 ## Security notes
 
 These are the risks that stay with you when you run alamino.
@@ -738,8 +750,8 @@ What is true today:
 - **The window runs only the app's own script.**
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
-  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions, the setup recipes, the quality tools and the scores as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json`, `alamino recipe files --json`, `alamino tools status --json` and `alamino quality show --json` print them, what confirming a recipe allows, what setting the tools up reaches, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, and `alamino recipe check`, `alamino tools setup` and `alamino quality measure`, which it can also stop.
+  What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions, the setup recipes, the quality tools and the scores as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json`, `alamino recipe files --json`, `alamino tools status --json` and `alamino quality show --json` print them, the pull request of a card as `alamino pr show --json` prints it, what confirming a recipe allows, what setting the tools up reaches, what starting a task exposes and the packs it can go down, opening an `https` address in your browser, and logging a policy violation.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, `alamino task start`, `alamino card answer` and `alamino card retry`, `alamino recipe check`, `alamino tools setup`, `alamino quality measure` and `alamino pr open`, which it can also stop, and `alamino pr approve --yes`.
   Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan, of a recipe, of the tools or of a measurement disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
@@ -752,8 +764,12 @@ What is true today:
   Setting the tools up reaches PyPI and the releases of the language pack on GitHub, as `alamino tools setup` does, and the page starts it only after showing the same notice the command prints, and only when the status of the tools allows it.
   Measuring a project runs its confirmed recipe and its tests with the quality tools, as `alamino quality measure` does, in a working tree under the data folder that is removed when the measurement ends, is stopped, or the app quits.
   Quitting the app during a setup stops it, and the next setup does what it left; the page is told each step of either as it starts and ends, and never what it printed, which stays in its log.
+  The page starts a task only after showing the notice `alamino task start` prints, and its roles then run as they do for the command.
+  Showing a pull request runs `gh`, as `alamino pr show` does, when the screen opens and when you ask, and never in the background.
+  Opening one runs the recipe and measures, pushes the card's branch and runs `gh`, as `alamino pr open` does, in a working tree under the data folder that is removed when the opening ends, is stopped, or the app quits; the page is told each step and never what a command printed.
+  The page approves a pull request by the head commit and the subject it showed, and the program asks GitHub again first, so a pull request changed behind it is refused.
   Apart from those and from opening an address in your browser, nothing the page can ask runs a program, reads a file of your checkout or reaches the network.
-  The program tells the page when its database changed, or when a check, a setup or a measurement started or ended, and the page then reads again what it shows; the message carries nothing else.
+  The program tells the page when its database changed, or when a check, a setup, a measurement or an opening started or ended, and the page then reads again what it shows; the message carries nothing else.
   `make windowcheck` opens the real window and checks each refusal, then opens it without the policy and checks that each of those checks fails there.
 - **The window still carries the Wails runtime.**
   A script running in the page can reach what Wails itself offers a page, such as window control, the clipboard and dialogs, and alamino does not narrow that.
@@ -781,7 +797,8 @@ What is true today:
   A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
   So can what GitHub says of a pull request, such as its title or the name of a check.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
-  The window shows a task, the text of a plan and what a session file names as plain text, and never as markup: a plan's Markdown is shown as it is written, not drawn.
+  The window shows a task, the text of a plan, what a session file names, a question a role asked and what GitHub says of a pull request as plain text, and never as markup: a plan's Markdown is shown as it is written, not drawn.
+  The description of a pull request is drawn from its Markdown by the window's own code, which builds no markup from it, loads no image and opens a link only in your browser.
   A task is kept exactly as it was typed, and nothing in it is ever run.
 - **alamino reads the plan files of your checkouts and keeps their text.**
   `alamino plan list`, and Plans in the app, open the Markdown files of a registered checkout whose name matches a plan file name, committed or not, up to 1 MB each.
@@ -826,14 +843,15 @@ What is true today:
   The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
 - **alamino acts on GitHub with your login.**
-  `alamino pr open`, `alamino pr show` and `alamino pr approve` run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read and merge the pull request of a card.
+  `alamino pr open`, `alamino pr show` and `alamino pr approve`, and Open, the Pull requests screen and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read and merge the pull request of a card.
   The text of a pull request is written from what alamino recorded of the card, and never holds a file the recipe copies: a branch with a commit that adds one is not pushed.
-  A merge can start a deploy, so `alamino pr approve` merges only with `--yes`, only the head commit it showed and tested, and only while the status of the pull request allows it.
+  A merge can start a deploy, so `alamino pr approve` merges only with `--yes`, and the app only after a confirmation that names the branch and the subject, only the head commit it showed and tested, and only while the status of the pull request allows it.
   An error from `gh` or `git` is shown with your home folder and any password in an address taken out.
 - **Role agents run with their permission checks bypassed.**
   A role is a coding agent working alone in the worktree of a card, and it cannot stop to ask before each command.
   Whatever an agent can do with your user account, a role can do.
   Roles run only for a task you started, while the app is open or while `alamino card run` runs.
+  `alamino task start`, and Start in the app, say so before the card starts.
 - **Role agents can read the secrets you let the app copy.**
   When a card's worktree is made ready, the files the confirmed recipe names, such as an `.env`, are copied into it, readable by your user only, and its install commands run there with a shell, as a check runs them.
   The clone is told to ignore those paths, and their contents never enter the database or the window, but the agent working there can read them.
@@ -854,8 +872,6 @@ What the role pipeline adds when the rest of it lands, in phase 3:
 
 - **The worktree of a dropped card and its copied files are removed with it.**
   Today a started task cannot be closed, so its worktree, with the copies, stays under `cards/` until its pull request is merged, which removes it.
-- **The app acts on GitHub with your login.**
-  Opening, reading and approving a pull request in the window will run `gh` as the commands above do.
 
 ## Development
 

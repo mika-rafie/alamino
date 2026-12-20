@@ -17,6 +17,7 @@ import (
 
 	"github.com/mika-rafie/alamino/internal/cli"
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
@@ -44,9 +45,10 @@ func waits() string {
 
 // confirmedShop registers the shop with a file git ignores in its checkout,
 // gives it a recipe of the commands given and confirms it, with the command.
-func confirmedShop(t *testing.T, install, test, lint string) {
+// It returns the repository that stands in for the shop on GitHub.
+func confirmedShop(t *testing.T, install, test, lint string) *gittest.Repo {
 	t.Helper()
-	shopWithSecrets(t)
+	origin := shopWithSecrets(t)
 	written, err := json.Marshal(map[string]any{"recipe": map[string]any{
 		"version": 1,
 		"folders": []map[string]any{{"path": ".", "install": []string{install}, "test": []string{test}, "lint": []string{lint}}},
@@ -65,6 +67,7 @@ func confirmedShop(t *testing.T, install, test, lint string) {
 		t.Fatal(err)
 	}
 	command(t, "recipe", "confirm", "--project", "shop", shown.Fingerprint)
+	return origin
 }
 
 // steps keeps the steps of a check the page is told, as they come.

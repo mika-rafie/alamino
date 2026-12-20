@@ -284,13 +284,16 @@ func (c *Core) startCheck(ctx context.Context, projectID int64) (context.Context
 	}, nil
 }
 
-// stopRuns stops every check, setup of the tools, measurement and run of
-// the cards this program runs, and returns once each has ended and its
-// working tree is gone. None starts after it.
+// stopRuns stops every check, setup of the tools, measurement, opening of a
+// pull request and run of the cards this program runs, and returns once each
+// has ended and its working tree is gone. None starts after it.
 func (c *Core) stopRuns() {
 	c.runs.Lock()
 	c.closing = true
 	for _, running := range c.checks {
+		running.stop()
+	}
+	for _, running := range c.openings {
 		running.stop()
 	}
 	if c.tooling != nil {

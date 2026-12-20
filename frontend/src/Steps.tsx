@@ -4,8 +4,10 @@
 // nothing here decides a step, and no role of a pack is named.
 import { useId, type ReactNode } from "react";
 
+import { useActs, type Ask } from "./acts";
 import { Controls } from "./Controls";
 import type { Step, StepState, Wait } from "./core";
+import { useTaskCalls } from "./TaskControls";
 
 /**
  * What is drawn inside the ring of a step, by its state: a check for done, a
@@ -36,7 +38,40 @@ function StepMark({ state }: { state: StepState }) {
   );
 }
 
+/**
+ * Says the card reached its pull request: the step that opens it or the one
+ * that approves it is behind the card or is where it stands, so the screen of
+ * the pull request has something to show.
+ */
+function reachedThePullRequest(steps: Step[]): boolean {
+  return steps.some(
+    (step) => (step.kind === "pull-request" || step.kind === "approve") && step.state !== "not-reached",
+  );
+}
+
+/** The way to the screen of the pull request of the card of a task, where it is opened, read and approved. */
+function ToThePullRequest({ task }: { task: number }) {
+  const acts = useActs();
+  if (acts === null) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className="link-button step-pull-request"
+      onClick={() => {
+        acts.pullRequest(task);
+      }}
+    >
+      See the pull request
+      <span className="visually-hidden"> (task {task})</span>
+    </button>
+  );
+}
+
 interface StepLineProps {
+  /** The task whose card the steps are of. */
+  task: number;
   steps: Step[];
   /** What the line says to a screen reader, such as "Steps of task 12". */
   label: string;
@@ -44,9 +79,11 @@ interface StepLineProps {
 
 /**
  * The steps of a card on one line, each with its mark, then what a step that
- * has something to say says, and the controls the answer gives a step.
+ * has something to say says, the controls the answer gives a step, and the
+ * way to the pull request once the card reached it.
  */
-export function StepLine({ steps, label }: StepLineProps) {
+export function StepLine({ task, steps, label }: StepLineProps) {
+  const calls = useTaskCalls(task);
   return (
     <div className="step-line">
       <ol className="steps" aria-label={label}>
@@ -77,21 +114,33 @@ export function StepLine({ steps, label }: StepLineProps) {
               key={step.id}
               controls={step.controls}
               label={`What can be done at the step ${step.label}`}
-              calls={{}}
+              calls={calls}
               compact
             />
           ),
       )}
+      {reachedThePullRequest(steps) && <ToThePullRequest task={task} />}
     </div>
   );
+}
+
+interface StepListProps {
+  /** The task whose card the steps are of. */
+  task: number;
+  steps: Step[];
+  titleId: string;
+  /** Opens the form of Start or Answer beside the steps. */
+  onAsk?: ((act: Ask) => void) | undefined;
 }
 
 /**
  * The steps of a card a step per row, for the panel of its task: the mark,
  * the name, the state, and what the step says, with every reason of its
- * controls written out.
+ * controls written out. The steps of the pull request lead to its screen
+ * once the card reached them.
  */
-export function StepList({ steps, titleId }: { steps: Step[]; titleId: string }) {
+export function StepList({ task, steps, titleId, onAsk }: StepListProps) {
+  const calls = useTaskCalls(task, onAsk);
   return (
     <ol className="step-list" aria-labelledby={titleId}>
       {steps.map((step) => (
@@ -104,8 +153,9 @@ export function StepList({ steps, titleId }: { steps: Step[]; titleId: string })
             </p>
             {step.note !== "" && <p className="step-row-note">{step.note}</p>}
             {step.controls.length > 0 && (
-              <Controls controls={step.controls} label={`What can be done at the step ${step.label}`} calls={{}} />
+              <Controls controls={step.controls} label={`What can be done at the step ${step.label}`} calls={calls} />
             )}
+            {step.kind === "pull-request" && reachedThePullRequest(steps) && <ToThePullRequest task={task} />}
           </div>
         </li>
       ))}
@@ -129,8 +179,8 @@ export function WaitText({ wait }: { wait: Wait }) {
   );
 }
 
-/** What of a task waits on the person, under a heading, in the panel of the task. */
-export function Waits({ waits }: { waits: Wait[] }) {
+/** What of a task waits on the person, under a heading, in the panel of the task, then what answers it there. */
+export function Waits({ waits, children }: { waits: Wait[]; children?: ReactNode }) {
   const titleId = useId();
   if (waits.length === 0) {
     return null;
@@ -147,6 +197,7 @@ export function Waits({ waits }: { waits: Wait[] }) {
           </li>
         ))}
       </ul>
+      {children}
     </section>
   );
 }

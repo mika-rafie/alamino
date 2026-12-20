@@ -192,7 +192,7 @@ func (en *ending) show(taskID int64) PullRequest {
 
 func (en *ending) open(taskID int64) PullRequest {
 	en.t.Helper()
-	pr, err := en.c.OpenPullRequest(ctx, taskID, MeasureOptions{})
+	pr, err := en.c.OpenPullRequest(ctx, taskID, OpenProgress{})
 	if err != nil {
 		en.t.Fatalf("OpenPullRequest: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestThePipelineOfACardItsRolesRanNamesTheAgentTokensAndTimeOfEachRole(t *te
 		t.Fatalf("the card ends as %+v:\n%s", task.Status, f.ran())
 	}
 
-	if _, err := f.c.OpenPullRequest(ctx, task.ID, MeasureOptions{}); err != nil {
+	if _, err := f.c.OpenPullRequest(ctx, task.ID, OpenProgress{}); err != nil {
 		t.Fatalf("OpenPullRequest: %v", err)
 	}
 	call, ok := fake.Last("pr", "create")
@@ -403,13 +403,13 @@ func TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns(t *testing.T) {
 func TestACardThatDidNotGoDownItsWholePackIsNotOpened(t *testing.T) {
 	en := newEnding(t, checkable(printsEnv()))
 	task, card := en.started("Keep the total", "two-pack")
-	_, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	_, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.OpenPullRequest, "its last role has not handed off yet")
 
 	// A commit after the terminal broadcast is one no role audited.
 	en.fullyRun(card, nil)
 	en.commit(card, map[string]string{"late.txt": "late\n"})
-	_, err = en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.OpenPullRequest, "a commit after its last role handed off")
 
 	if en.onGitHub(card.Branch) || len(en.fake.Calls()) != 0 {
@@ -420,7 +420,7 @@ func TestACardThatDidNotGoDownItsWholePackIsNotOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = en.c.OpenPullRequest(ctx, other.ID, MeasureOptions{})
+	_, err = en.c.OpenPullRequest(ctx, other.ID, OpenProgress{})
 	refusedFor(t, err, status.OpenPullRequest, "not started with a pack")
 }
 
@@ -433,7 +433,7 @@ func TestABranchThatAddsACopiedFileIsNotPushed(t *testing.T) {
 	if got := en.pullRequest(task.ID).Status; got.State != status.NoPullRequest {
 		t.Fatalf("the status is %+v", got)
 	}
-	_, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	_, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.OpenPullRequest, "adds api/.env, a file the recipe copies")
 
 	if en.onGitHub(card.Branch) || len(en.fake.Calls()) != 0 {
@@ -709,11 +709,15 @@ func TestThePullRequestOfAClosedTaskIsNotMerged(t *testing.T) {
 func TestTheCoreDoesExactlyWhatThePullRequestStatusEnables(t *testing.T) {
 	acts := map[status.Action]func(en *ending, task int64) error{
 		status.OpenPullRequest: func(en *ending, task int64) error {
-			_, err := en.c.OpenPullRequest(ctx, task, MeasureOptions{})
+			_, err := en.c.OpenPullRequest(ctx, task, OpenProgress{})
 			return err
 		},
 		status.Approve: func(en *ending, task int64) error {
 			_, err := en.approve(task)
+			return err
+		},
+		status.StopOpening: func(en *ending, task int64) error {
+			_, err := en.c.StopOpening(ctx, task)
 			return err
 		},
 	}
@@ -813,7 +817,7 @@ func TestAnErrorOfGitHubOrOfThePushNamesNoHomeAndNoCredentials(t *testing.T) {
 		en.fake.Change(func(f *fakegh.Forge) {
 			f.Fail = map[string]string{"pr create": "could not read " + filepath.Join(home, ".config", "gh", "hosts.yml") + " for https://user:hunter2@github.com/acme/shop"}
 		})
-		_, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+		_, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 		if err == nil {
 			t.Fatal("a failure of gh opened a pull request")
 		}
@@ -837,7 +841,7 @@ func TestAnErrorOfGitHubOrOfThePushNamesNoHomeAndNoCredentials(t *testing.T) {
 		repo := en.c.cloneOf(1)
 		gittest.Run(t, repo.Dir(), "remote", "set-url", "origin", address)
 		gittest.Run(t, repo.Dir(), "config", "url."+gone+".insteadOf", address)
-		_, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+		_, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 		if err == nil {
 			t.Fatal("a push to nowhere opened a pull request")
 		}
@@ -885,7 +889,7 @@ func TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady(t *testing.
 				runs++
 			}
 		}}
-		if _, err := c.OpenPullRequest(ctx, task, opts); err != nil {
+		if _, err := c.OpenPullRequest(ctx, task, OpenProgress{Measure: opts}); err != nil {
 			t.Fatalf("OpenPullRequest: %v", err)
 		}
 		return runs
@@ -980,7 +984,7 @@ func TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn(t *testing.T) {
 	task, card := en.started("Keep the total", "two-pack")
 	head := en.fullyRun(card, nil)
 	logs := map[string]string{}
-	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Started: func(commit, log string) { logs[commit] = log }}); err != nil {
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{Measure: MeasureOptions{Started: func(commit, log string) { logs[commit] = log }}}); err != nil {
 		t.Fatalf("OpenPullRequest: %v", err)
 	}
 	base, final := logs[card.BaseCommit], logs[head]
@@ -1002,7 +1006,7 @@ func TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened(t *testing
 	en, _ := withTools(t, r)
 	task, card := en.started("Keep the total", "two-pack")
 	en.fullyRun(card, map[string]string{"api/installable": "yes\n"})
-	opened, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	opened, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 	if err != nil {
 		t.Fatalf("a base whose install fails kept the pull request from opening: %v", err)
 	}
@@ -1030,11 +1034,11 @@ func TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore(t *testing.T
 		t.Fatal(err)
 	}
 	crapper := 0
-	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Tool: func(run ToolRun) {
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{Measure: MeasureOptions{Tool: func(run ToolRun) {
 		if run.Tool == "crapper" {
 			crapper++
 		}
-	}}); err != nil {
+	}}}); err != nil {
 		t.Fatalf("OpenPullRequest: %v", err)
 	}
 	if crapper != 2 {
@@ -1054,7 +1058,7 @@ func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
 	task, card := en.started("Keep the total", "two-pack")
 	head := en.fullyRun(card, nil)
 	en.fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr create": "HTTP 502: Bad Gateway"} })
-	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{}); err == nil {
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{}); err == nil {
 		t.Fatal("a failure of gh opened a pull request")
 	}
 	first, ok, err := en.c.db.SampleOfCard(ctx, card.ID, head, "")
@@ -1064,7 +1068,7 @@ func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
 
 	en.fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
 	ran := 0
-	opened, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Ran: func(setup.Command) { ran++ }})
+	opened, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{Measure: MeasureOptions{Ran: func(setup.Command) { ran++ }}})
 	if err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -1076,7 +1080,7 @@ func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
 	other, card2 := en.started("Count the items", "two-pack")
 	head2 := en.fullyRun(card2, nil)
 	en.fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr create": "HTTP 502: Bad Gateway"} })
-	if _, err := en.c.OpenPullRequest(ctx, other.ID, MeasureOptions{}); err == nil {
+	if _, err := en.c.OpenPullRequest(ctx, other.ID, OpenProgress{}); err == nil {
 		t.Fatal("a failure of gh opened a pull request")
 	}
 	r := checkable(printsEnv())
@@ -1090,7 +1094,7 @@ func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
 	}
 	en.fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
 	ran = 0
-	if _, err := en.c.OpenPullRequest(ctx, other.ID, MeasureOptions{Ran: func(setup.Command) { ran++ }}); err != nil {
+	if _, err := en.c.OpenPullRequest(ctx, other.ID, OpenProgress{Measure: MeasureOptions{Ran: func(setup.Command) { ran++ }}}); err != nil {
 		t.Fatalf("the retry with the recipe changed: %v", err)
 	}
 	if ran != 4 {
@@ -1112,7 +1116,7 @@ func TestAPullRequestIsOpenedByOneProgramAtATime(t *testing.T) {
 	if err != nil || !held {
 		t.Fatalf("TryLock: %v, %v", held, err)
 	}
-	_, err = en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
 	if err == nil || !strings.Contains(err.Error(), "being opened by another alamino program") {
 		t.Errorf("opened while another program opens it: %v", err)
 	}

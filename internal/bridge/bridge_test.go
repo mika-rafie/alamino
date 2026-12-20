@@ -20,12 +20,14 @@ import (
 // surface, so a new binding is a deliberate change to this test.
 func TestTheWindowCanCallOnlyTheListedMethods(t *testing.T) {
 	want := []string{
-		"About", "AddProject", "AddTask", "AddTaskFromPlanItem", "Board", "CaptureSessions", "CheckRecipe", "ConfirmRecipe",
-		"CopyCandidates", "DropRecipeFolder", "DropTask", "MarkTaskDone", "MeasureQuality", "OpenExternal", "PlanItem",
-		"Plans", "Project", "Projects", "ProposedRecipe", "Quality", "Recipe", "RecipeNotice", "RefreshPlans",
-		"RefreshProject", "RemoveProject", "ReportViolation", "ResetRecipe", "Sessions", "SetProjectMission",
-		"SetProjectPlanPatterns", "SetProjectTitle", "SetRecipeCopy", "SetRecipeFolder", "SetUpTools", "StopCheck",
-		"StopMeasurement", "StopSetup", "Task", "Tasks", "Tools", "ToolsNotice",
+		"About", "AddProject", "AddTask", "AddTaskFromPlanItem", "AnswerTask", "ApprovePullRequest", "Board",
+		"CaptureSessions", "CheckRecipe", "ConfirmRecipe", "CopyCandidates", "DropRecipeFolder", "DropTask",
+		"MarkTaskDone", "MeasureQuality", "OpenExternal", "OpenPullRequest", "PlanItem", "Plans", "Project",
+		"Projects", "ProposedRecipe", "Quality", "Recipe", "RecipeNotice", "RefreshPlans", "RefreshProject",
+		"RemoveProject", "ReportViolation", "ResetRecipe", "RetryTask", "Sessions", "SetProjectMission",
+		"SetProjectPlanPatterns", "SetProjectTitle", "SetRecipeCopy", "SetRecipeFolder", "SetUpTools",
+		"ShowPullRequest", "StartTask", "Starting", "StopCheck", "StopMeasurement", "StopOpening", "StopSetup",
+		"Task", "Tasks", "Tools", "ToolsNotice",
 	}
 
 	serviceType := reflect.TypeFor[*Service]()
