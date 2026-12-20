@@ -15,7 +15,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
-| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: the handoffs of a card, and its pull request opened, shown and approved from the command |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
@@ -43,6 +43,8 @@ What works today:
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
 - `alamino tools setup` sets up the three tools alamino measures quality with, and `alamino tools status` says what they still miss.
 - `alamino quality measure` measures a project at the head of its default branch, and `alamino quality show` shows its scores commit by commit.
+- `alamino pr open` opens the pull request of a card whose last role handed off, `alamino pr show` shows it as GitHub has it, and `alamino pr approve` merges it.
+  No command starts a card or runs its roles yet.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -632,6 +634,50 @@ Quality in the app shows the same scores, measures the same way with neither opt
 It compares a score with the measurement before only when both ran the same tools, and draws no score that was not taken.
 One setup or measurement runs at a time, in either program.
 
+### Open and approve the pull request of a card
+
+A task started with a pack becomes a card: a branch of alamino's clone with a worktree under `cards/` in the data folder, where the roles of the pack take turns.
+Once its last role handed off, the card's pull request can be opened.
+No command starts a card or runs its roles yet.
+
+```sh
+alamino pr open 12
+```
+
+`alamino pr open` runs the recipe on the final commit of the card and measures it, as a measurement does, and measures the commit the card started from too when the tools are set up and it was not measured.
+With the tools not set up, the recipe still runs and the scores are said to be not taken.
+It writes the title in the project's convention and the text from what was recorded of the card: the task, what changed and who changed it, the risks, the testing, and what each role did.
+Then it pushes the card's branch from alamino's clone to GitHub and opens the pull request into the default branch.
+A branch with a commit that adds a file the recipe copies from your checkout is not pushed, and the command names the file.
+
+`alamino pr show` asks GitHub how the pull request stands: its title, its head, whether it can be merged and the checks on its head, and once it is merged, the workflow runs of the merge commit.
+`alamino pr approve` says what it would merge, the target branch and the subject of the commit, and merges only with `--yes`:
+
+```text
+Approve would merge pull request #3 of acme/shop into main, as one commit:
+
+  subject  api: Keep the total of the cart (#3)
+  head     5e3198e06eb0, the commit alamino showed and tested
+  into     main, whose branch alamino/12-keep-the-total-of-the-cart is deleted on GitHub
+
+A merge can start a deploy. To merge it, run:
+  alamino pr approve 12 --yes
+```
+
+Approve merges the head commit alamino showed and tested, as one squashed commit, and nothing else: GitHub refuses the merge when the head moved.
+It is disabled while the head is not that commit, while the pull request conflicts with its base, when alamino's own run of the recipe did not pass, and while a check on GitHub failed or has not finished.
+A pull request with no check is not held back by checks.
+Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
+A merge made on GitHub is found the same way by the next `alamino pr show`.
+
+| Command | What it does |
+| --- | --- |
+| `alamino pr open <task>` | Runs the recipe on the final commit, measures it, pushes the card's branch and opens its pull request. |
+| `alamino pr show <task>` | Shows the pull request as GitHub has it now, and what you can do with it. |
+| `alamino pr approve <task>` | Says what it would merge, and merges it with `--yes`. |
+
+Each prints JSON with `--json`.
+
 ## Security notes
 
 These are the risks that stay with you when you run alamino.
@@ -676,7 +722,8 @@ What is true today:
   A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
 - **alamino talks to the origin of a project you register, and to PyPI and GitHub only when you set up its quality tools.**
   `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it.
-  Nothing is pushed, and your checkout is only read.
+  `alamino pr open` pushes the branch of a card to it from alamino's clone, with the credentials git finds itself, and nothing else is ever pushed.
+  Your checkout is only read.
   `alamino tools setup`, and setting the tools up in the window, install `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
   Nothing else reaches those places, and the setup runs only when you ask for it.
   When the tools measure, they are told to fetch nothing: the grammars are read from the data folder, and pip, uv, npm, yarn and Go are told to work offline.
@@ -685,6 +732,7 @@ What is true today:
   The commands of a recipe you confirm are yours, and they reach what they reach, such as the registry a package manager installs from.
 - **Text that comes from outside is printed as text.**
   A task, a plan, a file name or the name of a workflow can hold characters a terminal obeys, such as the ones that clear the screen.
+  So can what GitHub says of a pull request, such as its title or the name of a check.
   The command prints those in their written form, such as `\x1b`, so what you see is what was typed and it does nothing.
   The window shows a task, the text of a plan and what a session file names as plain text, and never as markup: a plan's Markdown is shown as it is written, not drawn.
   A task is kept exactly as it was typed, and nothing in it is ever run.
@@ -730,6 +778,11 @@ What is true today:
   `pip` installs the two packages they need only when each file matches a hash alamino carries, and only from wheels, so no package builds anything on your machine.
   The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
+- **alamino acts on GitHub with your login.**
+  `alamino pr open`, `alamino pr show` and `alamino pr approve` run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read and merge the pull request of a card.
+  The text of a pull request is written from what alamino recorded of the card, and never holds a file the recipe copies: a branch with a commit that adds one is not pushed.
+  A merge can start a deploy, so `alamino pr approve` merges only with `--yes`, only the head commit it showed and tested, and only while the status of the pull request allows it.
+  An error from `gh` or `git` is shown with your home folder and any password in an address taken out.
 - **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
 
@@ -746,7 +799,7 @@ What the role pipeline adds when it lands, in phase 3:
   The commands a role runs to take, finish and hand on work (`ready_for_next.sh` and the others) are scripts under `helpers/` in the data folder, readable by your user only, that run `alamino handoff`.
   They pass what a role writes to git as arguments, keep its handoffs and its questions in the database, and fetch nothing.
 - **The app acts on GitHub with your login.**
-  It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
+  Opening, reading and approving a pull request in the window will run `gh` as the commands above do.
 
 ## Development
 
