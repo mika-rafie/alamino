@@ -37,7 +37,8 @@ const leftGoing = "alamino stopped while it was going on"
 // the pull request of a card or ends it. With wait it waits for another
 // program that holds it; without, held is false when another holds it.
 func (c *Core) lockCard(ctx context.Context, cardID int64, wait bool) (lock *cardLock, held bool, err error) {
-	name := c.home.PullRequestLock(strconv.FormatInt(cardID, 10))
+	id := strconv.FormatInt(cardID, 10)
+	name := c.home.PullRequestLock(id)
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return nil, false, err
 	}
@@ -49,20 +50,24 @@ func (c *Core) lockCard(ctx context.Context, cardID int64, wait bool) (lock *car
 	} else if file, held, err = filelock.TryLock(name); err != nil || !held {
 		return nil, false, err
 	}
-	return &cardLock{name: name, file: file}, true, nil
+	return &cardLock{name: name, running: c.home.PullRequestRunning(id), file: file}, true, nil
 }
 
 // cardLock is the held lock of the end of a card.
 type cardLock struct {
 	name string
-	file *filelock.Lock
-	// ended says the card was cleaned up under the lock, so its file goes
+	// running is the file of the lock a look sees while the pull request of
+	// the card is opened, brought up to date or approved
+	// (paths.PullRequestRunning), which goes with the card too.
+	running string
+	file    *filelock.Lock
+	// ended says the card was cleaned up under the lock, so its files go
 	// when it is let go, and the folder of the locks does not grow by a
 	// file for each card that ended.
 	ended bool
 }
 
-// Unlock lets the lock go, and removes its file once the card ended.
+// Unlock lets the lock go, and removes its files once the card ended.
 //
 // Nothing is left to do under the lock then, so another program that takes
 // it meanwhile only finds the card ended. Where the system lets an open
@@ -76,6 +81,10 @@ func (l *cardLock) Unlock() error {
 	if !l.ended {
 		return l.file.Unlock()
 	}
+	// No program holds the lock a look sees while this one is held, since
+	// what holds it holds this one first: a look that holds a share of it
+	// for a moment keeps the file on Windows, and the sweep takes it then.
+	_ = os.Remove(l.running)
 	removed := os.Remove(l.name)
 	if err := l.file.Unlock(); err != nil {
 		return err
