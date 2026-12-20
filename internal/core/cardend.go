@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,7 +123,9 @@ func (c *Core) endLeftGoing(ctx context.Context, card db.Card) (release func() e
 	if err != nil || !held {
 		return none, err
 	}
-	stopProcesses(c.home.CardDir(strconv.FormatInt(card.ID, 10)))
+	if _, err := stopProcesses(c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {
+		return none, errors.Join(err, lock.Unlock())
+	}
 	if err := c.db.EndGoingOfCard(ctx, card.ID, string(roleturn.Stopped), leftGoing, c.now()); err != nil {
 		return none, errors.Join(err, lock.Unlock())
 	}
@@ -216,9 +217,13 @@ func (c *Core) cleanUp(ctx context.Context, projectID int64, card db.Card) (stop
 	}
 	repo := c.cloneOf(projectID)
 	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
+	// The rest goes all the same when the processes cannot be looked at,
+	// and the error says it once the rest is done.
+	var looked error
 	if _, err := os.Lstat(dir); err == nil {
-		stopped = stopProcesses(dir)
+		stopped, looked = stopProcesses(dir)
 	}
+	defer func() { err = errors.Join(err, looked) }()
 	if err := repo.RemoveWorktree(ctx, dir); err != nil {
 		return stopped, fmt.Errorf("remove the worktree of card %d: %w", card.ID, err)
 	}
@@ -236,28 +241,20 @@ func (c *Core) cleanUp(ctx context.Context, projectID int64, card db.Card) (stop
 	return stopped, repo.DeleteBranch(ctx, card.Branch)
 }
 
-// stopProcesses stops every process that stands in the worktrees of cards
-// named, which a program that stopped, or a process that left the group of
-// its turn, can leave, and returns how many it stopped. It reaches no
-// process outside those folders, and none on a system where the job of a
-// turn already took its whole tree.
-func stopProcesses(dirs ...string) int {
-	if len(dirs) == 0 {
-		return 0
-	}
-	worktrees := make([]procreap.Worktree, 0, len(dirs))
-	for _, dir := range dirs {
-		worktrees = append(worktrees, procreap.Worktree{Dir: dir, RepoID: "cards", RunID: filepath.Base(dir)})
-	}
-	victims, err := procreap.Sweep(procreap.Options{Worktrees: worktrees, Scopes: dirs})
+// stopProcesses stops every process that stands in the worktree of a card,
+// which a program that stopped, or a process that left the group of its
+// turn, can leave, and returns how many it stopped. It reaches no process
+// outside that folder, and none on a system where the job of a turn already
+// took its whole tree.
+func stopProcesses(dir string) (int, error) {
+	victims, err := procreap.Sweep(procreap.Options{
+		Worktrees: []procreap.Worktree{{Dir: dir, RepoID: "cards", RunID: filepath.Base(dir)}},
+		Scopes:    []string{dir},
+	})
 	if err != nil {
-		slog.Warn("the processes in the worktrees of cards could not be looked at", "error", err)
-		return 0
+		return 0, fmt.Errorf("the processes in the worktree %s could not be looked at: %w", dir, err)
 	}
-	for _, v := range victims {
-		slog.Info("stopped a process left in the worktree of a card", "pid", v.PID, "worktree", v.Worktree, "command", v.Command, "sigkill", v.Killed)
-	}
-	return len(victims)
+	return len(victims), nil
 }
 
 // excludeLeft writes the exclude file of the clone of a project again once

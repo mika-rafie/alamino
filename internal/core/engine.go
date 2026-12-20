@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -50,7 +49,9 @@ type CardOptions struct {
 	// meanwhile is taken up.
 	UntilIdle bool
 	// Problem is told of what went wrong with a card that the records of
-	// the card do not hold, once each time it changes. It may be nil.
+	// the card do not hold, once each time it changes, and with the card 0
+	// of what went wrong with the read of GitHub or the sweep as a whole.
+	// It may be nil.
 	Problem func(cardID int64, err error)
 	// ReviewEvery is how often GitHub is asked how the pull request of each
 	// open card in review stands, from when the run starts, so a card whose
@@ -434,9 +435,10 @@ func (r *cardRunner) keep(ctx context.Context, c *Core) (stop func()) {
 		err := c.reviewPullRequests(ctx, func(cardID int64, err error) {
 			r.tellOnce(ctx, r.reviewed, cardID, err)
 		})
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("the pull requests of the cards in review could not be read", "error", err)
+		if err != nil {
+			err = fmt.Errorf("the pull requests of the cards in review could not be read: %w", err)
 		}
+		r.tellOnce(ctx, r.reviewed, 0, err)
 	})
 	every(r.opts.SweepEvery, false, func() { r.sweep(ctx, c) })
 	return func() {
@@ -449,10 +451,8 @@ func (r *cardRunner) keep(ctx context.Context, c *Core) (stop func()) {
 // and of what it left when that changed.
 func (r *cardRunner) sweep(ctx context.Context, c *Core) {
 	swept, err := c.SweepCards(ctx)
+	r.tellOnce(ctx, r.problems, 0, err)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("the cards that ended could not be swept", "error", err)
-		}
 		return
 	}
 	left := fmt.Sprint(swept.Left, swept.Unowned)

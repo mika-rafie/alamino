@@ -190,6 +190,10 @@ func newCardRun() *cobra.Command {
 			opts := core.CardOptions{
 				Program: program, MaxRunning: maxRunning, MaxWallTime: maxWallTime, UntilIdle: !watch,
 				Problem: func(card int64, err error) {
+					if card == 0 {
+						fmt.Fprintf(cmd.ErrOrStderr(), "alamino: %s\n", printable(err.Error()))
+						return
+					}
 					fmt.Fprintf(cmd.ErrOrStderr(), "card %d: %s\n", card, printable(err.Error()))
 				},
 				Swept: func(swept core.Swept) {
