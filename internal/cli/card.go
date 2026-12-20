@@ -150,13 +150,15 @@ func newCard() *cobra.Command {
 			"project, which the roles of its pack work in one after the other. alamino task start\n" +
 			"starts one, and alamino task show says where it stands.\n\n" +
 			"The roles run while the app is open, or while alamino card run runs in a terminal,\n" +
-			"and one program runs them at a time.",
+			"and one program runs them at a time. A card ends when its pull request is merged or\n" +
+			"closed, or its task is dropped, and alamino card sweep removes what an end cut short\n" +
+			"left.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	card.AddCommand(newCardRun(), newCardTurns(), newCardAnswer(), newCardRetry())
+	card.AddCommand(newCardRun(), newCardTurns(), newCardAnswer(), newCardRetry(), newCardSweep())
 	return card
 }
 
@@ -173,8 +175,11 @@ func newCardRun() *cobra.Command {
 			"then runs the roles of its pack one turn after the other, until each card went down its\n" +
 			"whole pack, waits for an answer, or failed. A role's agent runs in the card's worktree\n" +
 			"with its permission checks bypassed.\n\n" +
-			"--watch goes on, and takes up a card started meanwhile, until Ctrl-C. The app runs the\n" +
-			"cards on its own while it is open, so this is refused then.",
+			"Before the first turn it removes what the cards that ended left, as alamino card sweep.\n\n" +
+			"--watch goes on, and takes up a card started meanwhile, until Ctrl-C. It also asks GitHub\n" +
+			"how the pull requests of the cards in review stand every 5 minutes, and ends a card whose\n" +
+			"pull request was merged or closed there, and sweeps the cards that ended every 10 minutes.\n" +
+			"The app runs the cards on its own while it is open, so this is refused then.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			program, err := os.Executable()
@@ -182,13 +187,20 @@ func newCardRun() *cobra.Command {
 				return fmt.Errorf("find this program, which the helper commands of a role call: %w", err)
 			}
 			out := cmd.OutOrStdout()
+			opts := core.CardOptions{
+				Program: program, MaxRunning: maxRunning, MaxWallTime: maxWallTime, UntilIdle: !watch,
+				Problem: func(card int64, err error) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "card %d: %s\n", card, printable(err.Error()))
+				},
+				Swept: func(swept core.Swept) {
+					_ = printSwept(cmd.ErrOrStderr(), swept)
+				},
+			}
+			if watch {
+				opts.ReviewEvery, opts.SweepEvery = core.DefaultReviewEvery, core.DefaultSweepEvery
+			}
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
-				err := c.RunCards(ctx, core.CardOptions{
-					Program: program, MaxRunning: maxRunning, MaxWallTime: maxWallTime, UntilIdle: !watch,
-					Problem: func(card int64, err error) {
-						fmt.Fprintf(cmd.ErrOrStderr(), "card %d: %s\n", card, printable(err.Error()))
-					},
-				})
+				err := c.RunCards(ctx, opts)
 				if errors.Is(err, core.ErrCardsRunElsewhere) {
 					return fmt.Errorf("%w. It takes up the cards started here too", err)
 				}
@@ -205,6 +217,63 @@ func newCardRun() *cobra.Command {
 	run.Flags().IntVar(&maxRunning, "max-running", 0, "the most turns of roles that run at one time (default 2)")
 	run.Flags().DurationVar(&maxWallTime, "max-wall-time", 0, "how long one turn of a role may run before it is stopped and fails (default 1h)")
 	return run
+}
+
+func newCardSweep() *cobra.Command {
+	var asJSON bool
+	sweep := &cobra.Command{
+		Use:   "sweep",
+		Short: "Remove what the cards that ended left behind",
+		Long: "A card ends when its pull request is merged or closed, or its task is dropped, and its\n" +
+			"worktree, the processes still standing in it, and its branch in alamino's clone go then.\n" +
+			"The last commit of the branch stays under the tag archive/<branch>. When that was cut\n" +
+			"short, by a crash or a kill, this removes what is left, as the program that runs the\n" +
+			"cards does when it starts and every 10 minutes.\n\n" +
+			"It touches only the worktrees and the branches recorded with cards, and the processes in\n" +
+			"those worktrees. A folder in the folder of the worktrees that no card is recorded for is\n" +
+			"left, and listed.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				swept, err := c.SweepCards(ctx)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, swept)
+				}
+				if len(swept.Ended) == 0 && swept.Stopped == 0 && len(swept.Left) == 0 && len(swept.Unowned) == 0 {
+					_, err := fmt.Fprintln(out, "No card that ended left anything behind.")
+					return err
+				}
+				return printSwept(out, swept)
+			})
+		},
+	}
+	sweep.Flags().BoolVar(&asJSON, "json", false, "print what was swept as JSON")
+	return sweep
+}
+
+// printSwept says what a sweep of the cards removed, and what it left.
+func printSwept(out io.Writer, swept core.Swept) error {
+	if len(swept.Ended) > 0 {
+		cards := make([]string, len(swept.Ended))
+		for i, id := range swept.Ended {
+			cards[i] = fmt.Sprint(id)
+		}
+		fmt.Fprintf(out, "Removed what the cards that ended left: card %s, %s stopped.\n", strings.Join(cards, ", "), countedAs(swept.Stopped, "process", "processes"))
+	}
+	for _, left := range swept.Left {
+		fmt.Fprintf(out, "Card %d of task %d ended, and what it left stays: %s\n", left.Card, left.Task, printable(left.Reason))
+	}
+	if len(swept.Unowned) > 0 {
+		fmt.Fprintln(out, "No card is recorded for these, so they were left:")
+		for _, path := range swept.Unowned {
+			fmt.Fprintf(out, "  %s\n", printable(path))
+		}
+	}
+	return nil
 }
 
 // printStarted says where each open started task stands once the cards were

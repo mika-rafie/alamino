@@ -105,6 +105,9 @@ func startCards(c *core.Core, log *slog.Logger) {
 		Problem: func(card int64, err error) {
 			log.Error("a card could not go on", "card", card, "error", err.Error())
 		},
+		Swept: func(swept core.Swept) {
+			log.Info("swept the cards that ended", "removed", swept.Ended, "stopped", swept.Stopped, "left", swept.Left, "unowned", swept.Unowned)
+		},
 	}, func(err error) {
 		log.Error("the roles of the started tasks stopped running", "error", err.Error())
 	})

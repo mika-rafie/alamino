@@ -1,0 +1,48 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mika-rafie/alamino/internal/core"
+)
+
+func TestAStartedTaskIsDroppedAndTheSweepListsWhatNoCardOwns(t *testing.T) {
+	worktree := startedCard(t)
+	home := os.Getenv("ALAMINO_HOME")
+
+	if got := refused(t, "task", "done", "1"); got != "alamino: Done is not possible for task 1. A started task is done when its pull request is merged: approve it, or drop the task.\n" {
+		t.Errorf("task done of a started task: %q", got)
+	}
+	same(t, "task drop", ok(t, "task", "drop", "1"), "Task 1 of shop is dropped: Holy Hand Grenade\n")
+	if _, err := os.Stat(worktree); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of the dropped task is still there: %v", err)
+	}
+	shown := squeezed(ok(t, "task", "show", "1"))
+	if !strings.Contains(shown, " status Dropped\n") || strings.Contains(shown, "\nSteps\n") {
+		t.Errorf("task show of the dropped task:\n%s", shown)
+	}
+
+	same(t, "a sweep with nothing left", ok(t, "card", "sweep"), "No card that ended left anything behind.\n")
+	stray := filepath.Join(home, "cards", "stray")
+	if err := os.MkdirAll(stray, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "a sweep with a folder no card owns", ok(t, "card", "sweep"),
+		"No card is recorded for these, so they were left:\n  "+stray+"\n")
+	var swept core.Swept
+	if err := json.Unmarshal([]byte(ok(t, "card", "sweep", "--json")), &swept); err != nil {
+		t.Fatal(err)
+	}
+	if len(swept.Ended) != 0 || len(swept.Left) != 0 || !slices.Equal(swept.Unowned, []string{stray}) {
+		t.Errorf("card sweep --json: %+v", swept)
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("the sweep touched the folder no card owns: %v", err)
+	}
+}
