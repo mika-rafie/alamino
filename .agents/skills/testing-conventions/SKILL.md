@@ -23,6 +23,10 @@ metadata:
   Do the same in any new package whose tests run git.
 - `internal/gittest` holds the same isolation as `gittest.Main`, for a new package: `internal/clone`, `internal/core` and `internal/cli` call it from their `TestMain`.
   A package that installs the fake gh too wraps one in the other: `os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))`.
+- A repository many tests start from is made once in the test process with `gittest.Template` and copied for each test, as `shop` and `lockedShop` in `internal/core` and `internal/cli` are.
+  Its build writes and commits files and reads nothing of the test, and the copies share their commit IDs.
+- A test that opens a home starts from a database already brought up to date, which `dbtest.Put` copies in (`newCore` in `internal/core`, `useHome` in `internal/cli`), so the migration chain is not run again in every test; `internal/db` tests the chain itself.
+  One test of each package starts from a home with no database, as a person's first run does, through `newFreshCore` or `useFreshHome`, and checks the file is its owner's alone.
 - No test reads the sessions of whoever runs it.
   `newCore` in `internal/core` gives the agents a home of its own (`Core.sessions`), and `useHome` in `internal/cli` does it through the environment: the home folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
   A new test that opens a core or runs the command goes through one of the two.
@@ -37,8 +41,15 @@ metadata:
 
 - Go applies an implicit GOOS constraint from a filename suffix, so a test file named `*_windows_test.go`, `*_linux_test.go`, or `*_darwin_test.go` compiles only on that platform.
   Give a platform-neutral test about Windows a different name.
-- On Windows the test suite is bound by process spawns and not by compute, so git-backed packages cost roughly ten times their Linux time.
+- On Windows the test suite is bound by process spawns and not by compute, so git-backed packages cost ten to thirty times their Linux time.
+  A git process takes about 30 ms to start on a Windows runner and 50 ms to run, and most of the time of a test of `internal/core` or `internal/cli` is spent in git, the test's own and the code's.
+  So a test helper starts as few processes as it can: the helpers of `internal/gittest` write a config file in the place of a `git config` each, make a checkout with one `git clone`, and read the commit a commit wrote from its ref file.
   Keep the step that leaves the build and test trees out of Defender scanning in CI, whose comment owns the reason.
+- Running the tests of `internal/core` in four processes side by side was tried, and the package took as long on every runner, and the other packages longer: the runners are bound by starting processes, not by waiting for them.
+  Putting the git that Git for Windows' own `git.exe` starts first on the runner's PATH was tried too, and saved no time that showed above the noise of a runner.
+  The way to a faster test is fewer processes, the test's own and those of the code under test.
+- A Windows runner can be twice as slow as another one, so the times of two changes are compared from runs of both in the same workflow run, from `go test -json` (the `Elapsed` of each test).
+- A test that gives a turn a short wall time, so that a turn that hangs is stopped, gives the turns that are meant to finish the default, since on a slow runner real work takes more than a couple of seconds.
 - macOS checks a program the first time it runs, which takes from a tenth of a second to several seconds, so a new program started inside a window a test measures fails the test at random.
   A test writes every program it stands in for a real one (a fake agent command, `ps`, `git`, a hook) with `standin.Write`, which runs it once with `standin.WarmUp` before the test times anything.
   A built program, such as `cmd/fakeagent`, is put in place with `standin.Copy`, and must exit on `standin.WarmUp` itself.

@@ -180,8 +180,10 @@ func TestAMeasurementRunsTheRecipeThenTheToolsAndKeepsTheirScores(t *testing.T) 
 	if err != nil || !strings.Contains(string(written), "SECRET-FROM-A-TOOL") || !strings.Contains(string(written), "KEY=from-the-checkout") {
 		t.Errorf("the log holds %q (err %v), want what the tools and the lint printed", written, err)
 	}
-	if info, err := os.Stat(home.MeasureLog("1")); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o600) {
-		t.Errorf("the log has the mode %v (err %v), want 0600", info.Mode().Perm(), err)
+	if info, err := os.Stat(home.MeasureLog("1")); err != nil {
+		t.Errorf("the log cannot be read: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the log has the mode %v, want 0600", info.Mode().Perm())
 	}
 	stored, err := c.db.QualitySamples(ctx, 1, 10)
 	if err != nil || len(stored) != 1 {

@@ -6,13 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/db/dbtest"
 	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
+	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 // asProgram makes this test binary the alamino command when it is started
@@ -38,6 +41,15 @@ func TestMain(m *testing.M) {
 // of whoever runs it.
 func useHome(t *testing.T) string {
 	t.Helper()
+	home := useFreshHome(t)
+	dbtest.Put(t, paths.WithRoot(home).DB())
+	return home
+}
+
+// useFreshHome is useHome with no database yet, so the first command creates
+// it and runs the whole migration chain, as on a person's first run.
+func useFreshHome(t *testing.T) string {
+	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
 	t.Setenv("ALAMINO_HOME", home)
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
@@ -51,10 +63,13 @@ func useHome(t *testing.T) string {
 }
 
 // shop is a repository in two parts whose history uses the project's own
-// areas as title prefixes.
+// areas as title prefixes. It is made once for the tests and copied for each.
 func shop(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := gittest.NewRepo(t)
+	return gittest.Template(t, "shop", makeShop)
+}
+
+func makeShop(repo *gittest.Repo) {
 	repo.Write("README.md", "# shop\n")
 	repo.Commit("all: start the shop")
 	repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\", \"sqlalchemy\"]\n")
@@ -69,7 +84,6 @@ func shop(t *testing.T) *gittest.Repo {
 	repo.Commit("web: ask the api")
 	repo.Write(".github/workflows/tests.yml", "name: Tests\non: [push]\njobs: {}\n")
 	repo.Commit("all: run the tests on every push")
-	return repo
 }
 
 // ok runs a command that must succeed and returns what it printed.
@@ -107,11 +121,18 @@ func steady(t *testing.T, printed string) string {
 }
 
 func TestAProjectIsAddedShownAndListed(t *testing.T) {
-	useHome(t)
+	// The one test of the package that starts from a home with no database,
+	// as the first run does.
+	home := useFreshHome(t)
 	checkout := gittest.NewGitHub(t).Checkout("acme/shop", shop(t))
 
 	if got, want := ok(t, "project", "list"), "No project is registered. Run alamino project add inside a checkout.\n"; got != want {
 		t.Errorf("an empty list prints %q, want %q", got, want)
+	}
+	if info, err := os.Stat(paths.WithRoot(home).DB()); err != nil {
+		t.Fatalf("the database cannot be read: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the database is %v, want 0600", info.Mode().Perm())
 	}
 
 	shown := `shop

@@ -22,14 +22,15 @@ import (
 // each of its two parts, and the files git is told to ignore.
 func lockedShop(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := shop(t)
-	repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\"]\n\n[dependency-groups]\ndev = [\"pytest\", \"ruff\"]\n")
-	repo.Write("api/uv.lock", "version = 1\n")
-	repo.Write("web/package.json", `{"name": "web", "scripts": {"test": "vitest run", "lint": "eslint ."}, "dependencies": {"react": "^19.0.0"}}`)
-	repo.Write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
-	repo.Write(".gitignore", ".env\nnode_modules/\n*.log\napi/config/roles.py\n.DS_Store\n")
-	repo.Commit("all: lock what is installed")
-	return repo
+	return gittest.Template(t, "locked shop", func(repo *gittest.Repo) {
+		makeShop(repo)
+		repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\"]\n\n[dependency-groups]\ndev = [\"pytest\", \"ruff\"]\n")
+		repo.Write("api/uv.lock", "version = 1\n")
+		repo.Write("web/package.json", `{"name": "web", "scripts": {"test": "vitest run", "lint": "eslint ."}, "dependencies": {"react": "^19.0.0"}}`)
+		repo.Write("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+		repo.Write(".gitignore", ".env\nnode_modules/\n*.log\napi/config/roles.py\n.DS_Store\n")
+		repo.Commit("all: lock what is installed")
+	})
 }
 
 // registered registers the locked shop and returns the checkout it was

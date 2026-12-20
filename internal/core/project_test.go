@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,14 @@ import (
 )
 
 func TestAProjectIsRegisteredFromACheckout(t *testing.T) {
-	c, home := newCore(t)
+	// The one test of the package that starts from a home with no database,
+	// as the first run does.
+	c, home := newFreshCore(t)
+	if info, err := os.Stat(home.DB()); err != nil {
+		t.Fatalf("the database cannot be read: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the database is %v, want 0600", info.Mode().Perm())
+	}
 	repo := shop(t)
 	head := repo.Git("rev-parse", "HEAD")
 	checkout := gittest.NewGitHub(t).Checkout("acme/shop", repo)
