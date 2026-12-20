@@ -80,7 +80,7 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 		{"conflict", func(f *PullRequestFacts) { f.Conflict = true }, "conflicts with its base"},
 		{"unsettled", func(f *PullRequestFacts) { f.Unsettled = true }, "has not worked out yet"},
 		{"behind", func(f *PullRequestFacts) { f.Behind = true }, "up to date with its base"},
-		{"a check failing", func(f *PullRequestFacts) { f.ChecksFailing = 1 }, "On GitHub 1 check failed."},
+		{"a check failing", func(f *PullRequestFacts) { f.ChecksFailing = 1 }, "On GitHub 1 check did not pass."},
 		{"checks pending", func(f *PullRequestFacts) { f.ChecksPending = 3 }, "On GitHub 3 checks have not finished yet."},
 		{"a check pending", func(f *PullRequestFacts) { f.ChecksPending = 1 }, "On GitHub 1 check has not finished yet."},
 	} {

@@ -82,7 +82,8 @@ type PullRequestFacts struct {
 	Behind    bool
 	Unsettled bool
 	// ChecksFailing and ChecksPending count the checks GitHub reports on
-	// the head that failed, and those not finished yet.
+	// the head that finished without passing (failed or cancelled), and
+	// those not finished yet.
 	ChecksFailing int
 	ChecksPending int
 }
@@ -191,7 +192,7 @@ func approveControl(f PullRequestFacts) Control {
 	case f.Behind:
 		reason = "GitHub merges this pull request only once its branch is up to date with its base."
 	case f.ChecksFailing > 0:
-		reason = fmt.Sprintf("On GitHub %s.", failed(f.ChecksFailing, "check"))
+		reason = fmt.Sprintf("On GitHub %s not pass.", plural(f.ChecksFailing, "check did", "checks did"))
 	case f.ChecksPending > 0:
 		reason = fmt.Sprintf("On GitHub %s not finished yet.", plural(f.ChecksPending, "check has", "checks have"))
 	}
@@ -201,7 +202,7 @@ func approveControl(f PullRequestFacts) Control {
 	return approve
 }
 
-// failed says how many of something failed: "1 check failed".
+// failed says how many of something failed: "1 test or lint command failed".
 func failed(n int, noun string) string {
 	return plural(n, noun, noun+"s") + " failed"
 }
