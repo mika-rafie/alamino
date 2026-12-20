@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { App } from "./App";
-import type { Core, ProjectBoard, ProjectRecipe, Quality, Session, Tools } from "./core";
+import type { Board, Core, ProjectBoard, ProjectRecipe, Quality, Session, Task, Tools, Wait } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { aProject, never, standIn } from "./test/core";
 import { aMadeTask, anItem, aPlan, aReading } from "./test/plans";
@@ -23,12 +23,59 @@ const task = aMadeTask(2, item, "shop_plan.md");
 const shop: ProjectBoard = {
   name: "shop",
   repo: "acme/shop",
+  cards: [],
   lanes: [
-    { id: "backlog", label: "Backlog", tasks: [task], more: 0 },
-    { id: "done", label: "Done", tasks: [], more: 0 },
+    { id: "backlog", label: "Backlog", pack: "", tasks: [task], more: 0 },
+    { id: "done", label: "Done", pack: "", tasks: [], more: 0 },
   ],
   captured: [],
   capturedMore: 0,
+};
+
+/** A question a role asked, holding markup, which the board shows as typed. */
+const asked: Wait = { kind: "question", label: "Question", what: "maker asks a question.", text: markupFailure, question: 1 };
+
+/** A started task of web, whose card goes down the pair fixture pack and waits on a question of its first role. */
+const started: Task = {
+  id: 3,
+  project: "web",
+  title: "Count to three",
+  body: "",
+  createdAt: "2026-12-16T09:00:00Z",
+  closedAt: null,
+  from: null,
+  status: {
+    state: "waiting",
+    label: "Waiting on you",
+    lane: "pair/maker",
+    controls: [],
+    steps: [
+      { id: "role/maker", kind: "role", label: "maker", state: "waiting", stateLabel: "Waiting on you", note: "", controls: [] },
+      { id: "role/checker", kind: "role", label: "checker", state: "not-reached", stateLabel: "Not reached", note: "", controls: [] },
+      { id: "pull-request", kind: "pull-request", label: "Pull request", state: "not-reached", stateLabel: "Not reached", note: "", controls: [] },
+      { id: "approve", kind: "approve", label: "Approve", state: "not-reached", stateLabel: "Not reached", note: "", controls: [] },
+    ],
+    waits: [asked],
+  },
+};
+
+const web: ProjectBoard = {
+  name: "web",
+  repo: "acme/web",
+  cards: [started],
+  lanes: [
+    { id: "backlog", label: "Backlog", pack: "", tasks: [], more: 0 },
+    { id: "pair/maker", label: "maker", pack: "pair", tasks: [started], more: 0 },
+    { id: "pair/checker", label: "checker", pack: "pair", tasks: [], more: 0 },
+    { id: "done", label: "Done", pack: "", tasks: [], more: 0 },
+  ],
+  captured: [],
+  capturedMore: 0,
+};
+
+const board: Board = {
+  attention: [{ project: "web", task: 3, title: "Count to three", wait: asked }],
+  projects: [shop, web],
 };
 
 const session: Session = {
@@ -106,7 +153,7 @@ function aQuality(project: string): Quality {
 function filled(parts: Partial<Core> = {}): Core {
   const plans = [aPlan(1, "shop", "shop_plan.md", [{ ...item, tasks: [task] }])];
   return standIn({
-    board: () => Promise.resolve({ projects: [shop, { ...shop, name: "web", repo: "acme/web", lanes: [] }] }),
+    board: () => Promise.resolve(board),
     projects: () => Promise.resolve([aProject("shop"), aProject("web", { id: 2 })]),
     tasks: () => Promise.resolve([task]),
     refreshPlans: () => Promise.resolve([aReading("shop", plans), aReading("web", [])]),
@@ -157,7 +204,10 @@ const screens: ScreenCase[] = [
     reading: "Reading the board…",
     failed: "The board could not be read",
     first: "board",
-    shows: () => screen.findByRole("button", { name: "Fix the login redirect" }),
+    shows: async () => {
+      await screen.findByRole("button", { name: "Fix the login redirect" });
+      return screen.findByRole("list", { name: "Steps of task 3" });
+    },
   },
   {
     name: "Backlog",
@@ -225,7 +275,7 @@ describe.each(screens)("$name", ({ name, reading, failed, first, shows }) => {
   });
 
   it("says what to do while no project is registered", async () => {
-    const none = standIn({ board: () => Promise.resolve({ projects: [] }), projects: () => Promise.resolve([]) });
+    const none = standIn({ board: () => Promise.resolve({ attention: [], projects: [] }), projects: () => Promise.resolve([]) });
     renderScreen(none.core, name);
 
     if (name === "Projects") {

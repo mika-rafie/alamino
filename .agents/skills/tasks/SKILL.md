@@ -14,7 +14,9 @@ It is open until a person closes it, as done or as dropped.
 ## Owners
 
 - `internal/status`: `Of`, the one function that derives where a task stands from its `Facts`: its state, its lane of the board, and every control, enabled or disabled with a reason.
-  `Lanes` is the lanes of the board, in order.
+  `Lanes` is the lanes of the board of a project, in order, from its open cards: the backlog, the roles of each of their packs, once each and by the names of the packs, and done.
+- `internal/status/card.go`: what `Of` adds for a started task, from its `CardFacts`: the state, the lane of the role that has the card (`RoleLane`, of a pack and a role), the line of steps (`Steps`) and what waits on the person (`Waits`).
+- `internal/core/card.go`: `cardFacts` reads the facts of a card from the handoff engine in one reading, `started` reads them for every open card, and `attention` collects the `Board.Attention` list from every project.
 - `internal/core/task.go`: `AddTask`, `Task`, `Tasks`, `MarkTaskDone`, `DropTask`, `Board`, and `ProjectAt`, which finds the project of a folder.
   `allowed` is the guard every action goes through.
 - `internal/core/text.go`: `checkedLine` and `checkedBlock`, the checks of what a person types.
@@ -26,6 +28,8 @@ It is open until a person closes it, as done or as dropped.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
 - `frontend/src/Board.tsx`: the board in the window, from `Board` of `internal/bridge`, which is what `alamino status --json` prints.
   `taskCommands` says which command does each action.
+- `internal/cli/card.go`: the lines of steps, the marks of a step and the list of what waits, for `alamino status` and `alamino task show`.
+- `frontend/src/Steps.tsx` (the line of steps on the board and in the panel, and what waits) and `frontend/src/Attention.tsx` (what waits on the person, at the top of the board).
 - `frontend/src/Backlog.tsx` (the form that adds a task, and the list of `alamino task list`), `frontend/src/TaskPanel.tsx` (one task, as `alamino task show` prints it) and `frontend/src/TaskControls.tsx` (the controls of a task, on its card and in its panel).
   `calls` in `TaskControls.tsx` is the window's `taskCommands`: the call that does each action.
 
@@ -61,6 +65,30 @@ It is open until a person closes it, as done or as dropped.
   Regression: the tests of `TaskControls` in `Board.test.tsx` and `TaskPanel.test.tsx`.
 - What the window loops over is never null: a lane with no task has an empty list, and a task that is open has a `closedAt` of null.
   Regression: `TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver`, which pins the whole shape.
+
+## Cards: the status of a started task
+
+A task is started when it has a card, which goes down the roles of a pack.
+On `main` a card is made only through the handoff engine (`Engine.Start`): no command or screen starts one yet.
+
+- The facts are plain values that default to nothing.
+  `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) and `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) are left at their zero value by `cardFacts` until the changes that run cards and end them set them there.
+- A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
+  `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.
+  Regression: `TestACardThatCannotBeReadStandsFailedAndTheRestStillReads`.
+- A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
+  A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
+- The line has one step per role of the pack, then the pull request, then the approval.
+  The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
+  A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
+  Only the step the card is at may hold an enabled control; none holds one yet, since Start, Answer, Retry and Approve come with the changes that do them.
+  Regression: `TestAStartedTaskStandsWhereItsCardDoes`, `TestWhateverIsRecordedTheLineAndTheStatusAgree`, `TestACardMovesThroughTheLanesAndTheStepsOfItsPack`, `TestTheLineIsTheSameAfterTheProgramStartsAgain`.
+- A band's lanes come from the packs of its open cards, which `status.Lanes` chooses and orders by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
+  Regression: `TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach`.
+- `Board.Attention` is every `Wait` of every open card, project after project, whichever projects the board shows (`alamino status --project` included): an unanswered question, a card that cannot go on by itself, and a pull request waiting for approval.
+  A question is text from outside, printed through `printableLines` and drawn as text.
+  Regression: `TestAttentionListsWhatWaitsAcrossTheProjects`, `TestTheStepsOfACardAndWhatWaitsArePrinted`.
+- The window draws the lanes, the steps and what waits from the answer and names no role (`frontend/src/Cards.test.tsx` draws a fixture pack and reads the source of the window for its role names, and `TestNoProgramNamesARoleOfAPack` checks the real ones).
 
 ## Adding an action
 

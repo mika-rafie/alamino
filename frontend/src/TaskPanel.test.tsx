@@ -10,6 +10,8 @@ const open: Status = {
   state: "backlog",
   label: "Backlog",
   lane: "backlog",
+  steps: [],
+  waits: [],
   controls: [
     { action: "done", label: "Done", enabled: true, reason: "" },
     { action: "drop", label: "Drop", enabled: true, reason: "" },
@@ -20,6 +22,8 @@ const dropped: Status = {
   state: "dropped",
   label: "Dropped",
   lane: "",
+  steps: [],
+  waits: [],
   controls: [
     { action: "done", label: "Done", enabled: false, reason: "This task was dropped." },
     { action: "drop", label: "Drop", enabled: false, reason: "This task was dropped." },

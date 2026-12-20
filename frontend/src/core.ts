@@ -32,17 +32,26 @@ export type { About, Violation };
  * The bindings type a Go string constant, such as a lane, as an enum. Here it
  * is the union of its texts, which is what arrives, so a screen and a test
  * write "done" without importing the bindings.
+ *
+ * A lane is the one such constant that is not only its constants: besides the
+ * backlog and done, a lane is a role of a pack, named from the pack data
+ * (status.RoleLane), so it is any text, and no screen names the lane of a role.
  */
 export type Listed<T> = [T] extends [(infer Item)[] | null]
   ? Listed<Item>[]
-  : T extends string
-    ? `${T}`
-    : T extends object
-      ? { [Key in keyof T]: Listed<T[Key]> }
-      : T;
+  : [T] extends [statusModels.Lane]
+    ? string
+    : T extends string
+      ? `${T}`
+      : T extends object
+        ? { [Key in keyof T]: Listed<T[Key]> }
+        : T;
 
+/** The board: what waits on the person across the projects, then a band per project. */
 export type Board = Listed<models.Board>;
+/** The band of a project: its started cards with their steps, its lanes, and the work captured in it. */
 export type ProjectBoard = Listed<models.ProjectBoard>;
+/** A lane: the backlog, a role of a pack (with the pack it is of), or done. */
 export type Lane = Listed<models.Lane>;
 export type Task = Listed<models.Task>;
 export type CapturedWork = Listed<models.CapturedWork>;
@@ -50,6 +59,14 @@ export type Status = Listed<statusModels.Status>;
 export type Control = Listed<statusModels.Control>;
 export type Action = Listed<statusModels.Action>;
 export type TaskOrigin = Listed<models.TaskOrigin>;
+/** One step of the line of a card: a role of its pack, the pull request, or the approval. */
+export type Step = Listed<statusModels.Step>;
+/** Where a step stands: done, current, waiting on the person, failed, or not reached. */
+export type StepState = Listed<statusModels.StepState>;
+/** One thing about a task that waits on the person, as its status says it. */
+export type Wait = Listed<statusModels.Wait>;
+/** One thing that waits on the person, with the project and the task it is about. */
+export type Attention = Listed<models.Attention>;
 
 /** What a look at the sessions of the agents found, as alamino session capture --json prints it. */
 export type Capture = Listed<models.Capture>;
