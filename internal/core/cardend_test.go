@@ -451,6 +451,22 @@ func (en *ending) goingTurn(card db.Card) int64 {
 	return turn
 }
 
+// cardsRunElsewhere holds the locks of the run of the cards until the test
+// ends, as another program that runs them does.
+func (en *ending) cardsRunElsewhere() {
+	en.t.Helper()
+	if err := os.MkdirAll(en.c.home.Root(), 0o700); err != nil {
+		en.t.Fatal(err)
+	}
+	for _, name := range []string{en.c.home.EngineLock(), en.c.home.EngineRunning()} {
+		lock, held, err := filelock.TryLock(name)
+		if err != nil || !held {
+			en.t.Fatalf("the lock %s: %v, %v", name, held, err)
+		}
+		en.t.Cleanup(func() { _ = lock.Unlock() })
+	}
+}
+
 func TestAPullRequestClosedOnGitHubEndsTheTurnAKilledProgramLeftAndTheCard(t *testing.T) {
 	en, task, head := approvable(t, checkable(printsEnv()))
 	card, err := en.c.db.CardOfTask(ctx, task.ID)
@@ -480,17 +496,7 @@ func TestAPullRequestClosedOnGitHubSaysWhyItsCardWaitsWhileATurnRunsElsewhere(t 
 		t.Fatal(err)
 	}
 	en.goingTurn(card)
-	// Another program runs the cards, and the turn.
-	if err := os.MkdirAll(en.c.home.Root(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{en.c.home.EngineLock(), en.c.home.EngineRunning()} {
-		lock, held, err := filelock.TryLock(name)
-		if err != nil || !held {
-			t.Fatalf("the lock %s: %v, %v", name, held, err)
-		}
-		defer lock.Unlock()
-	}
+	en.cardsRunElsewhere()
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
 	shown := en.show(task.ID)
 	if shown.Status.State != status.PullRequestClosed || !strings.Contains(shown.Unfinished, "a turn of its card runs") {
@@ -560,5 +566,36 @@ func TestTheSweepListsOnlyTheFoldersNoCardOwns(t *testing.T) {
 	}
 	if want := []string{filepath.Join(c.home.CardsDir(), "stray")}; !slices.Equal(swept.Unowned, want) {
 		t.Errorf("Unowned = %q, want %q", swept.Unowned, want)
+	}
+}
+
+// A closing recorded while the card could not end yet, because a turn of it
+// runs, is taken back when GitHub says the pull request is open again, and
+// the task stays open.
+func TestAClosingRecordedWhileATurnRunsIsTakenBackWhenThePullRequestIsReopened(t *testing.T) {
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.goingTurn(card)
+	en.cardsRunElsewhere()
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	if got := en.show(task.ID); got.Status.State != status.PullRequestClosed || got.ClosedAt == nil {
+		t.Fatalf("closed on GitHub, the pull request is %+v", got)
+	}
+	// Without GitHub the record says so.
+	if got := en.pullRequest(task.ID); got.Status.State != status.PullRequestClosed || got.ClosedAt == nil {
+		t.Errorf("the record says %s, closed at %v", got.Status.State, got.ClosedAt)
+	}
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "OPEN" })
+	if got := en.show(task.ID); got.Status.State != status.PullRequestOpen || got.ClosedAt != nil || got.Unfinished != "" {
+		t.Errorf("open again, the pull request is %s, closed at %v, unfinished %q", got.Status.State, got.ClosedAt, got.Unfinished)
+	}
+	if got := en.pullRequest(task.ID); got.ClosedAt != nil {
+		t.Errorf("the record still holds the closing: %v", got.ClosedAt)
+	}
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != "" {
+		t.Errorf("the task was closed as %q", row.ClosedAs)
 	}
 }
