@@ -12,6 +12,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/result"
 	"github.com/mika-rafie/alamino/internal/scm"
 	"github.com/mika-rafie/alamino/internal/scm/github"
@@ -128,9 +129,9 @@ type cardEnd struct {
 	// testRun is the sample of the commit it showed.
 	pr      *db.PullRequest
 	testRun *db.QualitySample
-	// work is what the handoff engine recorded of the card, and recipe the
-	// recipe of the project. Both are read only for a card that has no pull
-	// request and an open task, the one that can be opened.
+	// work is what the handoff engine recorded of the card, read for an open
+	// task whose pull request is not merged, and recipe the recipe of the
+	// project, read only when the card has no pull request yet.
 	work   *handoff.Facts
 	recipe ProjectRecipe
 	facts  status.CardEndFacts
@@ -197,9 +198,8 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 		}
 		e.testRun = &sample
 		e.facts.CommandsFailed = commandsFailed(sampleOf(sample))
-		return e, nil
 	}
-	if e.facts.TaskClosed {
+	if e.facts.TaskClosed || e.facts.Merged {
 		return e, nil
 	}
 	engine, err := c.Handoffs()
@@ -213,8 +213,9 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	e.work = &work
 	e.facts.FullyRun = work.FullyRun
 	e.facts.HandedOff = work.Terminal != nil
-	for _, role := range work.Roles {
-		e.facts.Busy = e.facts.Busy || role.Waiting > 0 || role.InProcess > 0
+	e.facts.Busy = busy(work)
+	if opened {
+		return e, nil
 	}
 	if e.recipe, err = c.recipeOf(ctx, project); err != nil {
 		return cardEnd{}, err
@@ -227,6 +228,71 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 		}
 	}
 	return e, nil
+}
+
+// pullRequestSummary is what the line of steps of an open card shows of its
+// pull request, from the records alone and without asking GitHub, since the
+// board is read on every change (status.CardEndFacts.Summary says what that
+// leaves out). It reads the record of the pull request, and the sample of
+// the app's own test run when there is one; for a fully run card with none,
+// it looks at the commits of its branch for a file the stored recipe copies.
+func (c *Core) pullRequestSummary(ctx context.Context, card db.Card, work handoff.Facts) (status.PullRequestFacts, error) {
+	f := status.CardEndFacts{
+		Started: true, FullyRun: work.FullyRun, HandedOff: work.Terminal != nil, Busy: busy(work), Running: c.cardRunning(card),
+	}
+	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
+	if err != nil {
+		return status.PullRequestFacts{}, err
+	}
+	switch {
+	case opened:
+		f.Number, f.Shown, f.Merged, f.Closed = pr.Number, pr.ShownCommit, pr.Merged(), pr.Closed()
+		sample, err := c.db.QualitySample(ctx, pr.SampleID)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		f.CommandsFailed = commandsFailed(sampleOf(sample))
+	case work.FullyRun:
+		task, err := c.taskRow(ctx, card.TaskID)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		copied, err := c.storedCopies(ctx, task.ProjectID)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		if f.Copied, err = copiedIn(ctx, c.cloneOf(task.ProjectID), card.BaseCommit, work.Head, copied); err != nil {
+			return status.PullRequestFacts{}, err
+		}
+	}
+	return f.Summary(), nil
+}
+
+// storedCopies is the files the stored recipe of a project copies. A recipe
+// nobody changed is the proposed one, which copies none.
+func (c *Core) storedCopies(ctx context.Context, projectID int64) ([]string, error) {
+	setup, err := c.db.ProjectSetup(ctx, projectID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	read, ok, err := recipe.Stored(setup.Recipe)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return read.Copy, nil
+}
+
+// busy says a role of a card has work waiting or in process.
+func busy(work handoff.Facts) bool {
+	for _, role := range work.Roles {
+		if role.Waiting > 0 || role.InProcess > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // copiedIn returns the first file the recipe copies that a commit from base

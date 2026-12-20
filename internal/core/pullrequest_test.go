@@ -412,8 +412,12 @@ func TestApproveMergesTheExactHeadShownAndTheCardIsCleanedUp(t *testing.T) {
 	if got := gittest.Run(t, repo.Dir(), "rev-parse", "refs/tags/"+clone.ArchiveTag(card.Branch)); got != head {
 		t.Errorf("the archive tag is at %s, want %s", got, head)
 	}
-	if got, err := en.c.Task(ctx, task.ID); err != nil || got.Status.State != status.Done {
-		t.Errorf("the task is %+v, %v, want it done", got.Status, err)
+	// The task is closed as done, and says it was merged.
+	if row, err := en.c.db.Task(ctx, task.ID); err != nil || row.ClosedAs != string(status.ClosedDone) {
+		t.Errorf("the task is closed as %q, %v, want done", row.ClosedAs, err)
+	}
+	if got, err := en.c.Task(ctx, task.ID); err != nil || got.Status.State != status.Merged || got.Status.Lane != status.DoneLane {
+		t.Errorf("the task is %+v, %v, want it merged in the done lane", got.Status, err)
 	}
 
 	// The workflow runs GitHub starts for the merge commit are read.
@@ -450,7 +454,7 @@ func TestACleanupCutShortIsFinishedByTheNextShow(t *testing.T) {
 	if shown.Status.State != status.PullRequestMerged || shown.MergeCommit != head {
 		t.Fatalf("the pull request merged on GitHub is %+v", shown)
 	}
-	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.Done {
+	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.Merged {
 		t.Errorf("the task is %s", got.Status.State)
 	}
 	if _, err := en.c.cloneOf(1).BranchHead(ctx, card.Branch); err == nil {
@@ -549,7 +553,7 @@ func TestAMergeGitHubQueuedIsNotTakenForDone(t *testing.T) {
 	if _, err := en.c.cloneOf(1).BranchHead(ctx, card.Branch); err != nil {
 		t.Errorf("the branch of a card whose merge was queued is gone: %v", err)
 	}
-	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.FullyRun {
+	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.InReview {
 		t.Errorf("the task is %s", got.Status.State)
 	}
 }

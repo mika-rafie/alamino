@@ -24,36 +24,65 @@ type Attention struct {
 }
 
 // started is what is recorded of the cards of the started tasks that are
-// open, by the number of the task.
+// open, and of the closed tasks whose pull request was merged, by the number
+// of the task.
 type started map[int64]*status.CardFacts
 
 // started reads what is recorded of the card of every started task that is
-// open in a project, or in every project for 0. A task that is not in it
-// stands where its closing says: it was not started, or it is closed and its
-// card has ended.
+// open in a project, or in every project for 0, and of every closed task of
+// it whose pull request was merged. A task that is not in it stands where
+// its closing says: it was not started, or it is closed and its card ended
+// without a merge.
 //
+// Of a merged card of a closed task only its pack and its pull request are
+// read, all of them in one query, so a closed task costs no read of its own.
 // A card whose records cannot be read is in it as unreadable, so one card
 // never keeps a board, a list of tasks or a plan from being read.
 func (c *Core) started(ctx context.Context, project int64) (started, error) {
 	cards, err := c.db.OpenCards(ctx, project)
-	if err != nil || len(cards) == 0 {
-		return started{}, err
+	if err != nil {
+		return nil, err
+	}
+	merged, err := c.db.MergedCards(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	all := make(started, len(cards)+len(merged))
+	for task, card := range merged {
+		all[task] = mergedFacts(card)
+	}
+	if len(cards) == 0 {
+		return all, nil
 	}
 	r, err := c.cardReader()
 	if err != nil {
 		return nil, err
 	}
-	all := make(started, len(cards))
 	for _, card := range cards {
 		all[card.TaskID] = r.facts(ctx, card)
 	}
 	return all, nil
 }
 
+// mergedFacts is what is read of the card of a closed task whose pull
+// request was merged: its card has ended, and the merge is all its status
+// says more than its closing.
+func mergedFacts(card db.MergedCard) *status.CardFacts {
+	return &status.CardFacts{Pack: card.Pack, PullRequest: status.PullRequestFacts{State: status.PullRequestMerged, Number: card.Number}}
+}
+
 // cardOf reads what is recorded of the card of one task, and returns nil
-// for a task that was not started or that is closed.
+// for a task that was not started, or that is closed without a merged pull
+// request.
 func (c *Core) cardOf(ctx context.Context, task db.Task) (*status.CardFacts, error) {
 	if task.ClosedAs != "" {
+		merged, err := c.db.MergedCards(ctx, task.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if card, ok := merged[task.ID]; ok {
+			return mergedFacts(card), nil
+		}
 		return nil, nil
 	}
 	card, err := c.db.CardOfTask(ctx, task.ID)
@@ -73,6 +102,7 @@ func (c *Core) cardOf(ctx context.Context, task db.Task) (*status.CardFacts, err
 // cardReader reads the facts of cards, with one handoff engine, one library
 // of packs and one look at the branches of each clone for a whole read.
 type cardReader struct {
+	core   *Core
 	engine *handoff.Reader
 	packs  *pack.Library
 }
@@ -82,7 +112,7 @@ func (c *Core) cardReader() (cardReader, error) {
 	if err != nil {
 		return cardReader{}, err
 	}
-	return cardReader{engine: handoff.New(c.db, c.home, packs, c.now).Reader(), packs: packs}, nil
+	return cardReader{core: c, engine: handoff.New(c.db, c.home, packs, c.now).Reader(), packs: packs}, nil
 }
 
 // facts reads what the status of a card is derived from: what the handoff
@@ -90,10 +120,10 @@ func (c *Core) cardReader() (cardReader, error) {
 // nothing. A card whose records cannot be read is unreadable, with why, and
 // with the roles of its pack when this program carries it.
 //
-// Run and PullRequest are left as they are, which says that no turn runs, is
-// queued or failed, and that the card has no pull request: nothing records a
-// turn or a pull request yet. The change that runs cards sets Run here, and
-// the change that ends them sets PullRequest.
+// Run is left as it is, which says that no turn runs, is queued or failed:
+// nothing records a turn yet, and the change that runs cards sets it here.
+// PullRequest is read from the records of the end of the card
+// (pullRequestSummary).
 func (r cardReader) facts(ctx context.Context, card db.Card) *status.CardFacts {
 	recorded, err := r.engine.Facts(ctx, card.ID)
 	if err != nil {
@@ -115,6 +145,12 @@ func (r cardReader) facts(ctx context.Context, card db.Card) *status.CardFacts {
 	for _, asked := range recorded.Unanswered() {
 		facts.Questions = append(facts.Questions, status.Question{ID: asked.ID, Role: asked.Role, Text: asked.Text})
 	}
+	pr, err := r.core.pullRequestSummary(ctx, card, recorded)
+	if err != nil {
+		facts.Unreadable = err.Error()
+		return facts
+	}
+	facts.PullRequest = pr
 	return facts
 }
 
