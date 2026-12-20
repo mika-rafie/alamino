@@ -68,6 +68,8 @@ The run of the cards in `internal/core` calls it, one runner per program, with t
 - Two turns of one ID, or in one worktree, never go on at once.
   Regression: `TestTwoTurnsInOneWorktreeAreRefused`.
 - When the agent returns, `procreap.SweepRunWorktree` stops every process that still stands in the worktree, which reaches one that left the agent's process group.
+  It matches by working directory, so it also stops a person's own shell or editor standing in the worktree, as the README says; only what this program runs is spared (the `process-lifecycle` skill).
+  Limiting it to what the turn started would need a mark the process carries, such as a variable in its environment read back with `ps -E` or `/proc/<pid>/environ`, which a process can drop and which is not read the same way on every system, so the folder stays the match.
   On Windows the agent's job object already took the whole tree.
   Each process it stopped, and a sweep that failed, is said in the live log of the turn, never in the default logger.
   The slot is given back only after the sweep, and nothing else of the program may run in the worktree until `Run` returns.
