@@ -84,7 +84,7 @@ On `main` a card is made only through the handoff engine (`Engine.Start`): no co
   The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
   Only the step the card is at may hold an enabled control.
-  The approve step always holds Approve, enabled only while the card waits there for approval, and `alamino task show` lists it with the command that does it; Answer and Retry come with the changes that do them.
+  The approve step always holds Approve, enabled only while the card waits there for approval, and `alamino task show` lists the controls of the step the card is at, with the command that does each; Answer and Retry come with the changes that do them.
   Regression: `TestAStartedTaskStandsWhereItsCardDoes`, `TestWhateverIsRecordedTheLineAndTheStatusAgree`, `TestACardMovesThroughTheLanesAndTheStepsOfItsPack`, `TestTheLineIsTheSameAfterTheProgramStartsAgain`.
 - A band's lanes come from the packs of its open cards, which `status.Lanes` chooses and orders by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
   Regression: `TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach`.

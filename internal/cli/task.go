@@ -281,10 +281,12 @@ func printTask(out io.Writer, task core.Task) error {
 	if err := printSteps(out, task.Status); err != nil {
 		return err
 	}
-	// The controls of the task, then those of the steps of its card.
+	// The controls of the task, then those of the step its card is at.
 	controls := slices.Clone(task.Status.Controls)
 	for _, step := range task.Status.Steps {
-		controls = append(controls, step.Controls...)
+		if step.State != status.StepDone && step.State != status.StepNotReached {
+			controls = append(controls, step.Controls...)
+		}
 	}
 	err := printControls(out, controls, func(action status.Action) string {
 		return commandFor(action, task.ID)
