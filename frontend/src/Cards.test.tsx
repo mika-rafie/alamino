@@ -314,6 +314,16 @@ describe("The card in the task panel", () => {
     expect(within(warden).getByText(retry.reason).className).toBe("controls-reason");
   });
 
+  it("draws a control the step its card is at holds at that step only", async () => {
+    // The Go side gives the task's Retry to the step the card is at too.
+    renderPanel({ ...failing, status: { ...failing.status, controls: [...taskControls, retry] } });
+
+    const atStep = await screen.findByRole("group", { name: "What can be done at the step warden" });
+    expect(within(atStep).getAllByRole("button").map((button) => button.textContent)).toEqual(["Retry"]);
+    const ofTask = screen.getByRole("group", { name: "What can be done with task 3" });
+    expect(within(ofTask).getAllByRole("button").map((button) => button.textContent)).toEqual(["Done", "Drop"]);
+  });
+
   it("shows what of it waits on the person, a question as typed", async () => {
     const { container } = renderPanel(asking);
 
