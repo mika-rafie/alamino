@@ -148,6 +148,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   Those checks rest on the component and not on the policy, so they must pass in both builds.
   The probe then puts the lines of that text that run or style (`hostileMarkup`) in the page as markup, which only the policy stops: that check is marked `needsPolicy`, and its failure without the policy shows the readings can see what they look for on that webview.
   Those lines load no page of their own: the whole text as markup, with its frames of the app, stopped the page answering without the policy on WebView2 and WebKitGTK.
+  What the text would load goes to `http://localhost:9`, never to `refusedOrigin`, where the probe's own refused request, image and form go: a violation of the text's there would pass those checks in their place (`TestTheMarkdownOfTheCheckReachesNoOriginTheProbeWaitsOn`).
 - The probe posts the part of its work it begins (`stage`), and a window that does not answer in time says which part it was in.
 
 ## The sandbox on Linux

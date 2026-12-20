@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -269,5 +270,18 @@ func TestTheProgramFailsUntilTheCheckHasJudgedTheWindow(t *testing.T) {
 		if stderr.Len() != 0 {
 			t.Errorf("a judged check printed %q", stderr.String())
 		}
+	}
+}
+
+// The Markdown the probe draws, and its lines put in the page as markup, must
+// send nothing to the origin of the probe's own refused request, image and
+// form: a violation they raised there would pass those checks in their place.
+func TestTheMarkdownOfTheCheckReachesNoOriginTheProbeWaitsOn(t *testing.T) {
+	text, err := os.ReadFile("../../frontend/src/test/hostileMarkdown.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(text), refusedOrigin) {
+		t.Errorf("frontend/src/test/hostileMarkdown.ts names %s, the origin the probe's own refused requests go to", refusedOrigin)
 	}
 }

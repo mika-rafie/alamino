@@ -1,5 +1,10 @@
 // Markdown texts that would run, load or open something if they were drawn
 // as markup, for the tests of Markdown.tsx and the window check.
+//
+// What they would load goes to http://localhost:9 and never to the origin the
+// window check's own refused request, image and form go to (refusedOrigin in
+// cmd/windowcheck/main.go), so a violation they raise cannot pass one of
+// those checks in its place.
 
 /** The addresses of hostileMarkdown that may be opened, in the order they are written: a link, and the page of an image. */
 export const openableAddresses = [
@@ -17,7 +22,7 @@ export const ranFlag = "__markdownRan";
  */
 export const hostileMarkup = [
   `<script>window.${ranFlag} = "script";</script>`,
-  `<img src="http://127.0.0.1:9/markdown-raw.png" onerror="window.${ranFlag} = 'onerror'">`,
+  `<img src="http://localhost:9/markdown-raw.png" onerror="window.${ranFlag} = 'onerror'">`,
   '<p style="color: rgb(7, 8, 9)">A styled block</p>',
 ].join("\n\n");
 
@@ -66,15 +71,15 @@ export const hostileMarkdown = [
   "",
   `<iframe srcdoc="<script>parent.${ranFlag} = 'frame'</script>"></iframe>`,
   "",
-  '<object data="/index.html"></object> <embed src="/index.html"> <link rel="stylesheet" href="http://127.0.0.1:9/x.css">',
+  '<object data="/index.html"></object> <embed src="/index.html"> <link rel="stylesheet" href="http://localhost:9/x.css">',
   "",
-  '<form action="http://127.0.0.1:9/markdown-form"><button>Send</button></form>',
+  '<form action="http://localhost:9/markdown-form"><button>Send</button></form>',
   "",
   "<svg onload=\"window.__markdownRan = 'svg'\"><circle r=\"4\"/></svg> <math><mi>x</mi></math>",
   "",
   `[a link that opens](${openableAddresses[0] ?? ""})`,
   "",
-  `![a remote image](http://127.0.0.1:9/markdown-image.png) and ![an image on https](${openableAddresses[1] ?? ""})`,
+  `![a remote image](http://localhost:9/markdown-image.png) and ![an image on https](${openableAddresses[1] ?? ""})`,
   "",
   `- [a script link](javascript:window.${ranFlag}='link')`,
   "- [a data link](data:text/html,<script>alert(1)</script>)",

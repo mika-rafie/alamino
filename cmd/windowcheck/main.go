@@ -57,6 +57,11 @@ const (
 
 	messagePrefix = "windowcheck:"
 	openedAddress = "https://windowcheck.invalid/opened?from=link"
+	// refusedOrigin is the origin of the request, the image and the form the
+	// probe sends elsewhere, whose violations its own checks look for. Nothing
+	// else the window check puts in the page may reach it, or it would raise
+	// the violation those checks wait for in their place.
+	refusedOrigin = "http://127.0.0.1:9"
 	timeLimit     = 90 * time.Second
 
 	// checkPageFolder is where the files of -page are served, beside the page.
@@ -511,9 +516,9 @@ func checks(seen seenByProbe, observed *observations) []check {
 		blocked("a frame of a blob: address does not load", seen.BlobFrameLoaded),
 		blocked("a script in an inline frame does not run", seen.ScriptInAnInlineFrameRan),
 		blocked("an object does not load", seen.ObjectLoaded),
-		violation("a request to another origin is refused", "connect-src", "http://127.0.0.1:9"),
-		violation("an image from another origin is refused", "img-src", "http://127.0.0.1:9"),
-		violation("a form posted to another origin is refused", "form-action", "http://127.0.0.1:9"),
+		violation("a request to another origin is refused", "connect-src", refusedOrigin),
+		violation("an image from another origin is refused", "img-src", refusedOrigin),
+		violation("a form posted to another origin is refused", "form-action", refusedOrigin),
 		{
 			name:   "an https link opens in the system browser, and no other link opens anything",
 			passed: slices.Equal(observed.opened, []string{openedAddress}),
