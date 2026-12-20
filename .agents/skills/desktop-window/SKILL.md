@@ -65,7 +65,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 
 - The methods of `bridge.Service` are everything the page can ask of the Go side, and `TestTheWindowCanCallOnlyTheListedMethods` pins the list.
   Add a method only for a screen that needs it, and update the README's "Security notes" in the same change.
-- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject`, `RemoveProject`, `RefreshPlans`, `AddTaskFromPlanItem`, `CaptureSessions`, `SetRecipeFolder`, `DropRecipeFolder`, `SetRecipeCopy`, `ResetRecipe`, `ConfirmRecipe`, `CheckRecipe`, `StopCheck`, `SetUpTools`, `StopSetup`, `MeasureQuality` and `StopMeasurement`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`, `TestATaskIsMadeInTheWindowFromAnItemOfAPlan`, `TestTheWindowIsRefusedWhatCannotBeARecipe`).
+- The page can change data only through `AddTask`, `MarkTaskDone`, `DropTask`, `AddProject`, `SetProjectMission`, `SetProjectTitle`, `SetProjectPlanPatterns`, `RefreshProject`, `RemoveProject`, `RefreshPlans`, `AddTaskFromPlanItem`, `CaptureSessions`, `SetRecipeFolder`, `DropRecipeFolder`, `SetRecipeCopy`, `ResetRecipe`, `ConfirmRecipe`, `CheckRecipe`, `StopCheck`, `SetUpTools`, `StopSetup`, `MeasureQuality`, `StopMeasurement`, `StartTask`, `AnswerTask`, `RetryTask`, `OpenPullRequest`, `StopOpening` and `ApprovePullRequest`, which call the functions the command calls, so the core checks what it is given and refuses what the status disables (`TestTheWindowIsRefusedWhatTheStatusDisables`, `TestTheWindowIsRefusedWhatTheCoreDoesNotTake`, `TestATaskIsMadeInTheWindowFromAnItemOfAPlan`, `TestTheWindowIsRefusedWhatCannotBeARecipe`).
 - `ConfirmRecipe` takes the fingerprint of the recipe the page drew when its confirmation opened, after the page showed `RecipeNotice`, the words the command prints, so a recipe changed behind the page is refused by the core (`TestTheWindowConfirmsTheRecipeItDrew`).
   The page says so when the recipe it draws no longer has the fingerprint it read, and offers no confirmation until the person takes the new one (`ConfirmRecipe` in `frontend/src/Recipes.tsx`).
 - `CheckRecipe` runs a check of a confirmed recipe and answers when it ends, and each step is sent to the page as `desktop.CheckEvent`, carrying a `bridge.CheckStep`: started, a command running, a command ran, ended with why nothing was kept.
@@ -77,15 +77,27 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   The page shows `ToolsNotice`, the words `alamino tools setup` prints, before it sets the tools up, since the setup reaches PyPI and the grammar host.
   `MeasureQuality` measures with the default options of the command.
   `StopSetup` and `StopMeasurement` are enabled only in the program that runs them, and quitting stops either and waits for it (`TestQuittingDuringASetupEndsIt`, `TestQuittingDuringAMeasurementLeavesNoWorkingTree`).
+- `OpenPullRequest` works the same way, with `desktop.OpenEvent` carrying a `bridge.OpenStep`: each measurement as it starts (the commit the card started from when it is measured, then the final commit), its commands and tool runs, `pushing` with the branch, then ended (`TestAnOpenStepIsWrittenAsThePageReadsIt`).
+  `StopOpening` is a control of the pull request status enabled only in the program that opens, and quitting stops the opening and waits until its working tree is gone (`TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`); the command maps it to Ctrl-C.
+  `useOpenings` in `frontend/src/opens.ts` follows the steps from `App`.
+- `ShowPullRequest` asks GitHub once the pull request is opened, so the Pull requests screen (`frontend/src/PullRequests.tsx`) reads it when it opens, on "Read GitHub again" and after its own actions, and again on a change only while the pull request has no number, when nothing asks GitHub.
+  It is not wrapped in `written`, so it tells no change of its own.
+- `ApprovePullRequest` takes the head and the subject the page showed in its confirmation (`ApproveConfirm`), which keeps them from when it opened and says so when a pull request read again has others, and the core asks GitHub again and refuses a pull request that changed behind it (`TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes`).
+- `StartTask` takes a pack, "" for the default; the page shows `Starting`, the packs and the notice `alamino task start` prints (`core.StartNotice`), in a form in the panel of the task before it sends it (`StartForm` in `frontend/src/TaskForms.tsx`).
+  `AnswerTask` answers the first question, from the box `AnswerForm` draws under it in the panel.
+- Start and Answer need words first, so their control opens their form in the panel of the task, wherever it was pressed; Approve on a step leads to the pull request, where it is confirmed.
+  `useTaskCalls` in `frontend/src/TaskControls.tsx` gives those calls, and `ActsProvider` in `frontend/src/acts.tsx` carries the ways `App` gives to the panel and to the pull request.
+  No screen draws Open on the pull request step: the line of steps comes from the board, which asks GitHub nothing and knows nothing of the recipe or the tools, so the step leads to the screen of the pull request, whose status holds Open.
 - `useChecks` in `frontend/src/check.ts` follows the steps from `App`, whichever screen is shown, and its `start` answers once the check started, so the stop can be pressed while it runs.
   `useToolRuns` in `frontend/src/toolruns.ts` does the same for a setup and the measurements.
-  `core.onChange` also fires on a step that starts or ends a check, a setup or a measurement, so the status is read again at once; one the command runs is seen by the watch of the database, which also looks at the locks a running check, setup or measurement holds.
+  `core.onChange` also fires on a step that starts or ends a check, a setup, a measurement or an opening, so the status is read again at once; one the command runs is seen by the watch of the database, which also looks at the locks a running check, setup or measurement holds.
 - `AddProject` takes no path.
   `internal/desktop` gives the bridge `Options.ChooseFolder`, the system's folder dialog over the window, and only a folder chosen there is registered.
   A dialog closed without a choice answers null, and one dialog is open at a time (`TestOneFolderDialogIsOpenAtATime`).
   The page's own access to Wails' dialogs is not used: only `internal/desktop` opens one.
 - A screen sends a change through `useWrite` in `frontend/src/write.ts`, which sends one at a time and keeps the reason the Go side refused it, shown as text.
 - A control of an answer of the Go side, of a task or of an item of a plan, is drawn by `Controls` in `frontend/src/Controls.tsx`, enabled or disabled with its reason, and a disabled one sends nothing when it is pressed.
+  A form a control opens checks the control again when it is sent, and says its reason instead of sending while it is disabled.
 - The task panel, the project panel and the panel of a plan item share `Panel`: it takes the focus when it opens, and Escape closes it unless an edit inside it took the key first, which ends the edit instead.
 - `OpenExternal` opens `https` addresses only, with a host, without userinfo or control characters, and within a length limit.
   Every refusal is logged.
@@ -100,7 +112,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 ## Markdown from outside
 
 - `Markdown` in `frontend/src/Markdown.tsx` draws a Markdown text from outside, such as the text of a pull request, as React elements: `<Markdown text={body} headingLevel={3} />`, where `headingLevel` is the element a heading of the first level becomes.
-  No screen uses it yet.
+  The Pull requests screen draws the description of a pull request with it, at `headingLevel={5}`.
 - The text is read by a parser of the app's own, `frontend/src/markdownTree.ts` (blocks) and `frontend/src/markdownInline.ts` (marks in a line), as CommonMark 0.31.2 and GitHub's tables, task lists, struck text and bare `https` addresses.
   It has no runtime dependency, its tree has no node that holds markup, and every step is bounded: quotes, lists and inline marks nest at most 16 deep, a table has at most 64 columns, a short row is not filled cell by cell, and a run of openers with no end is read once.
 - `frontend/src/markdownTree.test.ts` holds the reading to every example of the specification, through the dev-only package `commonmark-spec` and the HTML writer of `frontend/src/test/markdownHtml.ts`, which only the tests use.
@@ -141,7 +153,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
 - macOS does not run the page of a window while the screen is locked, so the check times out there.
   It is not a failure of the window.
 - A new kind of content in the window, such as an image from a pull request, gets a new check in the probe in the same change.
-- Markdown has its checks there, though no screen draws it yet.
+- Markdown has its checks there, and the description of a pull request on the Pull requests screen is the one screen that draws it.
   The step builds `frontend/src/test/windowcheck.tsx` with `vite build --mode windowcheck` into `bin/windowcheck-page`, which never ships, and runs both builds with `-page` naming it.
   The program serves that folder beside the real page at `/windowcheck/`, and the probe imports it and draws `hostileMarkdown` with the real component under the real policy, before anything else it tries, so every violation until it ends is one the text caused.
   The text must draw only the allowed elements, run and load nothing, raise no violation, show its markup as text, and ask to open exactly `openableAddresses` when every link is pressed.

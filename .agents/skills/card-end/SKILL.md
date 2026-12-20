@@ -20,6 +20,7 @@ The person approves it, the app merges the commit it showed and tested, and the 
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
 - `internal/cli/pr.go`: `alamino pr open|show|approve <task>`, which print what the core returns.
+- `internal/bridge/card.go`: `ShowPullRequest`, `OpenPullRequest`, `StopOpening` and `ApprovePullRequest` for the window, with the steps of an opening sent as `OpenEvent`; `frontend/src/PullRequests.tsx` is the Pull requests screen and `frontend/src/opens.ts` follows an opening (the `desktop-window` skill).
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants
@@ -50,6 +51,13 @@ The person approves it, the app merges the commit it showed and tested, and the 
   A pull request closed on GitHub lifts that reason but not the last one, that a started task owns its worktree and its turns, since nothing yet cleans up after a dropped card: only a merge closes a started task for now.
   `closeTask` reads the card, so the core refuses what the status disables.
   Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`.
+- An opening runs in a context of its own, noted in `Core.openings` by card, which `StopOpening` and `Close` cancel and wait for, so a stop or a quit leaves no working tree of the measurement.
+  Stop opening is a control of the status, enabled only in the program that runs the opening (`PullRequestFacts.Opening`); the command maps it to Ctrl-C.
+  `OpenPullRequest` tells each measurement and the push through `OpenProgress`, and the window shows them as they come.
+  Regression: `TestAnOpeningIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsTheOpeningAndLeavesNothing`, `TestAnOpeningTellsItsMeasurementAndItsPush`, `TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt`, `TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`.
+- The window reads GitHub through `ShowPullRequest` when the Pull requests screen opens and when the person asks, never in the background.
+  Its Approve asks for a confirmation that names the target branch and the subject exactly as the show gave them, and sends back that head and subject, so a pull request changed behind it is refused.
+  Regression: `TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes`.
 - Approve merges the exact commit shown, under the subject shown: the caller passes the `Shown` head and `Subject` of the pull request it showed, the core asks GitHub again and refuses anything else, and `Merge` gets `--match-head-commit`.
   The subject is GitHub's current title with ` (#N)`.
   A merge GitHub queued is `scm.ErrNotMerged`, and nothing is recorded or cleaned up then.
