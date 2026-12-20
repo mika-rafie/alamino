@@ -54,8 +54,8 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
   Regression: `TestAnAnswerResumesTheSessionOfAnAgentThatResumes`.
 - A turn beyond the cap waits, recorded as queued with the runner's reason, a sentence the status shows as the note of the card's step.
   Regression: `TestATurnBeyondTheCapIsQueuedWithItsReason`.
-- Both programs start a card the same way: the pack defaults to `DefaultPack`, and the person is shown `StartNotice` before the card starts, by `alamino task start` and by the window's start form, which reads it from `Starting` and sends nothing while Start is disabled.
+- Both programs start a card the same way: the pack defaults to `DefaultPack`, and the person is shown `StartNotice` before the card starts, by `alamino task start`, which prints it before it starts the task (on the standard error with `--json`) and not for a start the status disables, and by the window's start form, which reads it from `Starting` and sends nothing while Start is disabled.
   An answer and a retry from the window go through the same core calls, and the window refuses nothing itself: a disabled control sends nothing, and the core refuses what the status disables.
-  Regression: `TestTheWindowStartsAnswersAndRetriesATaskAsTheCommandDoes`.
+  Regression: `TestTheWindowStartsAnswersAndRetriesATaskAsTheCommandDoes`, `TestATaskIsStartedAndItsCardRunDownThePack`, `TestATaskStartedForJSONIsToldTheNoticeOnTheStandardError`.
 - No program names a role: the roles and their order come from the pack (`TestNoProgramNamesARoleOfAPack`).
 - The person's checkout is only read, as everywhere: the worktree is under the home, and the copies come from the checkout by their exact paths.

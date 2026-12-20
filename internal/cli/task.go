@@ -264,20 +264,33 @@ func newTaskStart() *cobra.Command {
 				return err
 			}
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				out := cmd.OutOrStdout()
+				// The notice comes before the start, as the app, when it is
+				// open, runs the first role at once. It is not printed for a
+				// start the status disables, which the core refuses.
+				shown, err := c.Task(ctx, id)
+				if err != nil {
+					return err
+				}
+				if start, _ := shown.Status.Control(status.Start); start.Enabled {
+					told := out
+					if asJSON {
+						told = cmd.ErrOrStderr()
+					}
+					for _, sentence := range core.StartNotice {
+						fmt.Fprintf(told, "%s\n", printable(sentence))
+					}
+					fmt.Fprintln(told)
+				}
 				task, err := c.StartTask(ctx, id, packName)
 				if err != nil {
 					return err
 				}
-				out := cmd.OutOrStdout()
 				if asJSON {
 					return printJSON(out, task)
 				}
 				fmt.Fprintf(out, "Started task %d of %s with the %s pack: %s\n", task.ID, printable(task.Project), printable(task.Card.Pack), printable(task.Title))
 				fmt.Fprintln(out, runnerHint(task.Card.Runner))
-				fmt.Fprintln(out)
-				for _, sentence := range core.StartNotice {
-					fmt.Fprintf(out, "%s\n", printable(sentence))
-				}
 				return nil
 			})
 		},
