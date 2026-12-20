@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -581,5 +582,63 @@ func TestABoardWithACardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
 		"note": "1 question waits for your answer.", "controls": []any{},
 	}) {
 		t.Errorf("the steps are written as %+v", steps)
+	}
+}
+
+// A handoff of a role that propagates back gives the earlier roles a
+// merge-only copy, which is delivered and completed at once: no role runs
+// for it, so it never moves the card back to an earlier lane.
+func TestACopyBackLeavesTheCardWithTheRoleItWasHandedTo(t *testing.T) {
+	p := newPipeline(t)
+	task, card := p.start("Relay the grenade", "relay")
+	steps := func(done int) string {
+		states := []string{}
+		for i := range 7 {
+			switch {
+			case i < done:
+				states = append(states, "done")
+			case i == done:
+				states = append(states, "current")
+			default:
+				states = append(states, "not-reached")
+			}
+		}
+		return strings.Join(states, " ")
+	}
+	// Polisher is back-one and warden back-all, so their handoffs copy back.
+	for i, hand := range [][2]string{{"scout", "maker"}, {"maker", "Polisher"}, {"Polisher", "warden"}, {"warden", "closer"}} {
+		p.receive(card, hand[0])
+		p.handOff(card, hand[0], hand[1])
+		board := p.board()
+		if got, want := stand(t, board, task.ID), "relay/"+hand[1]+" | queued | "+steps(i+1); got != want {
+			t.Errorf("after %s handed on to %s the task stands at %q, want %q", hand[0], hand[1], got, want)
+		}
+		if note := noteAt(board.Projects[0].Cards[0]); strings.Contains(note, "again") {
+			t.Errorf("after %s handed on to %s the step says %q", hand[0], hand[1], note)
+		}
+		turn, ok, err := p.e.Next(ctx, card.ID)
+		if err != nil || !ok || turn.Role != hand[1] || turn.Resume {
+			t.Errorf("after %s handed on the engine runs %+v, %v, %v next, want %s", hand[0], turn, ok, err, hand[1])
+		}
+	}
+	// The copies back are there, each delivered and completed at once.
+	records, err := p.c.db.CardRecords(ctx, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := map[string]int{}
+	for _, item := range records.Items {
+		h, _ := records.Handoff(item.HandoffID)
+		if h.Sender == "Polisher" || h.Sender == "warden" {
+			if !slices.Contains(h.Recipients, item.Role) {
+				copies[item.Role]++
+				if item.Waiting() || item.InProcess() {
+					t.Errorf("the copy back to %s waits or is in process: %+v", item.Role, item)
+				}
+			}
+		}
+	}
+	if want := map[string]int{"scout": 1, "maker": 2, "Polisher": 1}; !reflect.DeepEqual(copies, want) {
+		t.Errorf("the copies back are %v, want %v", copies, want)
 	}
 }
