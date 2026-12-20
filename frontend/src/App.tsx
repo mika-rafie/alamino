@@ -192,6 +192,9 @@ export function App() {
                 setPullAsked(null);
               }}
               refused={pullRefused}
+              onRefusalDone={() => {
+                setPullRefused(null);
+              }}
             />
           )}
           {screen === "plans" && (

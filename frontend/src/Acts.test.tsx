@@ -534,7 +534,48 @@ describe("The way to the pull request", () => {
     fireEvent.click(within(step).getByRole("button", { name: "Update from base" }));
 
     expect(await screen.findByRole("article")).toBeTruthy();
-    expect((await screen.findByRole("alert")).textContent).toBe(reason);
+    expect((await screen.findByRole("alert")).textContent).toBe(reason + "Dismiss");
+  });
+
+  it("forgets that refusal once something else is done on the pull request, or when it is dismissed", async () => {
+    const reason = "task 5: The worktree of the card holds a change to cart.go that no role committed.";
+    let refuse = true;
+    const updateFromBase = vi.fn(() => (refuse ? Promise.reject(new Error(reason)) : never<Update>()));
+    renderApp({ showPullRequest: () => Promise.resolve(returnablePullRequest), updateFromBase }, [
+      inReviewReturnable(enabled("send-back", "Send back"), enabled("update-from-base", "Update from base")),
+    ]);
+    const refusedAtTheStep = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Board" }));
+      const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+      fireEvent.click(within(step).getByRole("button", { name: "Update from base" }));
+      return within(await screen.findByRole("alert")).findByText(reason);
+    };
+
+    // Dismissed.
+    await refusedAtTheStep();
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // An update started on the pull request.
+    await refusedAtTheStep();
+    refuse = false;
+    const controls = screen.getByRole("group", { name: "What can be done with the pull request of task 5" });
+    await act(async () => {
+      fireEvent.click(within(controls).getByRole("button", { name: "Update from base" }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(reason)).toBeNull();
+
+    // A send back started on the pull request.
+    refuse = true;
+    await refusedAtTheStep();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "What can be done with the pull request of task 5" })).getByRole(
+        "button",
+        { name: "Send back" },
+      ),
+    );
+    expect(screen.queryByText(reason)).toBeNull();
   });
 
   it("draws Send back and Update from base disabled at the step with their reasons, which send nothing and lead nowhere", async () => {

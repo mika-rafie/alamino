@@ -47,6 +47,8 @@ interface PullRequestsProps {
   onTaken?: () => void;
   /** Why an update from base pressed on the line of a card was refused, with its task, or null. */
   refused?: { task: number; reason: string } | null;
+  /** Says that refusal was dismissed, or that something else was started on the pull request, so it says nothing any more. */
+  onRefusalDone?: () => void;
 }
 
 /**
@@ -64,6 +66,7 @@ export function PullRequests({
   asked = null,
   onTaken,
   refused = null,
+  onRefusalDone,
 }: PullRequestsProps) {
   const { value: projects, error, again } = useRead(readProjects);
 
@@ -111,6 +114,7 @@ export function PullRequests({
           asked={asked?.task === task ? asked : null}
           onTaken={onTaken}
           refused={refused?.task === task ? refused.reason : null}
+          onRefusalDone={onRefusalDone}
           onBack={() => {
             onTask(null);
           }}
@@ -294,11 +298,12 @@ interface PullRequestViewProps {
   onTaken: (() => void) | undefined;
   /** Why an update from base pressed on the line of the card was refused, or null. */
   refused: string | null;
+  onRefusalDone: (() => void) | undefined;
   onBack: () => void;
 }
 
 /** The pull request of the card of one task, as alamino pr show prints it, and what can be done with it. */
-function PullRequestView({ task, run, openings, asked, onTaken, refused, onBack }: PullRequestViewProps) {
+function PullRequestView({ task, run, openings, asked, onTaken, refused, onRefusalDone, onBack }: PullRequestViewProps) {
   // An opening that did not open the pull request says nothing once it is opened.
   const { value: pr, readAt, error, reading, again, keep } = usePullRequest(task, openings.forget);
   const titleId = useId();
@@ -360,6 +365,7 @@ function PullRequestView({ task, run, openings, asked, onTaken, refused, onBack 
           asked={asked}
           onTaken={onTaken}
           refused={refused}
+          onRefusalDone={onRefusalDone}
         />
         {gh !== null && pr.status.state === "open" && <Checks pr={pr} />}
         {gh !== null && pr.status.state === "merged" && <Runs pr={pr} />}
@@ -613,6 +619,7 @@ interface ActProps {
   asked: PullAsked | null;
   onTaken: (() => void) | undefined;
   refused: string | null;
+  onRefusalDone: (() => void) | undefined;
 }
 
 /** A send back that went through, with the comment the person wrote. */
@@ -629,12 +636,19 @@ interface Sent {
  * The line of a card leads here for a send back, with its form open, and
  * for an update from base, which the app started and which is followed here.
  */
-function Act({ pr, run, openings, keep, again, asked, onTaken, refused }: ActProps) {
+function Act({ pr, run, openings, keep, again, asked, onTaken, refused, onRefusalDone }: ActProps) {
   const core = useCore();
   const [confirming, setConfirming] = useState(false);
   const [sendingHere, setSendingHere] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   const sending = sendingHere || asked !== null;
+  // Why Update from base pressed on the line of the card was refused says
+  // nothing of what is started here afterwards.
+  const forgetRefusal = () => {
+    if (refused !== null) {
+      onRefusalDone?.();
+    }
+  };
 
   return (
     <Section title="What can be done">
@@ -642,16 +656,22 @@ function Act({ pr, run, openings, keep, again, asked, onTaken, refused }: ActPro
         controls={pr.status.controls}
         label={`What can be done with the pull request of task ${String(pr.task)}`}
         calls={{
-          "open-pr": () => openings.start(pr.task, pr.number !== 0),
+          "open-pr": () => {
+            forgetRefusal();
+            return openings.start(pr.task, pr.number !== 0);
+          },
           approve: () => {
+            forgetRefusal();
             setConfirming(true);
             return Promise.resolve();
           },
           "send-back": () => {
+            forgetRefusal();
             setSendingHere(true);
             return Promise.resolve();
           },
           "update-from-base": () => {
+            forgetRefusal();
             setSent(null);
             return openings.update(pr.task);
           },
@@ -659,9 +679,12 @@ function Act({ pr, run, openings, keep, again, asked, onTaken, refused }: ActPro
         }}
       />
       {refused !== null && (
-        <p className="controls-failure" role="alert">
-          {refused}
-        </p>
+        <div className="notice notice-error" role="alert">
+          <p>{refused}</p>
+          <button type="button" className="button" onClick={forgetRefusal}>
+            Dismiss
+          </button>
+        </div>
       )}
       {sending && (
         <SendBackForm
