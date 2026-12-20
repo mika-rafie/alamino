@@ -253,6 +253,9 @@ func TestACardStartsOnABranchOfTheCloneWithItsTaskWaitingForTheEntryRole(t *test
 	if err != nil || !ok || turn.Role != "maker" || turn.Resume {
 		t.Errorf("Next = %+v, %v, %v, want maker", turn, ok, err)
 	}
+	if items := f.records(card).Items; len(items) != 1 || turn.Item != items[0].ID {
+		t.Errorf("Next names item %d, want the task's item of %+v", turn.Item, items)
+	}
 
 	// A task has one card, and a pack the program does not carry starts
 	// none.

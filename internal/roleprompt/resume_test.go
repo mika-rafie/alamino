@@ -16,6 +16,7 @@ func TestAResumedRunIsToldWhatItIsResumedFor(t *testing.T) {
 	}{
 		"the audit step":     {AuditStep(), "swarm_handoff.sh"},
 		"an unfinished item": {Unfinished(), "done_with_current.sh"},
+		"an interrupted run": {Interrupted(), "git status"},
 	} {
 		if !strings.Contains(tc.text, tc.command) {
 			t.Errorf("%s does not name %s:\n%s", name, tc.command, tc.text)
@@ -24,7 +25,8 @@ func TestAResumedRunIsToldWhatItIsResumedFor(t *testing.T) {
 			t.Errorf("%s holds data, and nothing from outside is in it:\n%s", name, tc.text)
 		}
 	}
-	if AuditStep() != AuditStep() || Unfinished() != Unfinished() || AuditStep() == Unfinished() {
+	if AuditStep() != AuditStep() || Unfinished() != Unfinished() || Interrupted() != Interrupted() ||
+		AuditStep() == Unfinished() || Interrupted() == Unfinished() || Interrupted() == AuditStep() {
 		t.Error("the texts of a resumed run are not each the same every time")
 	}
 }

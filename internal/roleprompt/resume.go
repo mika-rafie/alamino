@@ -40,6 +40,18 @@ func Unfinished() string {
 	return strings.Join(append(lines, resumeEnd...), "\n") + "\n"
 }
 
+// Interrupted is what a run is sent when alamino stopped while the run was
+// going on: it is resumed to go on with its item from where it was.
+func Interrupted() string {
+	lines := []string{
+		"alamino resumes this run because alamino was stopped while the run was going on.",
+		"What you committed is in the worktree, and what you had not saved may be lost: look at `git status` and at the last commits before you go on.",
+		"A handoff or a completion you ran is recorded, and one that was cut short is not: run the helper command again when you are not sure, and it says where the item stands.",
+		"Go on with the item from there.",
+	}
+	return strings.Join(append(lines, resumeEnd...), "\n") + "\n"
+}
+
 // Answered is what a run is sent when the operator answered the question
 // it asked: it is resumed with the question and the answer, which are text
 // from outside the app.
