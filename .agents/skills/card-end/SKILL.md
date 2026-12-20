@@ -16,7 +16,7 @@ The person approves it, the app merges the commit it showed and tested, and the 
 - `internal/core/pullrequest.go`: `PullRequest` (records only), `ShowPullRequest` (asks GitHub), `OpenPullRequest`, `ApprovePullRequest`, `compose` (the facts handed to `internal/result`), `finishMerge` and `endCard`.
   `cardEnd` reads every fact the status is derived from, and `allows` turns a disabled control into a `Refusal`.
 - `internal/core/measure.go`: `measure`, the one measurement, for the default branch (`MeasureQuality`) and for a card (`target.cardID`), with or without the quality tools.
-- `internal/status/pullrequest.go`: `PullRequestFacts`, `OfPullRequest`, and the controls Open and Approve with their reasons.
+- `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve and Stop opening with their reasons.
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
 - `internal/cli/pr.go`: `alamino pr open|show|approve <task>`, which print what the core returns.
@@ -52,7 +52,7 @@ The person approves it, the app merges the commit it showed and tested, and the 
   `closeTask` reads the card, so the core refuses what the status disables.
   Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`.
 - An opening runs in a context of its own, noted in `Core.openings` by card, which `StopOpening` and `Close` cancel and wait for, so a stop or a quit leaves no working tree of the measurement.
-  Stop opening is a control of the status, enabled only in the program that runs the opening (`PullRequestFacts.Opening`); the command maps it to Ctrl-C.
+  Stop opening is a control of the status, enabled only in the program that runs the opening (`CardEndFacts.Opening`); the command maps it to Ctrl-C.
   `OpenPullRequest` tells each measurement and the push through `OpenProgress`, and the window shows them as they come.
   Regression: `TestAnOpeningIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsTheOpeningAndLeavesNothing`, `TestAnOpeningTellsItsMeasurementAndItsPush`, `TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt`, `TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`.
 - The window reads GitHub through `ShowPullRequest` when the Pull requests screen opens and when the person asks, never in the background.
