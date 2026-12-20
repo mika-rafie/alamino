@@ -29,7 +29,8 @@ The person approves it, the app merges the commit it showed and tested, and the 
   Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`.
 - One measurement takes the scores: the final commit is measured with the tools when they are ready, and without them otherwise, so the recipe still runs.
   A run without the tools stores an empty tools digest, so it is never taken for a measurement by them, and the text compares no score with it.
-  The base is the sample of the card's base commit by the same tools, whoever took it, taken now only when it is missing and the tools are ready, and "not taken" otherwise.
+  The base is the sample of the card's base commit by the same tools, whoever took it, taken now only when it is missing and the tools are ready, and "not taken" otherwise, or when its measurement fails, since a base broken at its commit must not keep the card's pull request from opening.
+  Regression: `TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened`.
   A card's samples carry `card_id` and are not in the project's history (`QualitySamples`).
   The base and the final commit are measured into logs of their own (`paths.CardMeasureLog`), apart from each other and from the project's `MeasureLog`.
   Regression: `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`.

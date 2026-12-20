@@ -908,3 +908,23 @@ func TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened(t *testing.T) {
+	// The install needs a file the card adds, so it fails at the base.
+	r := checkable(printsEnv())
+	r.Folders[0].Install = []string{hasFile("installable")}
+	en, _ := withTools(t, r)
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, map[string]string{"api/installable": "yes\n"})
+	opened, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	if err != nil {
+		t.Fatalf("a base whose install fails kept the pull request from opening: %v", err)
+	}
+	if opened.Number != 1 {
+		t.Errorf("the pull request is %+v", opened)
+	}
+	call, _ := en.fake.Last("pr", "create")
+	if !strings.Contains(call.Stdin, "The commit the card started from was not measured") {
+		t.Errorf("the body does not say the base was not measured:\n%s", call.Stdin)
+	}
+}

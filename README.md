@@ -655,6 +655,7 @@ alamino pr open 12
 
 `alamino pr open` runs the recipe on the final commit of the card and measures it, as a measurement does, and measures the commit the card started from too when the tools are set up and it was not measured.
 With the tools not set up, the recipe still runs and the scores are said to be not taken.
+When the commit the card started from cannot be measured, an install broken there say, it is said to be not measured and the pull request still opens.
 It writes the title in the project's convention and the text from what was recorded of the card: the task, what changed and who changed it, the risks, the testing, and what each role did.
 Then it pushes the card's branch from alamino's clone to GitHub and opens the pull request into the default branch.
 A branch with a commit that adds a file the recipe copies from your checkout is not pushed, and the command names the file.

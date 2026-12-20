@@ -599,11 +599,16 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		s := sampleOf(kept)
 		before = &s
 	} else if facts.Ready() {
+		// The base is only what the scores are compared with: one that
+		// cannot be measured, an install broken at that commit say, is
+		// not taken, and its log says why. Only a stop ends the opening.
 		s, err := measured(card.BaseCommit, true, "base")
-		if err != nil {
+		switch {
+		case run.Err() != nil:
 			return PullRequest{}, err
+		case err == nil:
+			before = &s
 		}
-		before = &s
 	}
 	after, err := measured(head, facts.Ready(), "final")
 	if err != nil {
