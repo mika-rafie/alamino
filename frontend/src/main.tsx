@@ -12,6 +12,7 @@ import "./styles/plans.css";
 import "./styles/sessions.css";
 import "./styles/recipes.css";
 import "./styles/quality.css";
+import "./styles/pullrequests.css";
 import "./styles/markdown.css";
 
 import { App } from "./App";

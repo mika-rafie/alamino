@@ -75,6 +75,10 @@ type Options struct {
 	// them.
 	SettingUp func(SetupStep)
 	Measuring func(MeasureStep)
+	// Opening is told each step of an opening of a pull request the window
+	// started, as it happens, and sends it on to the page. A nil Opening
+	// drops them.
+	Opening func(OpenStep)
 }
 
 // What a step of a check is.
@@ -185,6 +189,7 @@ type Service struct {
 	checking     func(CheckStep)
 	settingUp    func(SetupStep)
 	measuring    func(MeasureStep)
+	opening      func(OpenStep)
 	openURL      func(address string) error
 	chooseFolder func() (string, error)
 	// choosing is held while the folder dialog is open, so the page cannot
@@ -207,6 +212,7 @@ func New(opts Options) *Service {
 	}
 	return &Service{
 		checking: orDrop(opts.Checking), settingUp: orDrop(opts.SettingUp), measuring: orDrop(opts.Measuring),
+		opening: orDrop(opts.Opening),
 		openURL: opts.OpenURL, chooseFolder: opts.ChooseFolder, log: log, core: opts.Core, unavailable: unavailable,
 	}
 }

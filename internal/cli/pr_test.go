@@ -164,6 +164,7 @@ You cannot
   Approve                This card has no pull request.
   Send back              This card has no pull request.
   Update from base       This card has no pull request.
+  Stop opening           This program is not opening the pull request of this card.
 `
 	same(t, "show before the card went down its pack", ok(t, "pr", "show", "1"), notOpened)
 	same(t, "open before the card went down its pack", refused(t, "pr", "open", "1"),
@@ -178,6 +179,8 @@ What the commands and the tools print goes to LOG.
   skipped         tool     crapper  the quality tools are not set up  TIME
   skipped         tool     dryer  the quality tools are not set up  TIME
   skipped         tool     mutator  the quality tools are not set up  TIME
+
+Pushing the branch alamino/1-keep-the-total and opening the pull request on GitHub.
 
 Opened pull request #1 of task 1: https://github.com/acme/shop/pull/1
 
@@ -197,6 +200,7 @@ You can
 You cannot
   Update the pull request  This card has its pull request already: #1, and it shows the head of the card's branch.
   Approve                  GitHub was not asked how this pull request stands now: show it first.
+  Stop opening             This program is not opening the pull request of this card.
 `)
 	head := gittest.Run(t, dir, "rev-parse", "HEAD")
 	if got := origin.Git("rev-parse", "refs/heads/alamino/1-keep-the-total"); got != head {
@@ -230,6 +234,7 @@ You can
 You cannot
   Update the pull request  This card has its pull request already: #1, and it shows the head of the card's branch.
   Approve                  On GitHub 1 check has not finished yet.
+  Stop opening             This program is not opening the pull request of this card.
 `)
 	same(t, "approve with a check running", refused(t, "pr", "approve", "1", "--yes"),
 		"alamino: Approve is not possible for task 1. On GitHub 1 check has not finished yet.\n")
@@ -271,6 +276,7 @@ You cannot
   Approve                This pull request is merged.
   Send back              This pull request is merged.
   Update from base       This pull request is merged.
+  Stop opening           This program is not opening the pull request of this card.
 `)
 	call, _ := fake.Last("pr", "merge")
 	if !slices.Contains(call.Args, "--match-head-commit="+head) || !slices.Contains(call.Args, "--subject=api: Keep the total (#1)") {

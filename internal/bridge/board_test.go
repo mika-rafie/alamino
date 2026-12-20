@@ -14,13 +14,14 @@ import (
 
 	"github.com/mika-rafie/alamino/internal/cli"
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/title"
 )
 
 func TestMain(m *testing.M) {
-	gittest.Main(m)
+	os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))
 }
 
 // command runs the alamino command, which must succeed, and returns what it

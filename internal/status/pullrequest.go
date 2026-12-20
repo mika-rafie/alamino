@@ -19,6 +19,9 @@ const (
 	// conflict is given to the role that writes the change, and the card goes
 	// down the pack again from it.
 	UpdateFromBase Action = "update-from-base"
+	// StopOpening stops the opening of the pull request of a card that this
+	// program runs: its measurement, its push and its call to GitHub.
+	StopOpening Action = "stop-open"
 )
 
 // CardEndFacts is what the app has recorded about a card and its pull
@@ -52,6 +55,10 @@ type CardEndFacts struct {
 	// Tools says whether a setup of the quality tools or a measurement runs
 	// now, and where. One runs at a time, and opening measures.
 	Tools ToolsUse
+	// Opening says this program is opening the pull request of the card
+	// now, or bringing it up to date, seen from what runs and never stored.
+	// It holds the lock of the pull request then, so Updating says so too.
+	Opening bool
 	// Copied is a file the recipe copies from the person's checkout that a
 	// commit of the card's branch adds or changes, or empty. A copied file
 	// can hold a secret, so such a branch is never pushed.
@@ -63,8 +70,9 @@ type CardEndFacts struct {
 	// date.
 	CardHead string
 	// Updating says the pull request of the card is being opened or brought
-	// up to date, or the card updated from its base, by an alamino program.
-	// One does it at a time.
+	// up to date, its card sent back or updated from its base, by an alamino
+	// program, this one or another. One does it at a time, and Opening says
+	// when it is this program opening it, which it can stop.
 	Updating bool
 	// Merging says a merge is in progress in the worktree of the card, and
 	// Changed names a tracked file of the worktree with a change no role
@@ -116,6 +124,10 @@ type PullRequestStatus struct {
 	// person to approve it. Whether Approve can be pressed now is its
 	// control.
 	AwaitsApproval bool `json:"awaitsApproval"`
+	// Opening says this program is opening the pull request now: it
+	// measures the final commit, pushes the branch or asks GitHub to open
+	// it. Only this program can stop it.
+	Opening bool `json:"opening"`
 	// Controls is every action there is, in the same order every time, each
 	// enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
@@ -154,7 +166,8 @@ func OfPullRequest(f CardEndFacts) PullRequestStatus {
 		s.State, s.Label = PullRequestOpen, "In review"
 		s.AwaitsApproval = true
 	}
-	s.Controls = []Control{openControl(f), approveControl(f), sendBackControl(f), updateControl(f)}
+	s.Opening = f.Opening
+	s.Controls = []Control{openControl(f), approveControl(f), sendBackControl(f), updateControl(f), stopOpeningControl(f)}
 	return s
 }
 
@@ -170,10 +183,21 @@ func (f CardEndFacts) moved() bool {
 	return f.CardHead != "" && f.CardHead != f.Shown
 }
 
-// updating is why nothing more is done with the pull request of a card while
-// a program opens it, brings it up to date or updates the card from its
-// base.
-const updating = "The pull request of this card is being opened or brought up to date by an alamino program: show it again once that ends."
+// heldNow is why nothing more is done with the pull request of a card while
+// a program opens it, brings it up to date, sends its card back or updates
+// it from its base, and empty when none does. This program says what it
+// does, since it can stop an opening.
+func heldNow(f CardEndFacts) string {
+	switch {
+	case f.Opening && f.Number != 0:
+		return "The pull request of this card is being brought up to date."
+	case f.Opening:
+		return "The pull request of this card is being opened."
+	case f.Updating:
+		return "The pull request of this card is being opened or brought up to date, or its card sent back or updated from its base, by an alamino program: show it again once that ends."
+	}
+	return ""
+}
 
 func openControl(f CardEndFacts) Control {
 	open := Control{Action: OpenPullRequest, Label: "Open the pull request", Enabled: true}
@@ -186,6 +210,8 @@ func openControl(f CardEndFacts) Control {
 		reason = "This task was not started with a pack, so it has no card."
 	case f.Number != 0 && (f.Merged || f.Closed):
 		reason = fmt.Sprintf("This card has its pull request already: #%d.", f.Number)
+	case f.Opening:
+		reason = heldNow(f)
 	case f.TaskClosed:
 		reason = "This task is closed."
 	case !f.FullyRun && !f.HandedOff:
@@ -199,7 +225,7 @@ func openControl(f CardEndFacts) Control {
 	case f.Number != 0 && !f.outdated():
 		reason = fmt.Sprintf("This card has its pull request already: #%d, and it shows the head of the card's branch.", f.Number)
 	case f.Updating:
-		reason = updating
+		reason = heldNow(f)
 	case f.Copied != "":
 		reason = copiedReason(f.Copied)
 	case f.RecipeUnreadable != "":
@@ -251,8 +277,8 @@ func returnHeld(f CardEndFacts) string {
 		return "This task is closed."
 	case f.Running || f.Busy:
 		return "A role of this card has it now: it goes back to its pack only once that role is through."
-	case f.Updating:
-		return updating
+	case f.Opening || f.Updating:
+		return heldNow(f)
 	}
 	return ""
 }
@@ -310,8 +336,8 @@ func approveControl(f CardEndFacts) Control {
 		reason = "A role of this card has it again, so what the pull request holds is not settled."
 	case !f.FullyRun:
 		reason = "The card has not gone down its whole pack since it was given back, so what the pull request holds is not settled."
-	case f.Updating:
-		reason = updating
+	case f.Opening || f.Updating:
+		reason = heldNow(f)
 	case f.moved():
 		reason = fmt.Sprintf("The card's branch is at %s, which the pull request does not show yet: bring the pull request up to date first.", short(f.CardHead))
 	case f.CommandsFailed > 0:
@@ -335,6 +361,17 @@ func approveControl(f CardEndFacts) Control {
 		approve.Enabled, approve.Reason = false, reason
 	}
 	return approve
+}
+
+// stopOpeningControl is the control that stops the opening of the pull
+// request of a card, or the bringing of it up to date, which only the
+// program that does it can stop.
+func stopOpeningControl(f CardEndFacts) Control {
+	stop := Control{Action: StopOpening, Label: "Stop opening", Enabled: true}
+	if !f.Opening {
+		stop.Enabled, stop.Reason = false, "This program is not opening the pull request of this card."
+	}
+	return stop
 }
 
 // copiedReason is why the branch of a card that adds a copied file is not

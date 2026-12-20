@@ -51,8 +51,8 @@ func newPROpen() *cobra.Command {
 			"pushed, and the command names the file.\n\n" +
 			"Once the card of an open pull request went down its pack again, after alamino pr\n" +
 			"send-back or a conflict of alamino pr update, the same command brings the pull request\n" +
-			"up to date: it runs the recipe on the new head and measures it, pushes it, and the pull\n" +
-			"request shows it. Its title and text are left as they are.",
+			"up to date: it runs the recipe on the new head and measures it, pushes it, writes the\n" +
+			"title and the text of the pull request again, and the pull request shows it.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])
@@ -62,16 +62,16 @@ func newPROpen() *cobra.Command {
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
 				out := cmd.OutOrStdout()
 				var (
-					opts   core.MeasureOptions
-					before core.PullRequest
+					progress core.OpenProgress
+					before   core.PullRequest
 				)
 				if !asJSON {
 					var err error
-					if before, opts, err = measureProgress(ctx, c, out, id); err != nil {
+					if before, progress, err = measureProgress(ctx, c, out, id); err != nil {
 						return err
 					}
 				}
-				opened, err := c.OpenPullRequest(ctx, id, opts)
+				opened, err := c.OpenPullRequest(ctx, id, progress)
 				if err != nil {
 					return err
 				}
@@ -92,27 +92,37 @@ func newPROpen() *cobra.Command {
 }
 
 // measureProgress returns the pull request of a task as recorded, and the
-// options of a measurement that print its commands and its tools to out as
-// they end, in a folder column as wide as the longest folder of the recipe.
-func measureProgress(ctx context.Context, c *core.Core, out io.Writer, id int64) (core.PullRequest, core.MeasureOptions, error) {
+// progress of an opening that prints the commands and the tools of its
+// measurements to out as they end, in a folder column as wide as the longest
+// folder of the recipe, and the push.
+func measureProgress(ctx context.Context, c *core.Core, out io.Writer, id int64) (core.PullRequest, core.OpenProgress, error) {
 	shown, err := c.PullRequest(ctx, id)
 	if err != nil {
-		return core.PullRequest{}, core.MeasureOptions{}, err
+		return core.PullRequest{}, core.OpenProgress{}, err
 	}
 	width := 0
 	if r, err := c.Recipe(ctx, shown.Project); err == nil {
 		width = folderWidth(r.Recipe.Folders)
 	}
-	return shown, core.MeasureOptions{
-		Started: func(commit, log string) {
-			fmt.Fprintf(out, "Running the recipe on commit %s in a fresh working tree.\n", printable(short(commit)))
-			fmt.Fprintf(out, "What the commands and the tools print goes to %s.\n\n", printable(log))
+	then := "opening the pull request on GitHub"
+	if shown.Number != 0 {
+		then = fmt.Sprintf("writing pull request #%d on GitHub again", shown.Number)
+	}
+	return shown, core.OpenProgress{
+		Measure: core.MeasureOptions{
+			Started: func(commit, log string) {
+				fmt.Fprintf(out, "Running the recipe on commit %s in a fresh working tree.\n", printable(short(commit)))
+				fmt.Fprintf(out, "What the commands and the tools print goes to %s.\n\n", printable(log))
+			},
+			Ran: func(command setup.Command) {
+				fmt.Fprintf(out, "  %s\n", commandLine(command, width))
+			},
+			Tool: func(run core.ToolRun) {
+				fmt.Fprintf(out, "  %s\n", toolLine(run, width))
+			},
 		},
-		Ran: func(command setup.Command) {
-			fmt.Fprintf(out, "  %s\n", commandLine(command, width))
-		},
-		Tool: func(run core.ToolRun) {
-			fmt.Fprintf(out, "  %s\n", toolLine(run, width))
+		Pushing: func(branch string) {
+			fmt.Fprintf(out, "\nPushing the branch %s and %s.\n", printable(branch), then)
 		},
 	}, nil
 }
@@ -230,13 +240,13 @@ func newPRUpdate() *cobra.Command {
 			}
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
 				out := cmd.OutOrStdout()
-				var opts core.MeasureOptions
+				var progress core.OpenProgress
 				if !asJSON {
-					if _, opts, err = measureProgress(ctx, c, out, id); err != nil {
+					if _, progress, err = measureProgress(ctx, c, out, id); err != nil {
 						return err
 					}
 				}
-				done, err := c.UpdateFromBase(ctx, id, opts)
+				done, err := c.UpdateFromBase(ctx, id, progress.Measure)
 				if err != nil {
 					return err
 				}

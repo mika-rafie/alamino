@@ -34,6 +34,7 @@ func TestAPullRequestIsOpenedOnceForACardThatWentDownItsWholePack(t *testing.T) 
 		{"a setup of the tools elsewhere is idle here", func(f *CardEndFacts) { f.Tools = ToolsIdle }, ""},
 		{"not started", func(f *CardEndFacts) { *f = CardEndFacts{} }, "not started with a pack"},
 		{"opened already", func(f *CardEndFacts) { f.Number = 7 }, "its pull request already: #7"},
+		{"being opened here", func(f *CardEndFacts) { f.Opening, f.Tools = true, MeasuringHere }, "is being opened"},
 		{"task closed", func(f *CardEndFacts) { f.TaskClosed = true }, "This task is closed."},
 		{"running", func(f *CardEndFacts) { f.Running = true }, "A role of this card is running."},
 		{"last role not handed off", func(f *CardEndFacts) { f.FullyRun, f.HandedOff = false, false }, "its last role has not handed off yet"},
@@ -104,6 +105,78 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 // it.
 const owned = "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
 
+// Only the program that opens a pull request stops the opening, and only
+// while it runs.
+func TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		facts   CardEndFacts
+		enabled bool
+	}{
+		{"opening here", func() CardEndFacts { f := openable(); f.Opening, f.Tools = true, MeasuringHere; return f }(), true},
+		{"fully run", openable(), false},
+		{"measured elsewhere", func() CardEndFacts { f := openable(); f.Tools = ToolsUsedElsewhere; return f }(), false},
+		{"opened", approvable(), false},
+		// Bringing an open pull request up to date is an opening too, and
+		// holds the lock that Updating sees.
+		{"brought up to date here", func() CardEndFacts {
+			f := approvable()
+			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
+			return f
+		}(), true},
+	} {
+		got := OfPullRequest(c.facts)
+		stop, _ := got.Control(StopOpening)
+		if stop.Enabled != c.enabled || got.Opening != c.enabled {
+			t.Errorf("%s: the status is %+v, want Stop opening enabled %v", c.name, got, c.enabled)
+		}
+		if !c.enabled && !strings.Contains(stop.Reason, "not opening the pull request of this card") {
+			t.Errorf("%s: Stop opening is disabled because %q", c.name, stop.Reason)
+		}
+	}
+}
+
+// While this program opens the pull request of a card, or brings it up to
+// date, every other control says so once, and not that another program
+// holds it.
+func TestWhatThisProgramOpensIsSaidOnceByEveryControl(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		facts CardEndFacts
+		want  string
+	}{
+		{"opening", func() CardEndFacts {
+			f := openable()
+			f.Opening, f.Updating, f.Tools = true, true, MeasuringHere
+			return f
+		}(),
+			"The pull request of this card is being opened."},
+		{"bringing up to date", func() CardEndFacts {
+			f := approvable()
+			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
+			return f
+		}(), "The pull request of this card is being brought up to date."},
+	} {
+		for _, control := range OfPullRequest(c.facts).Controls {
+			if control.Action == StopOpening || control.Action == Approve && c.facts.Number == 0 ||
+				(control.Action == SendBack || control.Action == UpdateFromBase) && c.facts.Number == 0 {
+				continue
+			}
+			if control.Enabled || control.Reason != c.want {
+				t.Errorf("%s: %s is %+v, want disabled because %q", c.name, control.Action, control, c.want)
+			}
+		}
+	}
+	// Another program, or this one sending the card back, says it is held.
+	held := approvable()
+	held.CardHead, held.Updating = "fedcba", true
+	for _, control := range OfPullRequest(held).Controls {
+		if control.Action != StopOpening && !strings.Contains(control.Reason, "by an alamino program") {
+			t.Errorf("held elsewhere: %s is %+v", control.Action, control)
+		}
+	}
+}
+
 func TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed(t *testing.T) {
 	for _, p := range packs(t) {
 		for _, c := range []struct {
@@ -156,7 +229,7 @@ func TestThePullRequestOfACardIsNoneOpenMergedOrClosed(t *testing.T) {
 				t.Errorf("%s: %+v is enabled or says why it is not", c.state, control)
 			}
 		}
-		if want := []Action{OpenPullRequest, Approve, SendBack, UpdateFromBase}; !slices.Equal(actions, want) {
+		if want := []Action{OpenPullRequest, Approve, SendBack, UpdateFromBase, StopOpening}; !slices.Equal(actions, want) {
 			t.Errorf("%s: the controls are %v, want %v", c.state, actions, want)
 		}
 		if _, ok := got.Control(Measure); ok {

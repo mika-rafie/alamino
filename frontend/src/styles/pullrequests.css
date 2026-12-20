@@ -1,0 +1,176 @@
+/* The pull requests screen, and the forms that start a task and answer its question. */
+
+.pull-requests-table th.pull-requests-project {
+  width: 20%;
+}
+
+.pull-requests-table th.pull-requests-status {
+  width: 24%;
+}
+
+.pull-requests-table td.pull-requests-project,
+.pull-requests-table td.pull-requests-status {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+@container (width < 560px) {
+  .pull-requests-table .pull-requests-project {
+    display: none;
+  }
+
+  .pull-requests-table th.pull-requests-status {
+    width: 36%;
+  }
+}
+
+.pull-request-back .link-button::before {
+  content: "\2190\00a0";
+}
+
+.pull-request-facts {
+  margin-top: var(--space-2);
+}
+
+.pull-request-read {
+  margin-top: var(--space-1);
+}
+
+.pull-request-read .link-button {
+  font-size: inherit;
+}
+
+/* What GitHub's state of a pull request is, beside its title. */
+.pull-request-state-open {
+  border-color: var(--color-waiting);
+  color: var(--color-waiting);
+}
+
+.pull-request-state-merged {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* An address on GitHub, opened in the system browser: it wraps as text does. */
+.pull-request-link {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* The description, as the Markdown it was written in, kept to a readable width. */
+.pull-request-body {
+  max-width: 80ch;
+}
+
+.pull-request-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pull-request-files .recipe-path {
+  overflow-wrap: anywhere;
+}
+
+.pull-request-table th.pull-request-outcome {
+  width: 96px;
+}
+
+.pull-request-table th.pull-request-event {
+  width: 18%;
+}
+
+.pull-request-table td.pull-request-event {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.pull-request-bucket-pass {
+  color: var(--color-text);
+}
+
+.pull-request-bucket-fail,
+.pull-request-bucket-cancel {
+  color: var(--color-danger);
+}
+
+.pull-request-bucket-pending {
+  color: var(--color-accent);
+  font-weight: 500;
+}
+
+.pull-request-bucket-skipping {
+  color: var(--color-text-muted);
+}
+
+@container (width < 560px) {
+  .pull-request-table .pull-request-event {
+    display: none;
+  }
+}
+
+.pull-request-measurement {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The confirmation of Approve, which merges, and of Start, which gives the agents your files. */
+.pull-request-confirm,
+.task-confirm {
+  border-color: var(--color-accent);
+}
+
+.pull-request-confirm:focus,
+.task-confirm:focus {
+  outline: none;
+}
+
+.pull-request-confirm:focus-visible,
+.task-confirm:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.pull-request-subject {
+  font-weight: 600;
+}
+
+.task-confirm-title {
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+.task-confirm-pack {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+/* The answer to a question, under the question it answers. */
+.task-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.task-answer-label {
+  font-size: var(--font-size-small);
+}
+
+.task-answer-text {
+  resize: vertical;
+}
+
+/* The way from a card or what waits to its pull request, or to the box that answers its question. */
+.attention-act {
+  margin-top: 2px;
+}
+
+.attention-act .link-button,
+.step-pull-request {
+  align-self: flex-start;
+  font-size: var(--font-size-small);
+}

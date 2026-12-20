@@ -19,11 +19,13 @@ While it is open, the person can send the card back to its pack with a comment, 
 - `internal/core/measure.go`: `measure`, the one measurement, for the default branch (`MeasureQuality`) and for a card (`target.cardID`), with or without the quality tools.
 - `internal/core/cardreturn.go`: `SendBack`, `UpdateFromBase` and `bringUpToDate`, which `OpenPullRequest` calls for an open pull request.
   What a return records and how it reopens the roles is the `handoff` skill's (`internal/handoff/return.go`).
-- `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve, Send back and Update from base with their reasons.
+- `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve, Send back, Update from base and Stop opening with their reasons.
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
 - `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
 - `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `WorkState`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
 - `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
+- `internal/bridge/card.go`: `ShowPullRequest`, `OpenPullRequest`, `StopOpening` and `ApprovePullRequest` for the window, with the steps of an opening sent as `OpenEvent`; `frontend/src/PullRequests.tsx` is the Pull requests screen and `frontend/src/opens.ts` follows an opening (the `desktop-window` skill).
+  The window has no Send back or Update from base yet: their controls are in the status it shows, and pressing one says it is not done from there.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants
@@ -79,6 +81,16 @@ While it is open, the person can send the card back to its pack with a comment, 
   A pull request closed on GitHub lifts that reason but not the last one, that a started task owns its worktree and its turns, since nothing yet cleans up after a dropped card: only a merge closes a started task for now.
   `closeTask` reads the card, so the core refuses what the status disables.
   Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`.
+- An opening runs in a context of its own, noted in `Core.openings` by card, which `StopOpening` and `Close` cancel and wait for, so a stop or a quit leaves no working tree of the measurement.
+  Bringing an open pull request up to date through `OpenPullRequest` is an opening too; one that `UpdateFromBase` does after a clean merge is not, and Ctrl-C stops it.
+  The opening is noted once the lock of the pull request is held, and ended before the lock goes and before its answer is read, which `Close` waits for.
+  Stop opening is a control of the status, enabled only in the program that runs the opening (`CardEndFacts.Opening`); the command maps it to Ctrl-C.
+  `Opening` implies `Updating`, since the opening holds the lock: `heldNow` gives one reason for both, and says what this program does when it is the one.
+  `OpenPullRequest` tells each measurement and the push through `OpenProgress`, and the window shows them as they come.
+  Regression: `TestAnOpeningIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsTheOpeningAndLeavesNothing`, `TestAnOpeningTellsItsMeasurementAndItsPush`, `TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt`, `TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`.
+- The window reads GitHub through `ShowPullRequest` when the Pull requests screen opens and when the person asks, never in the background.
+  Its Approve asks for a confirmation that names the target branch and the subject exactly as the show gave them, and sends back that head and subject, so a pull request changed behind it is refused.
+  Regression: `TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes`.
 - Approve merges the exact commit shown, under the subject shown: the caller passes the `Shown` head and `Subject` of the pull request it showed, the core asks GitHub again and refuses anything else, and `Merge` gets `--match-head-commit`.
   The subject is GitHub's current title with ` (#N)`.
   A merge GitHub queued is `scm.ErrNotMerged`, and nothing is recorded or cleaned up then.

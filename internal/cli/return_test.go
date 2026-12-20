@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -36,6 +37,7 @@ You cannot
   Approve                  A role of this card has it again, so what the pull request holds is not settled.
   Send back                A role of this card has it now: it goes back to its pack only once that role is through.
   Update from base         A role of this card has it now: it goes back to its pack only once that role is through.
+  Stop opening             This program is not opening the pull request of this card.
 `)
 	if call, sent := fake.Last("pr", "comment"); !sent || call.Stdin != comment {
 		t.Fatalf("gh pr comment was given %+v", call)
@@ -48,7 +50,7 @@ You cannot
 	downThePack(t, dir)
 	head := gittest.Run(t, dir, "rev-parse", "HEAD")
 	if shown := ok(t, "pr", "show", "1"); !strings.Contains(shown, "  Update the pull request  alamino pr open 1\n") ||
-		!strings.Contains(shown, "  Approve  The card's branch is at "+head[:12]+", which the pull request does not show yet") {
+		!regexp.MustCompile(`\n  Approve +The card's branch is at `+head[:12]+`, which the pull request does not show yet`).MatchString(shown) {
 		t.Errorf("before it is brought up to date the pull request shows\n%s", shown)
 	}
 	updated := prSettled(ok(t, "pr", "open", "1"))

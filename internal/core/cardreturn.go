@@ -204,7 +204,7 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
-	if err := c.bringUpToDate(ctx, e, opts); err != nil {
+	if err := c.bringUpToDate(ctx, e, OpenProgress{Measure: opts}); err != nil {
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil
@@ -339,17 +339,21 @@ func (c *Core) conflicted(ctx context.Context, e cardEnd, engine *handoff.Engine
 // (measuredText), pushes the head to the card's branch, which only moves
 // forward, writes the title and the text on GitHub, and records that the
 // pull request shows the head. The caller holds the lock of the pull
-// request, and the status enabled Open.
+// request, and the status enabled Open. progress is told how it goes, as
+// an opening's is.
 //
 // What the text says (the tests, the scores, the risk and the pipeline) is
 // of the head the pull request shows, before Approve. A push whose text
 // could not be written is not recorded, so Open brings the pull request up
 // to date again.
-func (c *Core) bringUpToDate(ctx context.Context, e cardEnd, opts MeasureOptions) error {
+func (c *Core) bringUpToDate(ctx context.Context, e cardEnd, progress OpenProgress) error {
 	project, card, head := e.project, *e.card, e.work.Head
-	composed, after, err := c.measuredText(ctx, e, opts, fmt.Sprintf("bringing the pull request of task %d up to date", e.task.ID))
+	composed, after, err := c.measuredText(ctx, e, progress.Measure, fmt.Sprintf("bringing the pull request of task %d up to date", e.task.ID))
 	if err != nil {
 		return err
+	}
+	if progress.Pushing != nil {
+		progress.Pushing(card.Branch)
 	}
 	if err := c.cloneOf(project.ID).Push(ctx, card.Branch, head); err != nil {
 		return err
@@ -361,7 +365,9 @@ func (c *Core) bringUpToDate(ctx context.Context, e cardEnd, opts MeasureOptions
 	if err := host.EditPR(ctx, e.pr.Number, composed.Title, composed.Body); err != nil {
 		return fmt.Errorf("pull request #%d was pushed to %s, and writing its title and text again failed, so it is not taken as up to date: %w", e.pr.Number, short(head), err)
 	}
-	if err := c.db.ShowPullRequestAt(ctx, card.ID, head, after.ID, c.now()); err != nil {
+	// GitHub shows the head and its text now, so it is recorded whatever
+	// stops the opening now.
+	if err := c.db.ShowPullRequestAt(context.WithoutCancel(ctx), card.ID, head, after.ID, c.now()); err != nil {
 		return fmt.Errorf("pull request #%d was pushed to %s, and recording it failed: %w", e.pr.Number, short(head), err)
 	}
 	return nil

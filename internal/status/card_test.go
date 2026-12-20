@@ -459,6 +459,7 @@ func everyCard(p PackRoles) map[string]cardCase {
 					{"open and failing", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", CommandsFailed: 1}},
 					{"open at another head", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2"}},
 					{"open and updating", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", Updating: true}},
+					{"open and brought up to date here", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2", Updating: true, Opening: true}},
 					{"closed", CardEndFacts{Number: 3, Shown: "c1", Closed: true}},
 					{"merged", CardEndFacts{Number: 3, Shown: "c1", Merged: true}},
 				} {

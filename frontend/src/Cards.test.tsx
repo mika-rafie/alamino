@@ -67,11 +67,10 @@ const asking = card(2, "Show the total in the cart", {
 
 /** A step whose control the Go side disabled, with its reason. */
 const retry: Control = {
-  // An action this window has no call for yet.
   action: "retry",
   label: "Retry",
   enabled: false,
-  reason: "The window cannot run a turn again yet.",
+  reason: "A turn of warden is running in another alamino program.",
 };
 
 const failing = card(3, "Fix the login redirect", {
