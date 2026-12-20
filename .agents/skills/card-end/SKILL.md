@@ -14,7 +14,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
 
 ## Owners
 
-- `internal/core/pullrequest.go`: `PullRequest` (records only), `ShowPullRequest` (asks GitHub), `OpenPullRequest`, `ApprovePullRequest`, `compose` (the facts handed to `internal/result`), `recordEnd` and `finishMerge`.
+- `internal/core/pullrequest.go`: `PullRequest` (records only), `ShowPullRequest` (asks GitHub), `OpenPullRequest`, `ApprovePullRequest`, `compose` (the facts handed to `internal/result`), and `recordEnd`.
   `cardEnd` reads every fact the status is derived from, and `allows` turns a disabled control into a `Refusal`.
 - `internal/core/cardend.go`: the three ends of a card.
   `dropStarted` and `endLeftGoing` (Drop of a started task), `finishEnd` (what follows a merge or a closing GitHub reports), `endCard` and `cleanUp` (what a card that ended leaves), `excludeLeft`, `lockCard`, and `reviewPullRequests` and `reviewCard` (the read of the pull requests of the cards in review at `CardOptions.ReviewEvery`).
@@ -67,7 +67,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
   Regression: `TestApproveMergesTheExactHeadShownAndTheCardIsCleanedUp`, `TestAMergeGitHubQueuedIsNotTakenForDone`.
 - Once `Merge` and `MarkPullRequestMerged` worked, `ApprovePullRequest` answers the merged pull request and no error: a failure of the show, the cleanup or the read of the runs that follows is said in `PullRequest.Unfinished` ("merged as <commit>, but ..."), and `alamino pr approve` prints it and exits 0.
   Regression: `TestAMergeThatWorkedIsAnsweredAsMergedWhenWhatFollowsFails`, `TestAMergeThatWorkedExitsZeroAndSaysWhatWasLeft`.
-- After a merge, `finishMerge` closes the task as done and runs `endCard` (`finishEnd`), and `ShowPullRequest` does the same for a merge or a closing it finds recorded, so an end made on GitHub or a cleanup cut short is finished by the next show.
+- After a merge, `ApprovePullRequest` shows the pull request again, and `ShowPullRequest` closes the task and runs `endCard` (`finishEnd`) for a merge or a closing it finds recorded, so an end made on GitHub or a cleanup cut short is finished by the next show.
   The program that runs the cards asks GitHub how the pull request of each open card in review stands at `CardOptions.ReviewEvery` (`DefaultReviewEvery`, 5 minutes, in the app and with `alamino card run --watch`), one call per pull request and at most `reviewLimit` per look, and ends the card as a show would; a pull request recorded merged is not asked about again.
   A pull request reopened on GitHub after its card ended is not taken up again.
   A turn or a preparation that a stopped program left going on is ended first, as a drop ends it (`endLeftGoing`), so the card ends on its own; while one goes on in the program that runs the cards, the task stays open and `finishEnd` returns an `*endWaits`, which `ShowPullRequest` puts in `PullRequest.Unfinished` and the run tells to `Problem`.

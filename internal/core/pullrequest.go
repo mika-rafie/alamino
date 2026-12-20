@@ -943,13 +943,6 @@ func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Ap
 	return merged, nil
 }
 
-// finishMerge is what follows the merge of the pull request of a card: its
-// task is closed as done, and the card is cleaned up (finishEnd). Both can be
-// done again.
-func (c *Core) finishMerge(ctx context.Context, e cardEnd) error {
-	return c.finishEnd(ctx, e, true)
-}
-
 // short is the start of a commit id, as people read one.
 func short(commit string) string {
 	if len(commit) > 12 {
