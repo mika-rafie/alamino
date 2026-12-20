@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -97,8 +98,10 @@ type Facts struct {
 	// Head is the commit the card's branch is at.
 	Head string
 	// FullyRun says the card went down the whole pack: the last role's
-	// terminal broadcast is recorded, its audited commit is the head of the
-	// card's branch, and no role has anything waiting or in process.
+	// terminal broadcast is recorded after the last return that gave the
+	// card back to a role, its audited commit is the head of the card's
+	// branch, or a clean update from base made the head on top of it, and no
+	// role has anything waiting or in process.
 	FullyRun bool
 }
 
@@ -204,7 +207,11 @@ func (rd *Reader) Facts(ctx context.Context, cardID int64) (Facts, error) {
 			}
 		}
 	}
-	f.FullyRun = f.Terminal != nil && f.Terminal.Commit == f.Head && open == 0
+	// A terminal broadcast from before the last return is behind the card
+	// no more, and the branch ends at it, or at a merge commit a clean update
+	// made on top of it.
+	f.FullyRun = f.Terminal != nil && f.Terminal.ID > f.reopenedBy(len(f.Roles)-1) &&
+		slices.Contains(f.ends(), f.Head) && open == 0
 	return f, nil
 }
 

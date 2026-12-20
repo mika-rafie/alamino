@@ -163,6 +163,9 @@ type Item struct {
 	Commit string
 	// Payload is what the role is asked to do.
 	Payload string
+	// Return is the return the item gives the card back with, a send back
+	// or an update from base that conflicts, and nil for any other item.
+	Return *db.Return
 }
 
 // shortCommit is how a commit is written to a role: its first ten
@@ -174,9 +177,10 @@ func shortCommit(commit string) string {
 	return commit
 }
 
-// payload is what a role is asked to do by a handoff. It is made when it is
-// read, from what was stored.
-func payload(h db.Handoff, task db.Task) string {
+// payload is what a role is asked to do by a handoff, and by the return it
+// gives the card back with, when it is one. It is made when it is read, from
+// what was stored.
+func payload(h db.Handoff, task db.Task, ret *db.Return) string {
 	const reread = "Re-read your role and constitution.\n\n"
 	switch h.Type {
 	case db.HandoffGit:
@@ -184,18 +188,45 @@ func payload(h db.Handoff, task db.Task) string {
 	case db.HandoffNote:
 		return reread + h.Message + "\n"
 	}
-	text := reread + task.Title + "\n"
+	text := reread
+	switch {
+	case ret == nil:
+	case ret.Kind == db.ReturnSendBack:
+		text += "The person sent this card back from its pull request, with the comment below.\n" +
+			"The card goes down the pack again from you, on the same branch, and its pull request stays open.\n\n" +
+			"The comment:\n" + withEnd(ret.Comment) + "\nThe task:\n"
+	default:
+		text += "The app merged commit " + shortCommit(ret.Merged) + " of the default branch into the card's branch, and the merge conflicts.\n" +
+			"The conflict is left in this worktree: resolve it, commit the merge, and hand the card on.\n" +
+			"The card goes down the pack again from you, on the same branch, and its pull request stays open.\n" +
+			"If git status shows no merge in progress, run git merge " + ret.Merged + " first.\n\nThe task:\n"
+	}
+	text += task.Title + "\n"
 	if task.Body != "" {
 		text += "\n" + task.Body + "\n"
 	}
 	return text
 }
 
+// withEnd ends a text with a line feed.
+func withEnd(text string) string {
+	if strings.HasSuffix(text, "\n") {
+		return text
+	}
+	return text + "\n"
+}
+
 func itemOf(r db.CardRecords, item db.InboxItem) Item {
 	h, _ := r.Handoff(item.HandoffID)
+	var ret *db.Return
+	if h.Type == db.HandoffTask {
+		if found, ok := r.ReturnOf(h.ID); ok {
+			ret = &found
+		}
+	}
 	return Item{
 		ID: item.ID, From: h.Sender, Type: h.Type, Priority: h.Priority,
-		TaskName: r.Task.Title, Commit: h.Commit, Payload: payload(h, r.Task),
+		TaskName: r.Task.Title, Commit: h.Commit, Payload: payload(h, r.Task, ret), Return: ret,
 	}
 }
 

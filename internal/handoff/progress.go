@@ -19,15 +19,19 @@ func (f Facts) Next() (Turn, bool) {
 // gate and was delivered, since a handoff is recorded only then.
 //
 // A handoff back to an earlier role does not count, and neither does a note:
-// the role that sent it still has the card to hand on.
+// the role that sent it still has the card to hand on. Nor does one sent
+// before a return gave the card back to this role or to one before it (a
+// send back, or an update from base that conflicts): the card goes down the
+// pack again from there.
 func (f Facts) HandedOn(role string) bool {
 	at := slices.IndexFunc(f.Roles, func(r RoleFacts) bool { return r.Name == role })
 	if at < 0 {
 		return false
 	}
 	last := at == len(f.Roles)-1
+	since := f.reopenedBy(at)
 	for _, h := range f.Records.Handoffs {
-		if h.Type != db.HandoffGit || h.Sender != role {
+		if h.Type != db.HandoffGit || h.Sender != role || h.ID < since {
 			continue
 		}
 		if last {

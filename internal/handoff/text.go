@@ -37,11 +37,19 @@ func (r Received) Text() string {
 }
 
 // writeItem writes an inbox item as swarm-forge's ready_for_next.sh does.
-// The task the app gives the entry role is a note from no role.
+// The task the app gives the entry role is a note from no role, and so is
+// the item of a return, from the return it is.
 func writeItem(b *strings.Builder, item Item) {
 	from, kind := item.From, item.Type
 	if kind == db.HandoffTask {
 		from, kind = NewTaskSender, db.HandoffNote
+		switch {
+		case item.Return == nil:
+		case item.Return.Kind == db.ReturnSendBack:
+			from = SendBackSender
+		default:
+			from = UpdateSender
+		}
 	}
 	fmt.Fprintf(b, "TASK: %d\nFROM: %s\nTYPE: %s\nPRIORITY: %02d\nTASK_NAME: %s\nPAYLOAD:\n",
 		item.ID, from, kind, item.Priority, item.TaskName)
