@@ -513,7 +513,7 @@ describe("Update from base", () => {
       says: [
         "Merging commit beef01234567 of main into the branch of task 5 conflicts in 1 file:",
         "cart/<b>total</b>.go",
-        "The merge is left in the card's worktree for coder, and the card goes down its pack again from there.",
+        "The merge is left in the card's worktree for coder, and the card goes down its pack again from there, where the cards run: in this app while it is open, or with alamino card run.",
       ],
     },
     {

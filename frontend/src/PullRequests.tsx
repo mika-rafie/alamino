@@ -935,7 +935,7 @@ function UpdateSaid({ done, base }: { done: Update; base: string }) {
           </ul>
           <p>
             The merge is left in the card&apos;s worktree for {done.role}, and the card goes down its pack again from
-            there. {whereCardsRun}
+            there, where the cards run: in this app while it is open, or with alamino card run.
           </p>
         </>
       ) : (
