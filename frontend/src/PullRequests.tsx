@@ -303,17 +303,9 @@ function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) 
           </div>
         )}
         <Act pr={pr} run={run} openings={openings} keep={keep} />
-        {gh !== null && (
-          <Section title="Description">
-            {gh.body.trim() === "" ? (
-              <p className="recipe-empty">The pull request has no description.</p>
-            ) : (
-              <div className="pull-request-body">
-                <Markdown text={gh.body} headingLevel={5} />
-              </div>
-            )}
-          </Section>
-        )}
+        {gh !== null && pr.status.state === "open" && <Checks pr={pr} />}
+        {gh !== null && pr.status.state === "merged" && <Runs pr={pr} />}
+        <TestRun sample={pr.testRun} />
         {gh !== null && (
           <Section title={`Files changed: ${String(gh.changedFiles)}`}>
             {gh.files.length === 0 ? (
@@ -336,9 +328,17 @@ function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) 
             )}
           </Section>
         )}
-        {gh !== null && pr.status.state === "open" && <Checks pr={pr} />}
-        {gh !== null && pr.status.state === "merged" && <Runs pr={pr} />}
-        <TestRun sample={pr.testRun} />
+        {gh !== null && (
+          <Section title="Description">
+            {gh.body.trim() === "" ? (
+              <p className="recipe-empty">The pull request has no description.</p>
+            ) : (
+              <div className="pull-request-body">
+                <Markdown text={gh.body} headingLevel={5} />
+              </div>
+            )}
+          </Section>
+        )}
       </article>
     </>
   );
@@ -610,9 +610,12 @@ function OpenProgress({ pr, run }: { pr: PullRequest; run: OpenRun | undefined }
         (measurement, index) =>
           measurement.ran.length > 0 && (
             <div key={`${String(index)} ${measurement.commit}`} className="pull-request-measurement">
-              <p className="form-text">
-                Commit <code className="recipe-commit">{short(measurement.commit)}</code>
-              </p>
+              {/* With one measurement, the line above names its commit. */}
+              {shown.measurements.length > 1 && (
+                <p className="form-text">
+                  Commit <code className="recipe-commit">{short(measurement.commit)}</code>
+                </p>
+              )}
               <RunTable ran={measurement.ran} />
             </div>
           ),

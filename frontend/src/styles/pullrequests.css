@@ -24,10 +24,6 @@
   }
 }
 
-.pull-request-back {
-  margin-bottom: calc(-1 * var(--space-2));
-}
-
 .pull-request-back .link-button::before {
   content: "\2190\00a0";
 }
