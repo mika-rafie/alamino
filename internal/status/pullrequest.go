@@ -45,6 +45,10 @@ type CardEndFacts struct {
 	// it is: the app runs its commands on the final commit before it opens
 	// the pull request.
 	RecipeConfirmed bool
+	// RecipeUnreadable is why the recipe the project stored cannot be read,
+	// and empty when it can or none is stored. It disables only what runs
+	// the recipe: what was shown can still be read, approved or sent back.
+	RecipeUnreadable string
 	// Tools says whether a setup of the quality tools or a measurement runs
 	// now, and where. One runs at a time, and opening measures.
 	Tools ToolsUse
@@ -189,6 +193,8 @@ func openControl(f CardEndFacts) Control {
 		reason = updating
 	case f.Copied != "":
 		reason = copiedReason(f.Copied)
+	case f.RecipeUnreadable != "":
+		reason = recipeUnreadable(f.RecipeUnreadable)
 	case !f.RecipeConfirmed:
 		reason = "The recipe of this project is not confirmed. The app runs its tests on the final commit first, so you read its commands and confirm them."
 	default:
@@ -198,6 +204,12 @@ func openControl(f CardEndFacts) Control {
 		open.Enabled, open.Reason = false, reason
 	}
 	return open
+}
+
+// recipeUnreadable is why the app does not run a stored recipe it cannot
+// read.
+func recipeUnreadable(why string) string {
+	return fmt.Sprintf("The recipe of this project as it was stored cannot be read (%s): change the recipe and confirm it again.", why)
 }
 
 // toolsHeld is why the app cannot measure a commit now, or empty when it
@@ -251,6 +263,8 @@ func updateControl(f CardEndFacts) Control {
 	case reason != "":
 	case !f.FullyRun:
 		reason = "The card has not gone down its whole pack, and a clean merge would push a head no role audited."
+	case f.RecipeUnreadable != "":
+		reason = recipeUnreadable(f.RecipeUnreadable)
 	case !f.RecipeConfirmed:
 		reason = "The recipe of this project is not confirmed. The app runs its tests on a clean merge before it pushes it, so you read its commands and confirm them."
 	default:

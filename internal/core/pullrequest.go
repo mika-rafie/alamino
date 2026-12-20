@@ -139,9 +139,10 @@ type cardEnd struct {
 	pr      *db.PullRequest
 	testRun *db.QualitySample
 	// work is what the handoff engine recorded of the card, read for an open
-	// task whose pull request is not merged, and recipe the recipe of the
-	// project, read only when the card has no pull request yet or an open
-	// one.
+	// task whose pull request is not merged, and recipe the recipe a person
+	// stored for the project, read only when the card has no pull request
+	// yet or an open one. It is the zero recipe when none is stored or the
+	// stored one cannot be read, and then the status refuses what runs it.
 	work   *handoff.Facts
 	recipe ProjectRecipe
 	facts  status.CardEndFacts
@@ -234,10 +235,15 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	if opened {
 		e.facts.CardHead = work.Head
 	}
-	if e.recipe, err = c.recipeOf(ctx, project); err != nil {
+	stored, unreadable, err := c.cardRecipe(ctx, project)
+	if err != nil {
 		return cardEnd{}, err
 	}
-	e.facts.RecipeConfirmed = e.recipe.Status.State == status.RecipeConfirmed
+	if stored != nil {
+		e.recipe = *stored
+	}
+	e.facts.RecipeUnreadable = unreadable
+	e.facts.RecipeConfirmed = stored != nil && stored.Status.State == status.RecipeConfirmed
 	e.facts.Tools, _ = c.toolsUse()
 	if work.FullyRun {
 		if e.facts.Copied, err = copiedIn(ctx, c.cloneOf(project.ID), work.Base(), work.Head, e.recipe.Recipe.Copy); err != nil {
@@ -294,10 +300,11 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
-		stored, err := c.storedRecipe(ctx, project)
+		stored, unreadable, err := c.cardRecipe(ctx, project)
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
+		f.RecipeUnreadable = unreadable
 		f.RecipeConfirmed = stored != nil && stored.Status.State == status.RecipeConfirmed
 		f.Tools, _ = c.toolsUse()
 	case work.FullyRun:
@@ -305,32 +312,36 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
-		copied, err := c.storedCopies(ctx, task.ProjectID)
+		project, err := c.db.Project(ctx, task.ProjectID)
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
-		if f.Copied, err = copiedIn(ctx, c.cloneOf(task.ProjectID), work.Base(), work.Head, copied); err != nil {
+		// A recipe that cannot be read copies nothing the line can name: the
+		// Open control says why it is refused.
+		stored, _, err := c.cardRecipe(ctx, project)
+		if err != nil || stored == nil {
+			return f.Summary(), err
+		}
+		if f.Copied, err = copiedIn(ctx, c.cloneOf(task.ProjectID), work.Base(), work.Head, stored.Recipe.Copy); err != nil {
 			return status.PullRequestFacts{}, err
 		}
 	}
 	return f.Summary(), nil
 }
 
-// storedCopies is the files the stored recipe of a project copies. A recipe
-// nobody changed is the proposed one, which copies none.
-func (c *Core) storedCopies(ctx context.Context, projectID int64) ([]string, error) {
-	setup, err := c.db.ProjectSetup(ctx, projectID)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
+// cardRecipe returns the recipe a person stored for a project, or nil when
+// nobody did, and why a stored one cannot be read, which disables only what
+// runs it (status.CardEndFacts.RecipeUnreadable): a card at its end is read
+// and shown whatever became of the recipe. A recipe nobody stored is never
+// confirmed and copies nothing, so the proposed one, which needs the
+// survey, is not read.
+func (c *Core) cardRecipe(ctx context.Context, project db.Project) (*ProjectRecipe, string, error) {
+	stored, err := c.storedRecipe(ctx, project)
+	var unreadable *unreadableError
+	if errors.As(err, &unreadable) {
+		return nil, unreadable.Error(), nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	read, ok, err := recipe.Stored(setup.Recipe)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return read.Copy, nil
+	return stored, "", err
 }
 
 // busy says a role of a card has work waiting or in process.
