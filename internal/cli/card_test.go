@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/procreap"
 	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/status"
 )
@@ -477,6 +478,16 @@ func TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped(t *testi
 	if err := killed.Start(); err != nil {
 		t.Fatal(err)
 	}
+	worktree := filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1")
+	// A test that fails before the end leaves neither the program nor what
+	// its agent started running.
+	t.Cleanup(func() {
+		_ = killed.Process.Kill()
+		_ = killed.Wait()
+		if _, err := procreap.SweepRunWorktree("", "cards", "1", worktree); err != nil {
+			t.Errorf("the processes left in the worktree could not be stopped: %v", err)
+		}
+	})
 	for deadline := time.Now().Add(time.Minute); !fileThere(beat); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = killed.Process.Kill()
@@ -488,7 +499,6 @@ func TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped(t *testi
 	}
 	_ = killed.Wait()
 
-	worktree := filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1")
 	if err := os.MkdirAll(filepath.Join(worktree, "tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
