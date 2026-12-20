@@ -381,18 +381,18 @@ func (t *taskCard) statusFacts() *status.CardFacts {
 }
 
 // started is what is recorded of the cards of the started tasks that are
-// open, and of the closed tasks whose pull request was merged, by the number
-// of the task.
+// open, and of the closed tasks whose pull request was merged or closed, by
+// the number of the task.
 type started map[int64]*taskCard
 
 // started reads what is recorded of the card of every started task that is
 // open in a project, or in every project for 0, and of every closed task of
-// it whose pull request was merged. A task that is not in it stands where
-// its closing says: it was not started, or it is closed and its card ended
-// without a merge.
+// it whose pull request was merged or closed. A task that is not in it
+// stands where its closing says: it was not started, or it is closed and its
+// card ended with no pull request.
 //
-// Of a merged card of a closed task only its pack and its pull request are
-// read, all of them in one query, so a closed task costs no read of its own.
+// Of the card of a closed task only its pack and its pull request are read,
+// all of them in one query, so a closed task costs no read of its own.
 // A card whose records cannot be read is in it as unreadable, so one card
 // never keeps a board, a list of tasks or a plan from being read.
 func (c *Core) started(ctx context.Context, project int64) (started, error) {
@@ -400,15 +400,15 @@ func (c *Core) started(ctx context.Context, project int64) (started, error) {
 	if err != nil {
 		return nil, err
 	}
-	merged, err := c.db.MergedCards(ctx, project)
+	ended, err := c.db.EndedCards(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	all := make(started, len(cards)+len(merged))
-	for task, card := range merged {
-		// A merged card ended: its worktree is gone, and it shows only its
-		// pack and its pull request.
-		all[task] = &taskCard{facts: mergedFacts(card)}
+	all := make(started, len(cards)+len(ended))
+	for task, card := range ended {
+		// The card ended: its worktree is gone, and it shows only its pack
+		// and its pull request.
+		all[task] = &taskCard{facts: endedFacts(card)}
 	}
 	if len(cards) == 0 {
 		return all, nil
@@ -423,24 +423,28 @@ func (c *Core) started(ctx context.Context, project int64) (started, error) {
 	return all, nil
 }
 
-// mergedFacts is what is read of the card of a closed task whose pull
-// request was merged: its card has ended, and the merge is all its status
-// says more than its closing.
-func mergedFacts(card db.MergedCard) *status.CardFacts {
-	return &status.CardFacts{Pack: card.Pack, PullRequest: status.PullRequestFacts{State: status.PullRequestMerged, Number: card.Number}}
+// endedFacts is what is read of the card of a closed task whose pull
+// request was merged or closed: its card has ended, and what became of its
+// pull request is all its status says more than its closing.
+func endedFacts(card db.EndedCard) *status.CardFacts {
+	state := status.PullRequestClosed
+	if card.Merged {
+		state = status.PullRequestMerged
+	}
+	return &status.CardFacts{Pack: card.Pack, PullRequest: status.PullRequestFacts{State: state, Number: card.Number}}
 }
 
 // cardOf reads what is recorded of the card of one task, and returns nil
-// for a task that was not started, or that is closed without a merged pull
-// request.
+// for a task that was not started, or that is closed with no pull request
+// merged or closed.
 func (c *Core) cardOf(ctx context.Context, task db.Task) (*taskCard, error) {
 	if task.ClosedAs != "" {
-		merged, err := c.db.MergedCards(ctx, task.ProjectID)
+		ended, err := c.db.EndedCards(ctx, task.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		if card, ok := merged[task.ID]; ok {
-			return &taskCard{facts: mergedFacts(card)}, nil
+		if card, ok := ended[task.ID]; ok {
+			return &taskCard{facts: endedFacts(card)}, nil
 		}
 		return nil, nil
 	}
@@ -524,14 +528,16 @@ func (r cardReader) facts(ctx context.Context, card db.Card) *taskCard {
 //
 // A turn or a preparation recorded as going on runs where the cards are
 // run, unless the runner said the turn waits for a slot. One recorded going
-// on while no program runs the cards was left by a program that stopped,
-// and runs nowhere until one does.
+// on, or waiting, while no program runs the cards was left by a program
+// that stopped, and runs nowhere until one does.
 func runFacts(step cardStep, runner Where) status.RunFacts {
 	var run status.RunFacts
 	switch step.kind {
 	case atGoing:
 		if t := step.going; t != nil && t.StartedAt.IsZero() && t.Reason != "" {
-			run.Queued = t.Reason
+			if runner != Nowhere {
+				run.Queued = t.Reason
+			}
 			break
 		}
 		switch runner {

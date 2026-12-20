@@ -27,7 +27,18 @@ import (
 // anything runs, so a program that stops in between leaves one the next
 // program runs again, and stored with what came of each command once it
 // ends. One that fails waits for a retry.
+//
+// A card whose task was closed meanwhile is not prepared: its setup is not
+// recorded, and nothing runs.
 func (c *Core) prepareCard(ctx context.Context, card db.Card) error {
+	err := c.prepare(ctx, card)
+	if errors.Is(err, db.ErrNotOpen) {
+		return nil
+	}
+	return err
+}
+
+func (c *Core) prepare(ctx context.Context, card db.Card) error {
 	started := c.now()
 	fail := func(copied []string, reason string) error {
 		return c.db.SetCardSetup(context.WithoutCancel(ctx), db.CardSetup{
@@ -178,16 +189,26 @@ func removeCopies(ctx context.Context, tree string, files []string) error {
 // It holds the lock of the list while it reads and writes it: the cards of
 // a project are made ready side by side, and each list written holds what
 // every one of them copied.
-func (c *Core) exclude(ctx context.Context, project db.Project, files []string) (err error) {
+func (c *Core) exclude(ctx context.Context, project db.Project, files []string) error {
+	return c.excludeWith(ctx, project.ID, func() ([]string, error) { return files, nil })
+}
+
+// excludeWith is exclude with the files given by a function, which is called
+// with the lock of the list held.
+func (c *Core) excludeWith(ctx context.Context, projectID int64, given func() ([]string, error)) (err error) {
 	if err := os.MkdirAll(c.home.ClonesDir(), 0o700); err != nil {
 		return fmt.Errorf("make the folder of the clones: %w", err)
 	}
-	lock, err := filelock.Wait(ctx, c.home.ExcludeLock(strconv.FormatInt(project.ID, 10)))
+	lock, err := filelock.Wait(ctx, c.home.ExcludeLock(strconv.FormatInt(projectID, 10)))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
-	lists, err := c.db.CopiedIntoCards(ctx, project.ID)
+	files, err := given()
+	if err != nil {
+		return err
+	}
+	lists, err := c.db.CopiedIntoCards(ctx, projectID)
 	if err != nil {
 		return err
 	}
@@ -198,7 +219,7 @@ func (c *Core) exclude(ctx context.Context, project db.Project, files []string) 
 			all = union(all, copied)
 		}
 	}
-	return c.cloneOf(project.ID).SetExcluded(all)
+	return c.cloneOf(projectID).SetExcluded(all)
 }
 
 // union returns the paths of two lists, each once, in order.

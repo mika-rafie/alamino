@@ -644,22 +644,6 @@ func TestAMergeGitHubQueuedIsNotTakenForDone(t *testing.T) {
 	}
 }
 
-func TestAClosedPullRequestIsKnownAfterARestartAndOpenAgainWhenReopened(t *testing.T) {
-	en, task, _ := approvable(t, checkable(printsEnv()))
-	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
-	if got := en.show(task.ID); got.Status.State != status.PullRequestClosed || got.ClosedAt == nil {
-		t.Fatalf("closed on GitHub, the pull request is %+v", got)
-	}
-	// Without GitHub the record says so.
-	if got := en.pullRequest(task.ID); got.Status.State != status.PullRequestClosed {
-		t.Errorf("the record says %s", got.Status.State)
-	}
-	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "OPEN" })
-	if got := en.show(task.ID); got.Status.State != status.PullRequestOpen || got.ClosedAt != nil {
-		t.Errorf("open again, the pull request is %+v", got)
-	}
-}
-
 func TestATaskWhosePullRequestIsOpenIsNotClosed(t *testing.T) {
 	en, task, _ := approvable(t, checkable(printsEnv()))
 	const reason = "Pull request #1 of this card is open"
@@ -680,13 +664,12 @@ func TestATaskWhosePullRequestIsOpenIsNotClosed(t *testing.T) {
 		t.Fatalf("a task whose pull request is open was closed as %q", row.ClosedAs)
 	}
 
-	// Closed on GitHub, the pull request holds the task back no more, and
-	// the worktree of the card does, until the cleanup of a dropped card
-	// exists.
+	// Closed on GitHub, the pull request ends the card, and the task is
+	// dropped with it.
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
 	en.show(task.ID)
 	_, err = en.c.DropTask(ctx, task.ID)
-	refusedFor(t, err, status.Drop, "A started task cannot be closed yet")
+	refusedFor(t, err, status.Drop, "This task was dropped.")
 }
 
 func TestThePullRequestOfAClosedTaskIsNotMerged(t *testing.T) {

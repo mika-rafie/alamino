@@ -29,8 +29,17 @@ func newTask() *cobra.Command {
 		},
 	}
 	task.AddCommand(newTaskAdd(), newTaskList(), newTaskShow(), newTaskStart(),
-		newTaskClose("done", "Close a task as done", "done", (*core.Core).MarkTaskDone),
-		newTaskClose("drop", "Close a task that will not be done", "dropped", (*core.Core).DropTask))
+		newTaskClose("done", "Close a task as done", "done",
+			"Closes a task that was not started as done. A started task is done when its pull request\n"+
+				"is merged: alamino pr approve, or a merge on GitHub.",
+			(*core.Core).MarkTaskDone),
+		newTaskClose("drop", "Close a task that will not be done", "dropped",
+			"Closes a task as dropped. The card of a started task ends with it: its worktree, the files\n"+
+				"the recipe copied into it and its branch in alamino's clone are removed, and the last\n"+
+				"commit of the branch stays under the tag archive/<branch>. A started task is not dropped\n"+
+				"while a turn of its roles runs, or while its pull request is open: close that on GitHub,\n"+
+				"and the card ends once alamino sees it closed.",
+			(*core.Core).DropTask))
 	return task
 }
 
@@ -285,10 +294,11 @@ func newTaskStart() *cobra.Command {
 
 // newTaskClose makes a command that closes a task. became is what the task
 // is afterwards, as the command says it.
-func newTaskClose(name, short, became string, act func(*core.Core, context.Context, int64) (core.Task, error)) *cobra.Command {
+func newTaskClose(name, short, became, long string, act func(*core.Core, context.Context, int64) (core.Task, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:   name + " <number>",
 		Short: short,
+		Long:  long,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])

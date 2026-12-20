@@ -256,18 +256,40 @@ func (c *Core) MarkTaskDone(ctx context.Context, id int64) (Task, error) {
 	return c.closeTask(ctx, id, status.MarkDone)
 }
 
-// DropTask closes a task that will not be done.
+// DropTask closes a task that will not be done. The card of a started task
+// ends with it: its worktree, with the files the recipe copied into it, and
+// its branch in the app's clone are removed, and the last commit of the
+// branch is kept under the tag archive/<branch>. A started task is dropped
+// only while no turn of its card runs and no pull request of it is open, as
+// its status says.
 func (c *Core) DropTask(ctx context.Context, id int64) (Task, error) {
 	return c.closeTask(ctx, id, status.Drop)
 }
 
 // closeTask does one of the actions that close a task, when the status of
-// the task has its control enabled.
+// the task has its control enabled. Only Drop is ever enabled for a started
+// task, whose card ends with it (dropStarted).
 func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (Task, error) {
 	if err := c.allowed(ctx, id, action); err != nil {
 		return Task{}, err
 	}
-	err := c.db.CloseTask(ctx, id, string(closings[action]), c.now())
+	row, err := c.taskRow(ctx, id)
+	if err != nil {
+		return Task{}, err
+	}
+	switch card, cardErr := c.db.CardOfTask(ctx, id); {
+	case errors.Is(cardErr, db.ErrNotFound):
+		err = c.db.CloseTask(ctx, id, string(closings[action]), c.now())
+	case cardErr != nil:
+		return Task{}, cardErr
+	case action != status.Drop:
+		return Task{}, fmt.Errorf("%s does not close a started task", action)
+	default:
+		if err := c.dropStarted(ctx, row, card); err != nil {
+			return Task{}, err
+		}
+		return c.Task(ctx, id)
+	}
 	if errors.Is(err, db.ErrNotOpen) {
 		// The other program closed it between the two statements. The answer
 		// is the one a person would have got a moment later.
