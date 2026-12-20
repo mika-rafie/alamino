@@ -11,7 +11,6 @@ import (
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/status"
-	"github.com/mika-rafie/alamino/internal/survey"
 )
 
 // Update is what an update of a card from its base did.
@@ -300,53 +299,34 @@ func (c *Core) conflicted(ctx context.Context, e cardEnd, engine *handoff.Engine
 
 // bringUpToDate brings the open pull request of a card up to date with the
 // head of its branch, once the card went down its pack again or was updated
-// from its base: it runs the recipe on the head and measures it, as Open
-// does, pushes it to the card's branch, which only moves forward, and
-// records that the pull request shows it. The caller holds the lock of the
-// pull request, and the status enabled Open.
+// from its base: it runs the recipe on the head and measures it, and writes
+// the title and the text of the pull request again, as Open does
+// (measuredText), pushes the head to the card's branch, which only moves
+// forward, writes the title and the text on GitHub, and records that the
+// pull request shows the head. The caller holds the lock of the pull
+// request, and the status enabled Open.
 //
-// Neither the title nor the text of the pull request is written again.
+// What the text says (the tests, the scores, the risk and the pipeline) is
+// of the head the pull request shows, before Approve. A push whose text
+// could not be written is not recorded, so Open brings the pull request up
+// to date again.
 func (c *Core) bringUpToDate(ctx context.Context, e cardEnd, opts MeasureOptions) error {
 	project, card, head := e.project, *e.card, e.work.Head
-	surveyed, _, err := survey.Stored(project.Survey)
-	if err != nil {
-		return err
-	}
-	facts, err := c.tools().Inspect(ctx)
-	if err != nil {
-		return err
-	}
-	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
-	if errors.Is(err, errToolsTaken) {
-		e.facts.Tools, _ = c.usedNow()
-		return e.allows(status.OpenPullRequest)
-	}
-	if err != nil {
-		return err
-	}
-	sample, err := func() (s Sample, err error) {
-		defer func() {
-			if err != nil && run.Err() != nil {
-				err = &stopped{what: fmt.Sprintf("bringing the pull request of task %d up to date was stopped, and nothing was pushed", e.task.ID), stop: run.Err()}
-			}
-			err = errors.Join(err, release())
-		}()
-		changed, err := c.cloneOf(project.ID).Between(run, e.work.Base(), head)
-		if err != nil {
-			return Sample{}, err
-		}
-		measured := c.measurer(run, e, surveyed, changed, opts)
-		return c.finalRun(run, card, head, facts.Ready(), e.recipe.Recipe, func() (Sample, error) {
-			return measured(head, facts.Ready(), "final")
-		})
-	}()
+	composed, after, err := c.measuredText(ctx, e, opts, fmt.Sprintf("bringing the pull request of task %d up to date", e.task.ID))
 	if err != nil {
 		return err
 	}
 	if err := c.cloneOf(project.ID).Push(ctx, card.Branch, head); err != nil {
 		return err
 	}
-	if err := c.db.ShowPullRequestAt(ctx, card.ID, head, sample.ID, c.now()); err != nil {
+	host, err := c.hostOf(project)
+	if err != nil {
+		return err
+	}
+	if err := host.EditPR(ctx, e.pr.Number, composed.Title, composed.Body); err != nil {
+		return fmt.Errorf("pull request #%d was pushed to %s, and writing its title and text again failed, so it is not taken as up to date: %w", e.pr.Number, short(head), err)
+	}
+	if err := c.db.ShowPullRequestAt(ctx, card.ID, head, after.ID, c.now()); err != nil {
 		return fmt.Errorf("pull request #%d was pushed to %s, and recording it failed: %w", e.pr.Number, short(head), err)
 	}
 	return nil

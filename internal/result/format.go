@@ -41,3 +41,11 @@ func took(millis int64) string {
 	}
 	return ran.String()
 }
+
+// capital starts a sentence with a text of the package's own.
+func capital(text string) string {
+	if text == "" {
+		return text
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
+}

@@ -231,6 +231,8 @@ func (s *session) answer() int {
 		return s.create()
 	case "pr list":
 		return s.list()
+	case "pr edit":
+		return s.edit()
 	case "pr comment":
 		return s.comment()
 	case "pr merge":
@@ -332,6 +334,27 @@ func (s *session) list() int {
 		out = append(out, picked)
 	}
 	return s.json(out)
+}
+
+// edit writes the title and the text of a pull request again, as gh pr
+// edit does, and prints its address.
+func (s *session) edit() int {
+	pr, code := s.number()
+	if pr == nil {
+		return code
+	}
+	v := s.call.values
+	if v["body-file"] != "-" {
+		return s.fail("fake gh: the body is read from standard input only")
+	}
+	title, ok := v["title"]
+	if !ok {
+		return s.fail("fake gh: pr edit without --title")
+	}
+	pr.Title, pr.Body = title, s.stdin
+	s.changed = true
+	fmt.Fprintln(s.stdout, s.forge.URL(pr.Number))
+	return 0
 }
 
 func (s *session) comment() int {

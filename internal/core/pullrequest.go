@@ -708,97 +708,13 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 
 // openNew opens the pull request of a card that has none, with its lock
 // held (OpenPullRequest).
-func (c *Core) openNew(ctx context.Context, e cardEnd, opts MeasureOptions) (err error) {
-	taskID := e.task.ID
+func (c *Core) openNew(ctx context.Context, e cardEnd, opts MeasureOptions) error {
 	project, card, head := e.project, *e.card, e.work.Head
-	surveyed, _, err := survey.Stored(project.Survey)
+	composed, after, err := c.measuredText(ctx, e, opts, fmt.Sprintf("opening the pull request of task %d", e.task.ID))
 	if err != nil {
 		return err
 	}
-	library, err := c.packs()
-	if err != nil {
-		return err
-	}
-	p, ok := library.Pack(card.Pack)
-	if !ok {
-		return fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
-	}
-	facts, err := c.tools().Inspect(ctx)
-	if err != nil {
-		return err
-	}
-
-	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
-	if errors.Is(err, errToolsTaken) {
-		// One started between the look of the status and the lock, so the
-		// refusal is the one the status gives now.
-		e.facts.Tools, _ = c.usedNow()
-		return e.allows(status.OpenPullRequest)
-	}
-	if err != nil {
-		return err
-	}
-	released := false
-	defer func() {
-		if !released {
-			if err != nil && run.Err() != nil {
-				err = &stopped{what: fmt.Sprintf("opening the pull request of task %d was stopped, and nothing was pushed", taskID), stop: run.Err()}
-			}
-			err = errors.Join(err, release())
-		}
-	}()
-	repo := c.cloneOf(project.ID)
-	changed, err := repo.Between(run, card.BaseCommit, head)
-	if err != nil {
-		return err
-	}
-	measured := c.measurer(run, e, surveyed, changed, opts)
-	// The scores before are those of the commit the card started from,
-	// whoever measured it with the same tools, as long as its mutation ran
-	// on the files of the card, the only ones whose mutation the final
-	// commit has. They are taken now only when they were not and the tools
-	// can.
-	listing, err := repo.Files(run, card.BaseCommit)
-	if err != nil {
-		return err
-	}
-	mutated, err := mutatedAt(listing, changed, surveyed)
-	if err != nil {
-		return err
-	}
-	var before *Sample
-	if kept, ok, err := c.db.SampleOfCommit(run, project.ID, card.BaseCommit, c.tools().Digest()); err != nil {
-		return err
-	} else if s := sampleOf(kept); ok && slices.Equal(s.Detail.Mutated, mutated) {
-		before = &s
-	} else if facts.Ready() {
-		// The base is only what the scores are compared with: one that
-		// cannot be measured, an install broken at that commit say, is
-		// not taken, and its log says why. Only a stop ends the opening.
-		s, err := measured(card.BaseCommit, true, "base")
-		switch {
-		case run.Err() != nil:
-			return err
-		case err == nil:
-			before = &s
-		}
-	}
-	after, err := c.finalRun(run, card, head, facts.Ready(), e.recipe.Recipe, func() (Sample, error) {
-		return measured(head, facts.Ready(), "final")
-	})
-	if err != nil {
-		return err
-	}
-	released = true
-	if err := release(); err != nil {
-		return err
-	}
-
-	composed, err := c.compose(ctx, e, p.RoleNames(), p.Author().Name, before, &after)
-	if err != nil {
-		return err
-	}
-	if err := repo.Push(ctx, card.Branch, head); err != nil {
+	if err := c.cloneOf(project.ID).Push(ctx, card.Branch, head); err != nil {
 		return err
 	}
 	host, err := c.hostOf(project)
@@ -817,6 +733,96 @@ func (c *Core) openNew(ctx context.Context, e cardEnd, opts MeasureOptions) (err
 		return fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
 	}
 	return nil
+}
+
+// measuredText runs the recipe on the head of the card of e and measures
+// it, in a working tree of the app's clone that goes when the measurement
+// ends, measures the commit of the default branch its work is counted from
+// too (handoff.Facts.Base) when no sample of it was taken by the same tools
+// and the tools are set up, and writes the title and the text of its pull
+// request from what was recorded of the card (internal/result). It returns
+// them with the sample of the head. what names what it does in a stop.
+func (c *Core) measuredText(ctx context.Context, e cardEnd, opts MeasureOptions, what string) (composed result.PullRequest, after Sample, err error) {
+	project, card, head, base := e.project, *e.card, e.work.Head, e.work.Base()
+	surveyed, _, err := survey.Stored(project.Survey)
+	if err != nil {
+		return result.PullRequest{}, Sample{}, err
+	}
+	library, err := c.packs()
+	if err != nil {
+		return result.PullRequest{}, Sample{}, err
+	}
+	p, ok := library.Pack(card.Pack)
+	if !ok {
+		return result.PullRequest{}, Sample{}, fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
+	}
+	facts, err := c.tools().Inspect(ctx)
+	if err != nil {
+		return result.PullRequest{}, Sample{}, err
+	}
+
+	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
+	if errors.Is(err, errToolsTaken) {
+		// One started between the look of the status and the lock, so the
+		// refusal is the one the status gives now.
+		e.facts.Tools, _ = c.usedNow()
+		return result.PullRequest{}, Sample{}, e.allows(status.OpenPullRequest)
+	}
+	if err != nil {
+		return result.PullRequest{}, Sample{}, err
+	}
+	before, err := func() (before *Sample, err error) {
+		defer func() {
+			if err != nil && run.Err() != nil {
+				err = &stopped{what: what + " was stopped, and nothing was pushed", stop: run.Err()}
+			}
+			err = errors.Join(err, release())
+		}()
+		repo := c.cloneOf(project.ID)
+		changed, err := repo.Between(run, base, head)
+		if err != nil {
+			return nil, err
+		}
+		measured := c.measurer(run, e, surveyed, changed, opts)
+		// The scores before are those of the commit the work of the card is
+		// counted from, whoever measured it with the same tools, as long as
+		// its mutation ran on the files of the card, the only ones whose
+		// mutation the head has. They are taken now only when they were not
+		// and the tools can.
+		listing, err := repo.Files(run, base)
+		if err != nil {
+			return nil, err
+		}
+		mutated, err := mutatedAt(listing, changed, surveyed)
+		if err != nil {
+			return nil, err
+		}
+		if kept, ok, err := c.db.SampleOfCommit(run, project.ID, base, c.tools().Digest()); err != nil {
+			return nil, err
+		} else if s := sampleOf(kept); ok && slices.Equal(s.Detail.Mutated, mutated) {
+			before = &s
+		} else if facts.Ready() {
+			// The base is only what the scores are compared with: one that
+			// cannot be measured, an install broken at that commit say, is
+			// not taken, and its log says why. Only a stop ends the opening.
+			s, err := measured(base, true, "base")
+			switch {
+			case run.Err() != nil:
+				return nil, err
+			case err == nil:
+				before = &s
+			}
+		}
+		after, err = c.finalRun(run, card, head, facts.Ready(), e.recipe.Recipe, func() (Sample, error) {
+			return measured(head, facts.Ready(), "final")
+		})
+		return before, err
+	}()
+	if err != nil {
+		return result.PullRequest{}, Sample{}, err
+	}
+	composed, err = c.compose(ctx, e, p.RoleNames(), p.Author().Name, before, &after)
+	return composed, after, err
 }
 
 // measurer measures commits of the card of e, with the tools held by this
@@ -971,11 +977,13 @@ func (c *Core) createPR(ctx context.Context, host scm.Host, pr scm.NewPR, head s
 func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author string, before, after *Sample) (result.PullRequest, error) {
 	card, project := *e.card, e.project
 	repo := c.cloneOf(project.ID)
-	diff, err := repo.Diff(ctx, card.BaseCommit, e.work.Head)
+	// What the pull request changes is counted from the commit of the
+	// default branch the card was last updated from, as GitHub shows it.
+	diff, err := repo.Diff(ctx, e.work.Base(), e.work.Head)
 	if err != nil {
 		return result.PullRequest{}, err
 	}
-	commits, changedBy, err := roleWork(ctx, repo, card, e.work.Records.Handoffs)
+	commits, changedBy, err := roleWork(ctx, repo, card, e.work.Base(), e.work.Records.Handoffs)
 	if err != nil {
 		return result.PullRequest{}, err
 	}
@@ -992,6 +1000,7 @@ func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author st
 		Convention: title.Convention{Kind: title.Kind(project.TitleKind), Prefixes: project.TitlePrefixes},
 		Pack:       result.Pack{Name: card.Pack},
 		Author:     author,
+		Updated:    e.work.Base() != card.BaseCommit,
 		Before:     measurementOf(before),
 		After:      measurementOf(after),
 	}
@@ -1013,20 +1022,22 @@ func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author st
 // commits of its branch: the roles of a card take turns in its worktree, so
 // the commits from one handoff to the next are those of the role that
 // handed off. It returns how many commits each role made, and the roles
-// whose commits changed each file.
-func roleWork(ctx context.Context, repo clone.Clone, card db.Card, handoffs []db.Handoff) (map[string]int, map[string][]string, error) {
+// whose commits changed each file. The commits of the default branch up to
+// base, which an update brought in, are no role's, and a merge a role made
+// counts for what it wrote itself.
+func roleWork(ctx context.Context, repo clone.Clone, card db.Card, base string, handoffs []db.Handoff) (map[string]int, map[string][]string, error) {
 	commits, changedBy := map[string]int{}, map[string][]string{}
 	from := card.BaseCommit
 	for _, h := range handoffs {
 		if h.Type != db.HandoffGit || h.Commit == from {
 			continue
 		}
-		n, err := repo.Commits(ctx, from, h.Commit)
+		n, err := repo.Commits(ctx, from, h.Commit, base)
 		if err != nil {
 			return nil, nil, err
 		}
 		commits[h.Sender] += n
-		files, err := repo.Touched(ctx, from, h.Commit)
+		files, err := repo.Touched(ctx, from, h.Commit, base)
 		if err != nil {
 			return nil, nil, err
 		}

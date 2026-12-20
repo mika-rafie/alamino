@@ -15,9 +15,9 @@ Its one caller is the end of a card (`internal/core/pullrequest.go`, the `card-e
 
 - `internal/scm`: the types (`PullRequest`, `NewPR`, `Approved`, `Check`, `WorkflowRun`), the errors a merge refuses with, the `Host` interface, the body-length helpers (`prbody.go`), and the detection of a GitHub host that `internal/core/project.go` uses to register a project.
 - `internal/scm/github`: `Host`, the one implementation.
-  `github.go` runs gh, `pulls.go` creates, finds, reads, comments on and merges a pull request, `checks.go` reads the checks and the workflow runs of a commit, and `names.go` checks what reaches gh.
+  `github.go` runs gh, `pulls.go` creates, finds, reads, writes again, comments on and merges a pull request, `checks.go` reads the checks and the workflow runs of a commit, and `names.go` checks what reaches gh.
 - `internal/fakegh` and `cmd/fakeagent`: the fake gh the tests run against.
-- `internal/result`: the title and the text of the pull request of a card, which `CreatePR` is given (the `result` skill).
+- `internal/result`: the title and the text of the pull request of a card, which `CreatePR` and `EditPR` are given (the `result` skill).
 
 ## The gh command of each operation
 
@@ -26,6 +26,7 @@ Its one caller is the end of a card (`internal/core/pullrequest.go`, the `card-e
 - `OpenPR`: `gh pr list --repo=<repo> --head=<head> --state=open --json=number,url,headRefName,isCrossRepository --limit=30`.
 - `PR`: `gh api --hostname=<host> graphql -f query=<pullRequestQuery> -f owner=<owner> -f name=<name> -F number=<n> [-f cursor=<c>]`, a page of 100 files at a time.
 - `Checks`: `gh api --hostname=<host> graphql -f query=<checksQuery> -f owner=<owner> -f name=<name> -f oid=<commit> [-f cursor=<c>]`, then `WorkflowRuns`.
+- `EditPR`: `gh pr edit <n> --repo=<repo> --title=<title> --body-file=-`, with the body on standard input, cut to what GitHub takes as for `CreatePR`, and gh's answer must be the address of that pull request.
 - `Comment`: `gh pr comment <n> --repo=<repo> --body-file=-`, with the body on standard input.
 - `Merge`: `PR`, then `gh pr merge <n> --repo=<repo> --squash --delete-branch --match-head-commit=<head> [--subject=<subject>]`, then `PR` again.
 - `WorkflowRuns`: `gh run list --repo=<repo> --commit=<commit> --limit=101 --json=...`.
@@ -40,7 +41,7 @@ Its one caller is the end of a card (`internal/core/pullrequest.go`, the `card-e
 - Every value from outside reaches gh as one argument in the `--flag=value` form, or on standard input, and gh runs with no shell.
   A branch is checked by `checkBranch`, so it can be neither an option nor `owner:branch`, and a commit must be a full id.
   `-F` is used only for a number the code formats, because gh reads a file for a `-F` value that starts with `@`.
-  Regressions: `TestAPullRequestIsCreatedWithItsBody`, `TestACommentGoesThroughUnchanged`, `TestCreatingRefusesWhatIsNotABranchOrATitle`.
+  Regressions: `TestAPullRequestIsCreatedWithItsBody`, `TestAPullRequestIsWrittenAgainWithItsBodyOnStandardInput`, `TestACommentGoesThroughUnchanged`, `TestCreatingRefusesWhatIsNotABranchOrATitle`.
 - gh runs through `shellenv.ConfigureShellCommand` and `RunShellCommand`, under `callLimit`, with what it prints capped at `outputLimit`.
   Regression: `TestGhIsStoppedWithTheCallerAndAfterItsLimit`.
 - gh runs in the folder given to `New`, never a checkout, with `GIT_CEILING_DIRECTORIES` set to it, because some gh commands run git in a repository they find there, and the person's checkout is only read.

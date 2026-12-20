@@ -135,6 +135,47 @@ func TestCreatingRefusesWhatIsNotABranchOrATitle(t *testing.T) {
 	}
 }
 
+func TestAPullRequestIsWrittenAgainWithItsBodyOnStandardInput(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	body, witness := outside(t)
+	title := `feat: <img src=x onerror=alert(1)> $(rm -rf ~) "a" & b`
+	if err := h.EditPR(context.Background(), number, title, body); err != nil {
+		t.Fatal(err)
+	}
+	pr := fake.Forge().PR(number)
+	if pr.Title != title || pr.Body != body {
+		t.Fatalf("the forge holds %q and %q", pr.Title, pr.Body)
+	}
+	call, _ := fake.Last("pr", "edit")
+	want := []string{"pr", "edit", "1", "--repo=octo/widgets", "--title=" + title, "--body-file=-"}
+	if !reflect.DeepEqual(call.Args, want) || call.Stdin != body {
+		t.Fatalf("gh got %q with %q on its input, want %q", call.Args, call.Stdin, want)
+	}
+	noFile(t, witness)
+
+	long := strings.Repeat("a", scm.MaxPRBodyChars+100)
+	if err := h.EditPR(context.Background(), number, title, long); err != nil {
+		t.Fatal(err)
+	}
+	if sent := fake.Forge().PR(number).Body; scm.PRBodyLen(sent) > scm.MaxPRBodyChars || !strings.HasSuffix(sent, "(description truncated)") {
+		t.Fatalf("sent a body of %d units", scm.PRBodyLen(sent))
+	}
+
+	calls := len(fake.Calls())
+	for _, bad := range []struct {
+		number int
+		title  string
+	}{{0, "t"}, {-1, "t"}, {number, ""}, {number, "two\nlines"}, {number, "a\x1b[31m"}} {
+		if err := h.EditPR(context.Background(), bad.number, bad.title, "body"); err == nil {
+			t.Errorf("EditPR(%d, %q) was not refused", bad.number, bad.title)
+		}
+	}
+	if len(fake.Calls()) != calls {
+		t.Fatalf("a refused edit ran gh: %q", fake.Calls()[calls:])
+	}
+}
+
 func TestCreatingFromABranchThatIsNotOnGitHubFails(t *testing.T) {
 	h, _ := newHost(t)
 	_, err := h.CreatePR(context.Background(), scm.NewPR{Title: "t", Base: "main", Head: "not-pushed"})

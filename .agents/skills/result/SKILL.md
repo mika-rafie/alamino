@@ -10,7 +10,7 @@ metadata:
 
 `internal/result` writes the title and the text of the pull request a fully run card opens, from what was recorded of the card and nothing else.
 It is pure: no database, no git, no agent call.
-`compose` in `internal/core/pullrequest.go` fills its `Facts` from the records and hands what it returns to `CreatePR` of `internal/scm` (the `card-end` and `github` skills).
+`compose` in `internal/core/pullrequest.go` fills its `Facts` from the records and hands what it returns to `CreatePR` of `internal/scm`, or to `EditPR` when an open pull request is brought up to date (the `card-end` and `github` skills).
 A role's agent, tokens and wall time come from the turns the runner of cards recorded (`roleRuns`), and a role with no ended turn says those are not recorded.
 No summary is drafted, so the text lists the changed files.
 
@@ -31,8 +31,10 @@ No summary is drafted, so the text lists the changed files.
 - Per role, in the order of the pack: the agent the role ran with as resolved, its commits on the card's branch, the audits its handoffs went through, the tokens of its runs and whether every run reported them, and their wall time.
 - `Author`, the role that writes the change the task asks for.
   No program names a role, so the caller takes it from the pack, and the body says it is not known when it is empty.
-- The files of the final diff against the commit the card started from, with their lines added and deleted or that they are binary (`git diff --numstat`), and the roles whose commits changed each.
-- The measurement of the commit the card started from and of the final commit (`core.Sample`): commit, tools digest (empty when the tools did not run), scores, survivors, the commands of the recipe and the runs of the tools.
+- `Updated`, that the card's branch was updated from the default branch: its diff and its measurement before are then of the commit of the default branch it last merged, and the text says so.
+  Regression: `TestACardUpdatedFromItsBaseIsComparedWithTheCommitItWasUpdatedFrom`.
+- The files of the final diff against the commit the card started from, or was last updated from, with their lines added and deleted or that they are binary (`git diff --numstat`), and the roles whose commits changed each, a merge counting for what it wrote itself.
+- The measurement of the commit the card started from, or was last updated from, and of the final commit (`core.Sample`): commit, tools digest (empty when the tools did not run), scores, survivors, the commands of the recipe and the runs of the tools.
 - An optional summary drafted from the final diff.
 
 ## Invariants

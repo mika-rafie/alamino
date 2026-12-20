@@ -55,7 +55,9 @@ While it is open, the person can send the card back to its pack with a comment, 
   A conflict is left in progress in the worktree, uncommitted, and given to `pack.Author` (`handoff.Engine.Conflicted`); a merge that cannot be recorded is aborted.
   Regression: `TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest`, `TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt`.
 - Once the card of an open pull request is fully run again at a head the pull request does not show (`CardEndFacts.CardHead`), Approve is disabled, and Open, labelled "Update the pull request", brings it up to date (`bringUpToDate`): the recipe runs on the head and the tools measure it (`finalRun`), the head is pushed, which only moves the branch forward, and `db.ShowPullRequestAt` records the commit and the sample shown.
-  The title, the text and the base sample are not written again, and the files the recipe copies are looked for from `handoff.Facts.Base`, the commit of the default branch the last update merged.
+  It measures and writes the text as Open does (`measuredText`): the base sample, the diff and the work of each role are counted from `handoff.Facts.Base`, the commit of the default branch the last update merged, and the title and the text are written again on GitHub (`scm.Host.EditPR`) after the push and before the record, so a text that could not be written leaves Open enabled.
+  The files the recipe copies are looked for from `handoff.Facts.Base` too.
+  Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`, `TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest`.
 - The branch is pushed from the app's clone to origin, never from or into the person's checkout, and only after the measurement.
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.

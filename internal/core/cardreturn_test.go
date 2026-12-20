@@ -207,6 +207,14 @@ func TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain(t *testing.
 	if creates := countCalls(en, "pr", "create"); creates != 1 {
 		t.Errorf("gh pr create ran %d times, want once", creates)
 	}
+	// The text of the pull request is of the head it shows now.
+	body := en.fake.Forge().PR(1).Body
+	if !strings.Contains(body, "the final commit, `"+head[:12]+"`") || !strings.Contains(body, "api/app/old.py") {
+		t.Errorf("the text of the pull request brought up to date is not of %s:\n%s", head, body)
+	}
+	if call, ok := en.fake.Last("pr", "edit"); !ok || call.Stdin != body || slices.Contains(call.Args, body) {
+		t.Errorf("gh pr edit was %+v, want the text on its standard input", call)
+	}
 	if got := en.origin.Git("rev-parse", "refs/heads/"+card.Branch); got != head {
 		t.Errorf("GitHub has the branch at %s, want %s", got, head)
 	}
@@ -266,6 +274,12 @@ func TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest(t *testin
 	}
 	if parents := en.origin.Git("log", "-1", "--format=%P", done.Made); parents != head+" "+merged {
 		t.Errorf("the merge has the parents %q", parents)
+	}
+	// The text is of the merge, and counts the card's work from the commit
+	// of main it merged: what main brought in is not the card's.
+	body := en.fake.Forge().PR(1).Body
+	if !strings.Contains(body, "the final commit, `"+done.Made[:12]+"`") || !strings.Contains(body, "last updated from") || strings.Contains(body, "docs/later.md") {
+		t.Errorf("the text of the updated pull request:\n%s", body)
 	}
 	worktree := en.c.home.CardDir(itoa(card.ID))
 	if got := gittest.Run(t, worktree, "rev-parse", "HEAD"); got != done.Made {

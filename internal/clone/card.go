@@ -110,9 +110,10 @@ func (c Clone) Between(ctx context.Context, from, to string) ([]string, error) {
 // later one removed is among them: it is in what a push of head sends,
 // though the diff of the two commits does not show it. A merge commit
 // counts for the files it changed against all of its parents, what it
-// wrote itself, and not for what one of its sides brought in.
-func (c Clone) Touched(ctx context.Context, base, head string) ([]string, error) {
-	if err := checkCommits(base, head); err != nil {
+// wrote itself, and not for what one of its sides brought in. The commits
+// of the history of each commit of not are left out too.
+func (c Clone) Touched(ctx context.Context, base, head string, not ...string) ([]string, error) {
+	if err := checkCommits(append([]string{base, head}, not...)...); err != nil {
 		return nil, err
 	}
 	// -c names, for a merge, the files it changed against every one of its
@@ -121,7 +122,8 @@ func (c Clone) Touched(ctx context.Context, base, head string) ([]string, error)
 	// are in the range: a merge of the default branch brings in commits that
 	// are on origin already, and that base, the commit of the default
 	// branch the card is counted from, leaves out.
-	out, err := git.RunRaw(ctx, c.dir, "log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c", base+".."+head)
+	args := append([]string{"log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c", base + ".." + head}, excluded(not)...)
+	out, err := git.RunRaw(ctx, c.dir, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list what the commits from %s to %s changed: %w", base, head, err)
 	}
@@ -136,12 +138,13 @@ func (c Clone) Touched(ctx context.Context, base, head string) ([]string, error)
 	return files, nil
 }
 
-// Commits counts the commits of head's history that are not in base's.
-func (c Clone) Commits(ctx context.Context, base, head string) (int, error) {
-	if err := checkCommits(base, head); err != nil {
+// Commits counts the commits of head's history that are not in base's, nor
+// in the history of a commit of not.
+func (c Clone) Commits(ctx context.Context, base, head string, not ...string) (int, error) {
+	if err := checkCommits(append([]string{base, head}, not...)...); err != nil {
 		return 0, err
 	}
-	out, err := git.RunBare(ctx, c.dir, "rev-list", "--count", base+".."+head)
+	out, err := git.RunBare(ctx, c.dir, append([]string{"rev-list", "--count", base + ".." + head}, excluded(not)...)...)
 	if err != nil {
 		return 0, fmt.Errorf("count the commits from %s to %s: %w", base, head, err)
 	}
@@ -150,6 +153,16 @@ func (c Clone) Commits(ctx context.Context, base, head string) (int, error) {
 		return 0, fmt.Errorf("count the commits from %s to %s: git said %q", base, head, out)
 	}
 	return n, nil
+}
+
+// excluded are the arguments that leave the history of commits out of a
+// range of git log or git rev-list.
+func excluded(commits []string) []string {
+	args := make([]string, 0, len(commits))
+	for _, commit := range commits {
+		args = append(args, "^"+commit)
+	}
+	return args
 }
 
 // names reads a list git wrote with -z. A name is never empty, and git

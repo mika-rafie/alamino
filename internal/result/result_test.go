@@ -338,3 +338,24 @@ func TestATitleWithNoPrefixIsSaidInTheRisks(t *testing.T) {
 		t.Errorf("the title %q has no prefix and the body does not say so:\n%s", pr.Title, pr.Body)
 	}
 }
+
+// A card updated from its default branch counts its diff and its scores
+// before from the commit of the default branch it last merged, and the text
+// says so.
+func TestACardUpdatedFromItsBaseIsComparedWithTheCommitItWasUpdatedFrom(t *testing.T) {
+	f := cardOf(t, packtest.Pack(t, "pair"), "maker")
+	f.Updated = true
+	pr, err := Compose(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStructure(t, pr.Body)
+	if !strings.Contains(pr.Body, "The scores of the commit of the default branch the card was last updated from, `") || strings.Contains(pr.Body, "started from") {
+		t.Errorf("the body of an updated card does not say what it is compared with:\n%s", pr.Body)
+	}
+	f.Before = nil
+	if pr, _ = Compose(f); !strings.Contains(pr.Body, "- Score changes: not known, because the commit of the default branch the card was last updated from was not measured.") ||
+		!strings.Contains(pr.Body, "The commit of the default branch the card was last updated from was not measured, so these are the scores of the final commit alone:") {
+		t.Errorf("the body of an updated card with no measurement before:\n%s", pr.Body)
+	}
+}

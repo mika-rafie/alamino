@@ -732,11 +732,11 @@ The comment can also come from a file with `--file`, or from standard input with
 It reaches `gh` on its standard input and the role as data, and nothing in it is run.
 
 `alamino pr update` fetches the default branch into alamino's clone and merges it into the card's branch, unless the branch has it already.
-A clean merge is made in alamino's clone, under the git identity you commit with, then tested and measured like the final commit, pushed, and the pull request shows it.
+A clean merge is made in alamino's clone, under the git identity you commit with, then tested and measured like the final commit, pushed, and the pull request shows it, with its title and text written again.
 A merge that conflicts is left in the card's worktree for the role that writes the change, and the card goes down the pack again from that role.
 
-Once a card sent back or given a conflict went down its pack again, `alamino pr open` brings the pull request up to date: it runs the recipe on the new head and measures it, pushes it, and the pull request shows it.
-Its title and text stay as they were.
+Once a card sent back or given a conflict went down its pack again, `alamino pr open` brings the pull request up to date: it runs the recipe on the new head and measures it, pushes it, writes the title and the text of the pull request again from what was recorded, and the pull request shows the new head.
+So the tests, the scores and the risks in its text are of the commit Approve merges.
 Approve waits until then.
 
 | Command | What it does |

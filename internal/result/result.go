@@ -41,13 +41,19 @@ type Facts struct {
 	// the quality work of a card covers the files the card changed. It is
 	// empty when that role is not known.
 	Author string
+	// Updated says the card's branch was updated from the default branch
+	// since the card started: its final diff and the measurement before are
+	// then of the commit of the default branch it last merged, and not of
+	// the one it started from, as GitHub shows its diff.
+	Updated bool
 	// Changes are the files the final diff changes, against the commit the
-	// card started from.
+	// card started from, or the one it was last updated from.
 	Changes []Change
 	// WhatChanged is a summary of the final diff drafted for the card, or
 	// empty, and the changed files are listed instead.
 	WhatChanged string
-	// Before is the measurement of the commit the card started from, and
+	// Before is the measurement of the commit the card started from, or the
+	// one it was last updated from, and
 	// After that of the final commit, which holds the app's own test run.
 	// Either is nil when that commit was not measured.
 	Before *Measurement

@@ -58,6 +58,27 @@ func (h *Host) CreatePR(ctx context.Context, pr scm.NewPR) (int, error) {
 	return number, nil
 }
 
+// EditPR writes the title and the text of a pull request again, with the
+// same checks CreatePR makes: the title is one line, and the text is cut to
+// what GitHub takes and reaches gh on its standard input.
+func (h *Host) EditPR(ctx context.Context, number int, title, body string) error {
+	if err := checkNumber(number); err != nil {
+		return err
+	}
+	if err := checkLine("title", title); err != nil {
+		return err
+	}
+	out, err := h.run(ctx, "pr edit", []byte(scm.ClampPRBody(body, scm.MaxPRBodyChars)),
+		"pr", "edit", strconv.Itoa(number), h.repoFlag(), "--title="+title, "--body-file=-")
+	if err != nil {
+		return err
+	}
+	if address := strings.TrimSpace(string(out)); !strings.EqualFold(address, h.PRURL(number)) {
+		return fmt.Errorf("gh pr edit printed %q, which is not the address of #%d", address, number)
+	}
+	return nil
+}
+
 // OpenPR returns the number of the open pull request from a branch of the
 // repository, and false when there is none.
 func (h *Host) OpenPR(ctx context.Context, head string) (int, bool, error) {

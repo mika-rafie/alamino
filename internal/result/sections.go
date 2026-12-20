@@ -19,7 +19,7 @@ func sections(f Facts, t composedTitle) body {
 	b = append(b, intent(f.Task)...)
 	b = append(b, whatChanged(f.WhatChanged, changes)...)
 	b = append(b, risk(f, changes, t)...)
-	b = append(b, testingSection(f.Before, f.After)...)
+	b = append(b, testingSection(baseOf(f), f.Before, f.After)...)
 	b = append(b, pipeline(f.Pack, f.Roles)...)
 	return b
 }
@@ -72,7 +72,7 @@ func risk(f Facts, changes []Change, t composedTitle) body {
 	if f.After == nil {
 		b = append(b, "- The final commit was not measured, so no score, mutant or check of it is recorded.\n")
 	} else {
-		b = append(b, scoreChanges(f.Before, f.After)...)
+		b = append(b, scoreChanges(baseOf(f), f.Before, f.After)...)
 		b = append(b, survivors(f.After)...)
 		b = append(b, failed(f.After)...)
 	}
@@ -172,14 +172,22 @@ func rank(order map[string]int, role string) int {
 	return len(order)
 }
 
-func scoreChanges(before, after *Measurement) body {
+// baseOf is what the commit the work of a card is counted from is called.
+func baseOf(f Facts) string {
+	if f.Updated {
+		return "the commit of the default branch the card was last updated from"
+	}
+	return "the commit the card started from"
+}
+
+func scoreChanges(base string, before, after *Measurement) body {
 	switch {
 	case before == nil:
-		return body{"- Score changes: not known, because the commit the card started from was not measured.\n"}
+		return body{"- Score changes: not known, because " + base + " was not measured.\n"}
 	case after.Tools == "":
 		return body{"- Score changes: not compared, because the quality tools did not run on the final commit.\n"}
 	case before.Tools != after.Tools:
-		return body{"- Score changes: not compared, because the commit the card started from was measured by other tools.\n"}
+		return body{"- Score changes: not compared, because " + base + " was measured by other tools.\n"}
 	}
 	var items []string
 	for _, s := range scores {
@@ -254,7 +262,7 @@ func command(c setup.Command) string {
 	return text + word(string(c.Outcome), outcomes)
 }
 
-func testingSection(before, after *Measurement) body {
+func testingSection(base string, before, after *Measurement) body {
 	b := body{"## Testing\n\n"}
 	if after == nil {
 		return append(b, "The final commit was not measured, so the app's own test run and its scores are not recorded.\n\n")
@@ -279,13 +287,13 @@ func testingSection(before, after *Measurement) body {
 	}
 	switch {
 	case before == nil:
-		return append(b, "The commit the card started from was not measured, so these are the scores of the final commit alone:\n\n", table(nil, after))
+		return append(b, capital(base)+" was not measured, so these are the scores of the final commit alone:\n\n", table(nil, after))
 	case after.Tools == "":
 		return append(b, "The quality tools did not run on the final commit, so these are its scores alone:\n\n", table(nil, after))
 	case before.Tools != after.Tools:
-		return append(b, "The commit the card started from, "+code(short(before.Commit))+", was measured by other tools, so these are the scores of the final commit alone:\n\n", table(nil, after))
+		return append(b, capital(base)+", "+code(short(before.Commit))+", was measured by other tools, so these are the scores of the final commit alone:\n\n", table(nil, after))
 	}
-	return append(b, "The scores of the commit the card started from, "+code(short(before.Commit))+", and of the final commit:\n\n", table(before, after))
+	return append(b, "The scores of "+base+", "+code(short(before.Commit))+", and of the final commit:\n\n", table(before, after))
 }
 
 // table is the scores of the final commit, after those of the commit the

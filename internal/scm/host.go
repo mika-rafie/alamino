@@ -238,6 +238,8 @@ type Host interface {
 	// Checks reads the checks GitHub reports on a commit, with the latest
 	// run of a check that ran more than once.
 	Checks(ctx context.Context, commit string) ([]Check, error)
+	// EditPR writes the title and the text of a pull request again.
+	EditPR(ctx context.Context, number int, title, body string) error
 	// Comment comments on a pull request.
 	Comment(ctx context.Context, number int, body string) error
 	// Merge squashes an approved pull request into its base, under the
