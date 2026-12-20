@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -280,7 +281,12 @@ func printTask(out io.Writer, task core.Task) error {
 	if err := printSteps(out, task.Status); err != nil {
 		return err
 	}
-	err := printControls(out, task.Status.Controls, func(action status.Action) string {
+	// The controls of the task, then those of the steps of its card.
+	controls := slices.Clone(task.Status.Controls)
+	for _, step := range task.Status.Steps {
+		controls = append(controls, step.Controls...)
+	}
+	err := printControls(out, controls, func(action status.Action) string {
 		return commandFor(action, task.ID)
 	})
 	if err != nil {
@@ -294,10 +300,19 @@ func printTask(out io.Writer, task core.Task) error {
 	return nil
 }
 
+// stepCommands is the command that does each action at a step of the card
+// of a task, with the number of the task to write in.
+var stepCommands = map[status.Action]string{
+	status.Approve: "alamino pr approve %d",
+}
+
 // commandFor is what a person types to do an action on a task.
 func commandFor(action status.Action, id int64) string {
 	if command, has := taskCommands[action]; has {
 		return fmt.Sprintf("alamino task %s %d", command, id)
+	}
+	if command, has := stepCommands[action]; has {
+		return fmt.Sprintf(command, id)
 	}
 	return "in the app"
 }
