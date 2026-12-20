@@ -369,5 +369,12 @@ func (c *Core) reviewCard(ctx context.Context, card db.Card) error {
 			return err
 		}
 	}
-	return c.finishEnd(ctx, e, false)
+	err = c.finishEnd(ctx, e, false)
+	// A card that waits for a turn of it is no problem of the run: it ends
+	// at a later read once the turn ended, and the pull request says why it
+	// waits when it is shown.
+	if waits := (*endWaits)(nil); errors.As(err, &waits) {
+		return nil
+	}
+	return err
 }

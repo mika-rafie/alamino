@@ -669,3 +669,28 @@ func TestACardEndsWhenTheLockOfTheRunFailsToBeLetGoAfterTheClosing(t *testing.T)
 		en.assertEnded(card, head)
 	})
 }
+
+// A card whose pull request GitHub closed waits for a turn of it that runs
+// in the program that runs the cards. That is no problem of the run: the
+// read of the pull requests in review tells nothing of it, and the card
+// stays to end at a later read.
+func TestTheReadOfThePullRequestsInReviewTellsNoProblemOfACardThatWaitsForItsTurn(t *testing.T) {
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.goingTurn(card)
+	en.cardsRunElsewhere()
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	told := map[int64]error{}
+	if err := en.c.reviewPullRequests(ctx, func(id int64, err error) { told[id] = err }); err != nil {
+		t.Fatalf("reviewPullRequests: %v", err)
+	}
+	if _, read := told[card.ID]; !read || told[card.ID] != nil {
+		t.Errorf("the read of card %d told %v (read: %v), want no problem", card.ID, told[card.ID], read)
+	}
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != "" {
+		t.Errorf("the task was closed as %q while a turn of its card runs", row.ClosedAs)
+	}
+}
