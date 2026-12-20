@@ -57,18 +57,17 @@ func cardPrograms(t *testing.T) string {
 }
 
 func buildPrograms(dir string) error {
-	build := func(out, pkg string) error {
-		cmd := exec.Command("go", "build", "-o", out, pkg)
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if text, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("build %s: %v\n%s", pkg, err, text)
-		}
-		return nil
+	// One go build for the three, which compiles and links them side by side
+	// and writes each in dir under the name of its package.
+	cmd := exec.Command("go", "build", "-o", dir+string(filepath.Separator),
+		"github.com/mika-rafie/alamino/cmd/fakeagent",
+		"github.com/mika-rafie/alamino/cmd/alamino",
+		"github.com/mika-rafie/alamino/cmd/fixturealamino")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if text, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build the programs: %v\n%s", err, text)
 	}
 	fake := filepath.Join(dir, exe("fakeagent"))
-	if err := build(fake, "github.com/mika-rafie/alamino/cmd/fakeagent"); err != nil {
-		return err
-	}
 	for _, name := range []string{"claude", "copilot"} {
 		if err := standin.Copy(fake, filepath.Join(dir, exe(name))); err != nil {
 			return err
@@ -76,9 +75,6 @@ func buildPrograms(dir string) error {
 	}
 	for _, name := range []string{"alamino", "fixturealamino"} {
 		program := filepath.Join(dir, exe(name))
-		if err := build(program, "github.com/mika-rafie/alamino/cmd/"+name); err != nil {
-			return err
-		}
 		// Run once, so the first run a turn times is not the one the system
 		// checks the new program on.
 		if out, err := exec.Command(program, "version").CombinedOutput(); err != nil {
