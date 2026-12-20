@@ -924,3 +924,36 @@ func TestAFailedPreparationWaitsForARetryAndIsRunAgain(t *testing.T) {
 		t.Errorf("the second preparation did not fail as the first: %+v", again.Status)
 	}
 }
+
+// A role that never finishes its item is resumed up to the bound, and the
+// status, given the count and the bound, says it failed: the cards run no
+// more of it, and Retry runs it anew.
+func TestARoleResumedUpToTheBoundFailsAndIsRetried(t *testing.T) {
+	f := newCardRun(t, nil, "actions:\n  - text: idle\n")
+	task := f.start("Show the total", "")
+	f.run()
+
+	task = f.task(task.ID)
+	step := failedAt(task)
+	if step == nil || !strings.Contains(step.Note, fmt.Sprintf("resumed %d times in a row", maxAutomatic)) || !stepCan(*step, status.Retry) {
+		t.Fatalf("the card stands at %+v, want the role failed after %d resumes, with Retry", task.Status, maxAutomatic)
+	}
+	want := []string{"coder work ended"}
+	for range maxAutomatic {
+		want = append(want, "coder continue ended")
+	}
+	if got := f.turns(task.ID); strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("the turns are %v, want %v", got, want)
+	}
+	if done, _ := task.Status.Control(status.MarkDone); done.Enabled || strings.Contains(done.Reason, "running") {
+		t.Errorf("Done of a card whose role failed is %+v", done)
+	}
+
+	if _, err := f.c.RetryTask(ctx, task.ID); err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	f.run()
+	if got := f.turns(task.ID); len(got) <= len(want) || got[len(want)] != "coder retry ended" {
+		t.Errorf("after Retry the turns are %v, want a retry of the coder after %v", got, want)
+	}
+}

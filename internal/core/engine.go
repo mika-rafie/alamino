@@ -260,7 +260,8 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 				r.tell(ctx, card.ID, err)
 				continue
 			}
-			if !step.runnable() {
+			// A turn the status says failed waits for Retry.
+			if !step.runnable() || runFacts(step, Here).Failure() != nil {
 				continue
 			}
 			r.setBusy(card.ID, true)

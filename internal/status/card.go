@@ -212,6 +212,37 @@ type RunFacts struct {
 	// such as a command of the recipe that failed, and empty when it was
 	// prepared or is not yet.
 	Preparation string
+	// Resumes is how often in a row the role that runs next was resumed on
+	// its item without a person asking, when its next turn would be one more
+	// such resume, and nil otherwise.
+	Resumes *Resumes
+}
+
+// Resumes is the resumes in a row the program that runs the cards made on
+// its own on the item of a role: of a role that did not finish its turn, of
+// a handoff the audit gate challenged, or of a run that was stopped.
+type Resumes struct {
+	Role string
+	// Count is how many were made, and Bound how many are made before the
+	// role is said to have failed.
+	Count int
+	Bound int
+}
+
+// Failure is the turn of a role that failed, as the status says it: the
+// last turn of the card when it ended in failure, or the next resume of a
+// role resumed as often in a row as the bound allows, which is not made.
+// It is nil when neither holds. The program that runs the cards runs no
+// turn of a card while it is not nil, and Retry runs one anew.
+func (r RunFacts) Failure() *FailedTurn {
+	if r.Failed != nil {
+		return r.Failed
+	}
+	if s := r.Resumes; s != nil && s.Count >= s.Bound {
+		return &FailedTurn{Role: s.Role, Reason: fmt.Sprintf(
+			"The %s role was resumed %d times in a row on its item and did not hand it off, complete it or ask a question.", s.Role, s.Count)}
+	}
+	return nil
 }
 
 // PullRequestState is where the pull request of a card stands.
@@ -553,8 +584,11 @@ func (c CardFacts) failedStep() (failed, why string) {
 		return "", ""
 	case c.Run.Preparation != "":
 		return "The worktree of the card could not be prepared", c.Run.Preparation
-	case holder != "" && c.Run.Failed != nil && c.Run.Failed.Role == holder:
-		return "The last turn of " + holder + " failed", c.Run.Failed.Reason
+	case holder == "":
+		return "", ""
+	}
+	if failure := c.Run.Failure(); failure != nil && failure.Role == holder {
+		return "The last turn of " + holder + " failed", failure.Reason
 	}
 	return "", ""
 }

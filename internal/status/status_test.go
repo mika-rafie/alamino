@@ -2,6 +2,7 @@ package status
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -417,13 +418,15 @@ func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
 		facts         Facts
 		answer, retry bool
 	}{
-		"not started":    {Facts{Start: ready}, false, false},
-		"working":        {Facts{Card: &working}, false, false},
-		"asking":         {Facts{Card: &asking}, true, false},
-		"a turn failed":  {Facts{Card: &failing}, false, true},
-		"not prepared":   {Facts{Card: &unready}, false, true},
-		"running again":  {Facts{Card: &rerunning}, false, false},
-		"failed, passed": {Facts{Card: ptr(withRun(working, RunFacts{Failed: &FailedTurn{Role: "cleaner", Reason: "old"}}))}, false, false},
+		"not started":          {Facts{Start: ready}, false, false},
+		"working":              {Facts{Card: &working}, false, false},
+		"asking":               {Facts{Card: &asking}, true, false},
+		"a turn failed":        {Facts{Card: &failing}, false, true},
+		"not prepared":         {Facts{Card: &unready}, false, true},
+		"running again":        {Facts{Card: &rerunning}, false, false},
+		"failed, passed":       {Facts{Card: ptr(withRun(working, RunFacts{Failed: &FailedTurn{Role: "cleaner", Reason: "old"}}))}, false, false},
+		"resumed to the bound": {Facts{Card: ptr(withRun(working, RunFacts{Resumes: &Resumes{Role: "coder", Count: 5, Bound: 5}}))}, false, true},
+		"resumed below it":     {Facts{Card: ptr(withRun(working, RunFacts{Resumes: &Resumes{Role: "coder", Count: 4, Bound: 5}}))}, false, false},
 	} {
 		if got := enabled(tc.facts, Answer); got != tc.answer {
 			t.Errorf("%s: Answer is enabled=%v, want %v", name, got, tc.answer)
@@ -431,6 +434,36 @@ func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
 		if got := enabled(tc.facts, Retry); got != tc.retry {
 			t.Errorf("%s: Retry is enabled=%v, want %v", name, got, tc.retry)
 		}
+	}
+}
+
+// The status, not the program that runs the cards, says that a role resumed
+// on its own as often as the bound allows failed, and why.
+func TestARoleResumedAsOftenAsTheBoundAllowsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		count  int
+		failed bool
+	}{{0, false}, {4, false}, {5, true}, {6, true}} {
+		run := RunFacts{Resumes: &Resumes{Role: "coder", Count: tc.count, Bound: 5}}
+		failure := run.Failure()
+		if (failure != nil) != tc.failed {
+			t.Errorf("%d resumes of 5: the failure is %+v, want failed=%v", tc.count, failure, tc.failed)
+			continue
+		}
+		if failure == nil {
+			continue
+		}
+		want := fmt.Sprintf("The coder role was resumed %d times in a row on its item and did not hand it off, complete it or ask a question.", tc.count)
+		if failure.Role != "coder" || failure.Reason != want {
+			t.Errorf("the failure is %+v, want the coder with %q", failure, want)
+		}
+		st := Of(Facts{Card: ptr(withRun(working, run))})
+		if st.State != Failed || len(st.Waits) != 1 || st.Waits[0].Kind != WaitFailed || st.Waits[0].Text != want {
+			t.Errorf("the status of the card is %+v, want it failed with %q", st, want)
+		}
+	}
+	if (RunFacts{}).Failure() != nil {
+		t.Error("a card nothing is recorded of failed")
 	}
 }
 

@@ -30,9 +30,9 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 
 - What follows a turn is read from what the role recorded with its helper commands, never from what its agent said.
   A role that handed off or completed is done, and the next role runs; a challenged handoff resumes it for the audit; a question waits for the answer; a role that did none of these is resumed to finish; a stopped run is resumed.
-  Every automatic resume in a row is bounded by `maxAutomatic`, after which the role failed with a reason.
+  The automatic resumes in a row and their bound `maxAutomatic` are facts of the status (`status.RunFacts.Resumes`), and the status says the role failed once the bound is reached (`RunFacts.Failure`); the loop runs no turn the status says failed, and `cardRead.running` does not count one as waiting to run.
   A failed or timed-out turn waits for Retry, which starts a new run on the same item.
-  Regression: `TestATwoPackCardGoesDownItsRolesAndIsFullyRun`, `TestAChangedCandidateIsChallengedAgainAndAFixturePackRuns`, `TestATurnPastItsWallTimeFailsAndIsRetried`.
+  Regression: `TestATwoPackCardGoesDownItsRolesAndIsFullyRun`, `TestAChangedCandidateIsChallengedAgainAndAFixturePackRuns`, `TestATurnPastItsWallTimeFailsAndIsRetried`, `TestARoleResumedUpToTheBoundFailsAndIsRetried`, `TestARoleResumedAsOftenAsTheBoundAllowsFailed`.
 - A turn is recorded before anything else, queued, and ended once with how the runner ended it.
   Nothing an agent said is stored: a row holds the role, the item, the step, the agent, the session, the moments, the kind, the runner's reason, the tokens and the wall time.
   The live log of the turn is where the agent printed.

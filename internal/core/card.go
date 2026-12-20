@@ -178,7 +178,7 @@ func (c *Core) RetryTask(ctx context.Context, id int64) (Task, error) {
 	}
 	step := stepOf(read, false)
 	switch {
-	case step.kind != atFailed:
+	case step.kind != atFailed && runFacts(step, Nowhere).Failure() == nil:
 		err = db.ErrNotRetried
 	case step.prepare:
 		err = c.db.RetryCardSetup(ctx, read.card.ID, c.now())
@@ -539,6 +539,10 @@ func runFacts(step cardStep, runner Where) status.RunFacts {
 			run.Running = status.RunningHere
 		case Elsewhere:
 			run.Running = status.RunningElsewhere
+		}
+	case atTurn:
+		if automatic(step.step) {
+			run.Resumes = &status.Resumes{Role: step.role, Count: step.resumes, Bound: maxAutomatic}
 		}
 	case atFailed:
 		if step.prepare {

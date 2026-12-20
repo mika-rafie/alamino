@@ -1,8 +1,6 @@
 package core
 
 import (
-	"fmt"
-
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/roleturn"
@@ -33,9 +31,11 @@ func automatic(step string) bool {
 	return step == stepAudit || step == stepContinue || step == stepResume
 }
 
-// maxAutomatic is how many resumes in a row the engine makes on one item
-// before it says the role failed. A role that never finishes ends there,
-// with a reason and a Retry, and does not run for ever.
+// maxAutomatic is how many resumes in a row the engine makes on one item.
+// It is the bound internal/status is given with the count of those resumes
+// (status.RunFacts.Resumes), and the status says the role failed once it
+// is reached: a role that never finishes ends there, with a reason and a
+// Retry, and does not run for ever.
 const maxAutomatic = 5
 
 // stepKind is what a card is at, as its records say.
@@ -82,6 +82,9 @@ type cardStep struct {
 	prepare bool
 	// reason says why the step failed.
 	reason string
+	// resumes counts the resumes in a row the engine made on its own on the
+	// item, for a turn that would be one more.
+	resumes int
 	// fullyRun says the card went down the whole pack.
 	fullyRun bool
 }
@@ -104,11 +107,11 @@ type cardRead struct {
 }
 
 // running says a turn of a card is recorded as going on, or the card waits
-// to run again: what it is at is its preparation or a turn of a role. A
-// card that went down its whole pack, waits on the person, failed or has
-// nothing left to run does not, unless a turn is still recorded as going
-// on, such as the last turn of a card that went down its whole pack while
-// it ran.
+// to run again: what it is at is its preparation or a turn of a role that
+// the status does not say failed. A card that went down its whole pack,
+// waits on the person, failed or has nothing left to run does not, unless
+// a turn is still recorded as going on, such as the last turn of a card
+// that went down its whole pack while it ran.
 func (r cardRead) running() bool {
 	for _, t := range r.turns {
 		if t.Going() {
@@ -118,9 +121,11 @@ func (r cardRead) running() bool {
 	if r.facts.FullyRun {
 		return false
 	}
-	switch stepOf(r, false).kind {
-	case atPrepare, atTurn, atGoing:
+	switch step := stepOf(r, false); step.kind {
+	case atPrepare, atGoing:
 		return true
+	case atTurn:
+		return runFacts(step, Nowhere).Failure() == nil
 	}
 	return false
 }
@@ -138,8 +143,9 @@ func (r cardRead) running() bool {
 // challenged is resumed for the audit step. A role that asked a question
 // waits for the answer, which resumes it. A role that did none of these is
 // resumed to finish, and so is a run that was stopped. Each of those
-// resumes is bounded by maxAutomatic. A run that failed or passed its wall
-// time waits for a person to retry it.
+// resumes is counted, and internal/status says whether the count reached
+// its bound (runFacts). A run that failed or passed its wall time waits for
+// a person to retry it.
 func stepOf(r cardRead, stale bool) cardStep {
 	switch s := r.setup; {
 	case s == nil:
@@ -191,12 +197,8 @@ func stepOf(r cardRead, stale bool) cardStep {
 		s := turn(step)
 		s.question = question
 		s.session = sessionOf(mine)
-		if !automatic(step) {
-			return s
-		}
-		if n := automaticInARow(mine); n >= maxAutomatic {
-			return cardStep{kind: atFailed, role: role, item: item, step: last.Step,
-				reason: fmt.Sprintf("The %s role was resumed %d times in a row on its item and did not hand it off, complete it or ask a question.", role, n)}
+		if automatic(step) {
+			s.resumes = automaticInARow(mine)
 		}
 		return s
 	}
