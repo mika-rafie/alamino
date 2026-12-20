@@ -316,7 +316,10 @@ func TestAStartedTaskStandsWhereItsCardDoes(t *testing.T) {
 				waits: []Wait{{Kind: WaitApproval, Label: "Approval", What: "Pull request #12 waits for your approval."}},
 			},
 			"in review, with a number nobody recorded": {
-				card:  with(card(p, roles, ""), func(c *CardFacts) { c.PullRequest.State = PullRequestOpen }),
+				card: with(card(p, roles, ""), func(c *CardFacts) {
+					c.FullyRun = true
+					c.PullRequest.State = PullRequestOpen
+				}),
 				state: InReview, label: "In review", lane: DoneLane,
 				line: lineOf(p, approve, StepWaiting), note: "The pull request waits for your approval.",
 				waits: []Wait{{Kind: WaitApproval, Label: "Approval", What: "The pull request waits for your approval."}},
@@ -327,7 +330,22 @@ func TestAStartedTaskStandsWhereItsCardDoes(t *testing.T) {
 					c.Run.Running = RunningHere
 				}),
 				state: Working, label: "Working", lane: RoleLane(p.Name, first),
-				line: lineOf(p, approve, StepCurrent), note: first + " has the card again.",
+				line: lineOf(p, pull, StepCurrent), note: first + " has the card again.",
+			},
+			"in review, and sent back to the first role": {
+				card: with(card(p, 0, first), func(c *CardFacts) {
+					c.PullRequest = PullRequestFacts{State: PullRequestOpen, Number: 12}
+				}),
+				state: Queued, label: "Queued", lane: RoleLane(p.Name, first),
+				line: lineOf(p, 0, StepCurrent), note: "No turn of " + first + " is running.",
+			},
+			"in review, and fully run again to a head the pull request does not show": {
+				card: with(card(p, roles, ""), func(c *CardFacts) {
+					c.FullyRun = true
+					c.PullRequest = PullRequestFacts{State: PullRequestOpen, Number: 12, Outdated: true}
+				}),
+				state: InReview, label: "In review", lane: DoneLane,
+				line: lineOf(p, pull, StepCurrent), note: "The card's branch is at a commit the pull request does not show yet: update the pull request.",
 			},
 			"the pull request was closed": {
 				card: with(card(p, roles, ""), func(c *CardFacts) {
@@ -426,6 +444,7 @@ func everyCard(p PackRoles) map[string]CardFacts {
 				for _, pr := range []PullRequestFacts{
 					{}, {NotOpened: "a test failed"},
 					{State: PullRequestOpen, Number: 3}, {State: PullRequestOpen, Number: 3, ApproveBlocked: "A check is pending."},
+					{State: PullRequestOpen, Number: 3, Outdated: true, ApproveBlocked: "The pull request does not show the head."},
 					{State: PullRequestClosed}, {State: PullRequestMerged},
 				} {
 					for bits := range 32 {

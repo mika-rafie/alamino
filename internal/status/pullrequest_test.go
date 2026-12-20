@@ -156,7 +156,7 @@ func TestThePullRequestOfACardIsNoneOpenMergedOrClosed(t *testing.T) {
 				t.Errorf("%s: %+v is enabled or says why it is not", c.state, control)
 			}
 		}
-		if want := []Action{OpenPullRequest, Approve}; !slices.Equal(actions, want) {
+		if want := []Action{OpenPullRequest, Approve, SendBack, UpdateFromBase}; !slices.Equal(actions, want) {
 			t.Errorf("%s: the controls are %v, want %v", c.state, actions, want)
 		}
 		if _, ok := got.Control(Measure); ok {
@@ -186,7 +186,11 @@ func TestTheLineOfACardShowsItsPullRequestFromTheRecordsAlone(t *testing.T) {
 		{"open with its test run failed", recorded(func(f *CardEndFacts) { f.CommandsFailed = 1 }),
 			PullRequestFacts{State: PullRequestOpen, Number: 7, ApproveBlocked: "The app's own run of the recipe on the commit shown did not pass: 1 test or lint command failed."}},
 		{"open with a role on it again", recorded(func(f *CardEndFacts) { f.Busy = true }),
-			PullRequestFacts{State: PullRequestOpen, Number: 7, ApproveBlocked: "A role of this card has it again, so what the pull request holds is not settled."}},
+			PullRequestFacts{
+				State: PullRequestOpen, Number: 7, ApproveBlocked: "A role of this card has it again, so what the pull request holds is not settled.",
+				SendBackBlocked: "A role of this card has it now: it goes back to its pack only once that role is through.",
+				UpdateBlocked:   "A role of this card has it now: it goes back to its pack only once that role is through.",
+			}},
 		{"merged", recorded(func(f *CardEndFacts) { f.Merged = true }), PullRequestFacts{State: PullRequestMerged, Number: 7}},
 		{"closed", recorded(func(f *CardEndFacts) { f.Closed = true }), PullRequestFacts{State: PullRequestClosed, Number: 7}},
 	} {
@@ -219,7 +223,9 @@ func TestTheApproveStepHoldsTheApproveControl(t *testing.T) {
 		} {
 			s := Of(Facts{Card: &c.card})
 			approve := s.Steps[len(s.Steps)-1]
-			if approve.Kind != ApproveStep || len(approve.Controls) != 1 {
+			// Send back and Update from base follow Approve while the card
+			// is at its approval.
+			if approve.Kind != ApproveStep || len(approve.Controls) == 0 {
 				t.Fatalf("%s/%s: the approve step is %+v", p.Name, c.name, approve)
 			}
 			got := approve.Controls[0]
