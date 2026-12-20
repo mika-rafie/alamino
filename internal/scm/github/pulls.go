@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -319,6 +320,39 @@ func (h *Host) Comment(ctx context.Context, number int, body string) error {
 		return fmt.Errorf("gh pr comment printed %q, which is not the address of a comment on #%d", address, number)
 	}
 	return nil
+}
+
+// Comments returns the text of each comment on a pull request that the
+// person gh is signed in as wrote, oldest first.
+func (h *Host) Comments(ctx context.Context, number int) ([]string, error) {
+	if err := checkNumber(number); err != nil {
+		return nil, err
+	}
+	out, err := h.run(ctx, "pr view", nil, "pr", "view", strconv.Itoa(number), h.repoFlag(), "--json=comments")
+	if err != nil {
+		return nil, err
+	}
+	var read struct {
+		Comments *[]struct {
+			Body            *string `json:"body"`
+			ViewerDidAuthor *bool   `json:"viewerDidAuthor"`
+		} `json:"comments"`
+	}
+	// gh gives every field of a comment, whichever are asked for, and adds
+	// more in time: the two read here are looked for and the others left.
+	if err := json.Unmarshal(out, &read); err != nil || read.Comments == nil {
+		return nil, fmt.Errorf("gh pr view printed what is not the comments of #%d: %v", number, err)
+	}
+	bodies := []string{}
+	for _, comment := range *read.Comments {
+		if comment.Body == nil || comment.ViewerDidAuthor == nil {
+			return nil, fmt.Errorf("gh pr view printed a comment of #%d with no text or no author", number)
+		}
+		if *comment.ViewerDidAuthor {
+			bodies = append(bodies, *comment.Body)
+		}
+	}
+	return bodies, nil
 }
 
 // Merge squashes a pull request into its base and deletes its branch, only

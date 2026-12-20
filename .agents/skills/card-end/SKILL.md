@@ -47,7 +47,9 @@ While it is open, the person can send the card back to its pack with a comment, 
 - Send back and Update from base are enabled only for an open pull request of an open task while no role has the card and no program holds its pull request; Update from base also needs a fully run card, a confirmed recipe and the tools free, as Open does.
   What GitHub says holds neither back: a conflict is what an update is for.
   Regression: `TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`.
-- Send back posts the person's comment with `scm.Host.Comment`, on gh's standard input, and only then records the return (`handoff.Engine.SendBack`): a comment gh refused leaves the card as it was.
+- Send back posts the person's comment with `scm.Host.Comment`, on gh's standard input, and only then records the return (`handoff.Engine.SendBack`): a comment gh did not confirm leaves the card as it was, and says gh did not confirm it, since gh can post a comment and answer with something that is not its address.
+  A comment is not posted twice: when the person gh is signed in as has more comments of that text on the pull request (`scm.Host.Comments`) than the sends back recorded with it, an earlier try posted it (`postedBefore`), and the send back records it without posting again.
+  Regression: `TestACommentGhDidNotConfirmIsNotPostedTwice`.
   The comment reaches the entry role as data (the `handoff` skill), and nothing runs it.
   Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`.
 - Update from base fetches the default branch into the clone and merges it only when the card's branch does not have it, and only into a worktree with no merge in progress and nothing uncommitted.

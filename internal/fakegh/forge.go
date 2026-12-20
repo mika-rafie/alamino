@@ -42,6 +42,10 @@ type Forge struct {
 	// Fail makes a command, given by its first two words such as
 	// "pr merge", fail and print the text on its standard error.
 	Fail map[string]string `json:"fail,omitempty"`
+	// Prints makes a command, given by its first two words, do what it
+	// does and print the text instead of what it prints, as a gh whose
+	// answer changed would.
+	Prints map[string]string `json:"prints,omitempty"`
 }
 
 // PR is one pull request.

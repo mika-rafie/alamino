@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -469,6 +470,46 @@ func TestACommentGoesThroughUnchanged(t *testing.T) {
 	noFile(t, witness)
 	if err := h.Comment(context.Background(), number, " \n"); err == nil {
 		t.Fatal("an empty comment was sent")
+	}
+}
+
+func TestTheCommentsOfThePersonAreRead(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	body, witness := outside(t)
+	if got, err := h.Comments(context.Background(), number); err != nil || len(got) != 0 {
+		t.Fatalf("Comments before any = %q, %v", got, err)
+	}
+	for _, text := range []string{body, "again"} {
+		if err := h.Comment(context.Background(), number, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.Comments(context.Background(), number)
+	if err != nil || !slices.Equal(got, []string{body, "again"}) {
+		t.Fatalf("Comments = %q, %v", got, err)
+	}
+	call, _ := fake.Last("pr", "view")
+	if want := []string{"pr", "view", "1", "--repo=octo/widgets", "--json=comments"}; !reflect.DeepEqual(call.Args, want) {
+		t.Fatalf("gh got %q, want %q", call.Args, want)
+	}
+	noFile(t, witness)
+	if _, err := h.Comments(context.Background(), 0); err == nil {
+		t.Error("the comments of no pull request were read")
+	}
+}
+
+// gh can post a comment and answer with something that is not its address:
+// the comment is then not confirmed, though it may be on the pull request.
+func TestACommentGhDoesNotConfirmIsAnError(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	fake.Change(func(f *fakegh.Forge) { f.Prints = map[string]string{"pr comment": "posted"} })
+	if err := h.Comment(context.Background(), number, "hi"); err == nil || !strings.Contains(err.Error(), "not the address of a comment") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := fake.Forge().PR(number).Comments; !slices.Equal(got, []string{"hi"}) {
+		t.Fatalf("the forge holds %q", got)
 	}
 }
 

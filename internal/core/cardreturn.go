@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/mika-rafie/alamino/internal/clone"
+	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
+	"github.com/mika-rafie/alamino/internal/scm"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
@@ -70,9 +72,15 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 		}
 		// The comment goes first: a person who sees it on GitHub knows why
 		// the card goes down its pack again, and a comment gh refused gives
-		// nothing back.
-		if err := host.Comment(ctx, e.pr.Number, text); err != nil {
-			return fmt.Errorf("the comment was not posted on pull request #%d, and the card was not sent back: %w", e.pr.Number, err)
+		// nothing back. One an earlier try posted is not posted twice.
+		posted, err := postedBefore(ctx, host, e, text)
+		if err != nil {
+			return err
+		}
+		if !posted {
+			if err := host.Comment(ctx, e.pr.Number, text); err != nil {
+				return fmt.Errorf("gh did not confirm the comment on pull request #%d, so the card was not sent back, and sending it back again posts the comment only if it is not there: %w", e.pr.Number, err)
+			}
 		}
 		engine, err := c.Handoffs()
 		if err != nil {
@@ -200,6 +208,33 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil
+}
+
+// postedBefore says the comment of a send back is on the pull request of a
+// card already, from an earlier try that gh did not confirm: the person gh
+// is signed in as has more comments of that text on the pull request than
+// the sends back recorded with it. Each send back that was recorded posted
+// its comment first, so one more is a comment no send back recorded.
+func postedBefore(ctx context.Context, host scm.Host, e cardEnd, text string) (bool, error) {
+	comments, err := host.Comments(ctx, e.pr.Number)
+	if err != nil {
+		return false, err
+	}
+	same := func(body string) bool {
+		return strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) == strings.TrimSpace(text)
+	}
+	onGitHub, recorded := 0, 0
+	for _, body := range comments {
+		if same(body) {
+			onGitHub++
+		}
+	}
+	for _, ret := range e.work.Records.Returns {
+		if ret.Kind == db.ReturnSendBack && same(ret.Comment) {
+			recorded++
+		}
+	}
+	return onGitHub > recorded, nil
 }
 
 // undoStray aborts a merge in progress in the worktree of a card that no

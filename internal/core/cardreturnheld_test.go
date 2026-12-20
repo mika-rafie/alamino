@@ -3,10 +3,12 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/status"
 )
@@ -286,5 +288,45 @@ func TestASendBackUndoesAMergeAStoppedUpdateLeftAndSaysSo(t *testing.T) {
 	}
 	if merging, err := en.c.cloneOf(1).Merging(ctx, en.c.home.CardDir(itoa(card.ID))); err != nil || merging {
 		t.Errorf("the first role is given a worktree with a merge in progress: %v", err)
+	}
+}
+
+// gh posted the comment of a send back and answered with something that is
+// not its address. The card is not sent back, the error says gh did not
+// confirm the comment, and the send back tried again does not post it a
+// second time.
+func TestACommentGhDidNotConfirmIsNotPostedTwice(t *testing.T) {
+	en, task, card := relayOpen(t)
+	en.fake.Change(func(f *fakegh.Forge) { f.Prints = map[string]string{"pr comment": "Posted."} })
+	comment := "Keep the old endpoint."
+	_, err := en.c.SendBack(ctx, task.ID, comment)
+	if err == nil || !strings.Contains(err.Error(), "gh did not confirm the comment on pull request #1") || strings.Contains(err.Error(), "was not posted") {
+		t.Fatalf("SendBack with an answer that is not an address = %v", err)
+	}
+	if work, err := en.c.cardEnd(ctx, task.ID); err != nil || len(work.work.Records.Returns) != 0 {
+		t.Fatalf("the card was sent back: %v", err)
+	}
+
+	en.fake.Change(func(f *fakegh.Forge) { f.Prints = nil })
+	if _, err := en.c.SendBack(ctx, task.ID, comment); err != nil {
+		t.Fatalf("SendBack again: %v", err)
+	}
+	if got := en.fake.Forge().PR(1).Comments; !slices.Equal(got, []string{comment}) {
+		t.Errorf("the pull request has the comments %q, want the comment once", got)
+	}
+	library, _ := en.c.packs()
+	p, _ := library.Pack(card.Pack)
+	if got := en.received(card, p.Entry().Name); len(got.Items) != 1 || got.Items[0].Return == nil || got.Items[0].Return.Comment != comment {
+		t.Fatalf("the first role is given %+v", got)
+	}
+
+	// The same comment, once the card went down its pack again, is a send
+	// back of its own, and is posted.
+	en.downFrom(card, p.Entry().Name, nil)
+	if _, err := en.c.SendBack(ctx, task.ID, comment); err != nil {
+		t.Fatalf("SendBack once more: %v", err)
+	}
+	if got := en.fake.Forge().PR(1).Comments; !slices.Equal(got, []string{comment, comment}) {
+		t.Errorf("the pull request has the comments %q, want the comment twice", got)
 	}
 }

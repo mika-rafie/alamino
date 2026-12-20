@@ -87,11 +87,20 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	s := &session{forge: forge, path: path, call: c, stdin: input, stdout: stdout, stderr: stderr}
+	printed, reprinted := "", false
+	if len(c.words) >= 2 {
+		if printed, reprinted = forge.Prints[c.words[0]+" "+c.words[1]]; reprinted {
+			s.stdout = io.Discard
+		}
+	}
 	code := s.answer()
 	if code == 0 && s.changed {
 		if !s.save() {
 			return 1
 		}
+	}
+	if code == 0 && reprinted {
+		fmt.Fprintln(stdout, printed)
 	}
 	return code
 }
@@ -233,6 +242,8 @@ func (s *session) answer() int {
 		return s.list()
 	case "pr edit":
 		return s.edit()
+	case "pr view":
+		return s.view()
 	case "pr comment":
 		return s.comment()
 	case "pr merge":
@@ -355,6 +366,25 @@ func (s *session) edit() int {
 	s.changed = true
 	fmt.Fprintln(s.stdout, s.forge.URL(pr.Number))
 	return 0
+}
+
+// view answers gh pr view --json=comments, the one field the code under
+// test reads with it. Every comment of the forge is the signed-in person's.
+func (s *session) view() int {
+	pr, code := s.number()
+	if pr == nil {
+		return code
+	}
+	if s.call.values["json"] != "comments" {
+		return s.fail("fake gh: pr view answers --json=comments only")
+	}
+	comments := []map[string]any{}
+	for i, body := range pr.Comments {
+		comments = append(comments, map[string]any{
+			"body": body, "viewerDidAuthor": true, "url": fmt.Sprintf("%s#issuecomment-%d", s.forge.URL(pr.Number), i+1),
+		})
+	}
+	return s.json(map[string]any{"comments": comments})
 }
 
 func (s *session) comment() int {
