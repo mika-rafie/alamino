@@ -60,6 +60,7 @@ export function aMadeTask(id: number, item: PlanItem, plan: string): Task {
     createdAt: "2026-12-16T10:00:00Z",
     closedAt: null,
     from: { plan, itemId: item.id, item: item.title, gone: false },
+    card: null,
     status: {
       state: "backlog",
       label: "Backlog",

@@ -72,6 +72,7 @@ function task(id: number, title: string, status: Status = open): Task {
     createdAt: "2026-12-16T09:00:00Z",
     closedAt: status === open ? null : "2026-12-16T10:00:00Z",
     from: null,
+    card: null,
     status,
   };
 }

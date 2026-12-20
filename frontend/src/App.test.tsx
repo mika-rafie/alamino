@@ -266,6 +266,7 @@ function task(id: number, title: string): Task {
     createdAt: "2026-12-16T09:00:00Z",
     closedAt: null,
     from: null,
+    card: null,
     status: {
       state: "backlog",
       label: "Backlog",
