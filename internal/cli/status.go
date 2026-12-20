@@ -22,6 +22,11 @@ func newStatus() *cobra.Command {
 		Long: "Prints the board of the app: for each project its tasks, lane after lane, each with\n" +
 			"its status and what you can do with it now. The app shows the same answer, because\n" +
 			"both ask the same function.\n\n" +
+			"A task that was started has a card, which goes down the roles of its pack. Above the\n" +
+			"tasks of a project come its cards, each with its line of steps: one step per role of its\n" +
+			"pack, then the pull request, then the approval.\n" +
+			"  " + stepLegend + "\n" +
+			"What waits on you in any project is listed first.\n\n" +
 			"Under the tasks of a project comes the work agents did in it outside alamino, branch\n" +
 			"by branch, as alamino session capture last stored it.",
 		Args: cobra.NoArgs,
@@ -48,11 +53,17 @@ func printBoard(out io.Writer, board core.Board) error {
 		_, err := fmt.Fprintln(out, "No project is registered. Run alamino project add inside a checkout.")
 		return err
 	}
+	if err := printAttention(out, board.Attention); err != nil {
+		return err
+	}
 	for i, band := range board.Projects {
 		if i > 0 {
 			fmt.Fprintln(out)
 		}
 		fmt.Fprintf(out, "%s  %s\n", printable(band.Name), printable(band.Repo))
+		if err := printCards(out, band); err != nil {
+			return err
+		}
 		if err := printLanes(out, band); err != nil {
 			return err
 		}
@@ -81,11 +92,11 @@ func printLanes(out io.Writer, band core.ProjectBoard) error {
 	for _, lane := range band.Lanes {
 		for _, task := range lane.Tasks {
 			fmt.Fprintf(table, "  %d\t%s\t%s\t%s\t%s\n",
-				task.ID, printable(lane.Label), printable(task.Status.Label), enabledNames(task.Status), printable(task.Title))
+				task.ID, laneName(lane), printable(task.Status.Label), enabledNames(task.Status), printable(task.Title))
 		}
 		if lane.More > 0 {
 			older = append(older, fmt.Sprintf("  %s in %s not listed: alamino task list --all --project %s",
-				counted(lane.More, "older task"), printable(lane.Label), printable(band.Name)))
+				counted(lane.More, "older task"), laneName(lane), printable(band.Name)))
 		}
 	}
 	if err := table.Flush(); err != nil {
