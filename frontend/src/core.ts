@@ -82,6 +82,14 @@ export type OnGitHub = Listed<models.OnGitHub>;
 export type PullRequestCheck = Listed<models.Check>;
 /** One workflow run GitHub started for the merge commit. */
 export type WorkflowRun = Listed<models.WorkflowRun>;
+/** What a send back did, as alamino pr send-back --json prints it, with the pull request after it. */
+export type SentBack = Listed<models.SentBack>;
+/**
+ * What an update of a card from its base did, as alamino pr update --json
+ * prints it: what it merged, or that it had nothing to merge, the files of a
+ * conflict and the role given it, and the pull request after it.
+ */
+export type Update = Listed<models.Update>;
 
 /** What a look at the sessions of the agents found, as alamino session capture --json prints it. */
 export type Capture = Listed<models.Capture>;
@@ -232,17 +240,20 @@ export interface MeasureStep {
 }
 
 /**
- * One step of an opening of a pull request that this window started, told by
- * the Go side as it happens: a measurement started (the commit the card
- * started from when it is measured, then the final commit), a command of the
- * recipe or a run of a tool started or ended, the push started, or the
- * opening ended, with why the pull request was not opened when it was not.
- * Nothing a command or a tool printed is in it. It is bridge.OpenStep, whose
- * shape TestAnOpenStepIsWrittenAsThePageReadsIt pins.
+ * One step of an opening of a pull request that this window started, or of
+ * an update of a card from its base, told by the Go side as it happens: a
+ * measurement started (the commit the card started from when it is measured,
+ * then the final commit), a command of the recipe or a run of a tool started
+ * or ended, the push started, or the opening ended, with why the pull request
+ * was not opened when it was not. Nothing a command or a tool printed is in
+ * it. It is bridge.OpenStep, whose shape TestAnOpenStepIsWrittenAsThePageReadsIt
+ * pins.
  */
 export interface OpenStep {
   /** The task whose pull request is opened. */
   task: number;
+  /** True for a step of an update of the card from its base, which merges the default branch into it first. */
+  fromBase: boolean;
   /**
    * "begun" first, once the opening is under way and before any measurement,
    * as a retry that takes the run of its first try measures nothing; then
@@ -262,7 +273,7 @@ export interface OpenStep {
   tool: ToolRun | null;
   /** The branch pushed, told when the push started. */
   branch: string;
-  /** Why the pull request was not opened, told when the opening ended, and "" when it was. */
+  /** Why the pull request was not opened, or the card not updated, told when it ended, and "" when it was. */
   error: string;
 }
 
@@ -330,8 +341,8 @@ const measureEvent = "alamino:measure";
 
 /**
  * The event the Go side sends for each step of an opening of a pull request
- * this window started. It is desktop.OpenEvent, kept the same by the same
- * test.
+ * this window started, and of an update of a card from its base. It is
+ * desktop.OpenEvent, kept the same by the same test.
  */
 const openEvent = "alamino:open";
 
@@ -403,10 +414,27 @@ export interface Core {
    * is told to onOpen as it happens. Refused when its control is disabled.
    */
   openPullRequest(task: number): Promise<PullRequest>;
-  /** Stops the opening this window started, and answers once the working tree of its measurement is gone. */
+  /**
+   * Stops the opening or the update from base this window started, and
+   * answers once the working tree of its measurement is gone.
+   */
   stopOpening(task: number): Promise<PullRequest>;
-  /** Calls listener with each step of an opening this window started, and returns the function that stops it. */
+  /** Calls listener with each step of an opening or an update from base this window started, and returns the function that stops it. */
   onOpen(listener: (step: OpenStep) => void): () => void;
+  /**
+   * Posts the person's comment on the pull request of the card of a task and
+   * gives the card back to its pack with it, as alamino pr send-back does.
+   * The Go side refuses an empty comment, and the whole send back when its
+   * control is disabled.
+   */
+  sendBack(task: number, comment: string): Promise<SentBack>;
+  /**
+   * Merges the default branch into the card of an open pull request, as
+   * alamino pr update does, and answers once the update has ended, with what
+   * it did. Each step is told to onOpen as an opening's is, marked fromBase.
+   * Refused when its control is disabled.
+   */
+  updateFromBase(task: number): Promise<Update>;
   /**
    * Merges the pull request of the card of a task, as alamino pr approve
    * --yes does, at the head and under the subject the window showed. A pull
@@ -577,6 +605,9 @@ export const core: Core = {
     Events.On(openEvent, (event) => {
       listener(event.data as OpenStep);
     }),
+  // A send back and an update change what is recorded of the card, so the screens hear of it.
+  sendBack: (task, comment) => written(Service.SendBack(task, comment) as Promise<SentBack>),
+  updateFromBase: (task) => written(Service.UpdateFromBase(task) as Promise<Update>),
   approvePullRequest: (task, head, subject) =>
     written(Service.ApprovePullRequest(task, head, subject) as Promise<PullRequest>),
   // Reading the files stores what was read, so the screens hear of it.

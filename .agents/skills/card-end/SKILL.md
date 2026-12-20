@@ -30,8 +30,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
 - `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.EndedCards` for the closed tasks whose pull request was merged or closed (the `tasks` skill).
 - `internal/db`: `CloseTask` closes a task only while no turn or preparation of its card is recorded going on (`ErrCardRunning`), and `AddRoleTurn` and `SetCardSetup` record nothing for a card whose task is closed (`ErrNotOpen`); `CardsInReview`, `AllCards` and `EndGoingOfCard`.
-- `internal/bridge/card.go`: `ShowPullRequest`, `OpenPullRequest`, `StopOpening` and `ApprovePullRequest` for the window, with the steps of an opening sent as `OpenEvent`; `frontend/src/PullRequests.tsx` is the Pull requests screen and `frontend/src/opens.ts` follows an opening (the `desktop-window` skill).
-  The window has no Send back or Update from base yet: their controls are in the status, and `Controls` leaves them out of what it draws (`notDrawnYet`) until a follow-up adds their calls.
+- `internal/bridge/card.go`: `ShowPullRequest`, `OpenPullRequest`, `UpdateFromBase`, `StopOpening`, `SendBack` and `ApprovePullRequest` for the window, with the steps of an opening and of an update sent as `OpenEvent` (`OpenStep.FromBase` for an update); `frontend/src/PullRequests.tsx` is the Pull requests screen, with the form of Send back and what a send back or an update did, and `frontend/src/opens.ts` follows an opening or an update (the `desktop-window` skill).
 
 ## Invariants
 
@@ -103,15 +102,21 @@ A card also ends when its task is dropped, or when its pull request is merged or
   `closeTask` reads the card through `allowed`, so the core refuses what the status disables.
   Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`, `TestATaskIsNotClosedWhileATurnOfItsCardRunsOrWaits`, `TestADropEndsWhatAProgramThatStoppedLeftGoingOn`, `TestTheCoreDoesExactlyWhatTheStatusEnables`.
 - An opening runs in a context of its own, noted in `Core.openings` by card, which `StopOpening` and `Close` cancel and wait for, so a stop or a quit leaves no working tree of the measurement.
-  Bringing an open pull request up to date through `OpenPullRequest` is an opening too; one that `UpdateFromBase` does after a clean merge is not, and Ctrl-C stops it.
+  Bringing an open pull request up to date through `OpenPullRequest` is an opening too, and so is `UpdateFromBase` from its start (`startOpening` with `fromBase`, `CardEndFacts.FromBase`), so the window and the command stop it the same way.
+  A stop reaches only what leaves nothing half done: the fetch and `MergeTree` before anything is merged (checked right after `MergeTree`), and the bringing up to date of a clean merge, whose merge is recorded and on the branch already, so the next Update from base answers `BroughtUpToDate` and Open shows "Update the pull request".
+  The merge commit, its record (`engine.Updated`), the fast-forward of the worktree, a conflict and its record, `EnsureWorktree` and `undoStray` run with `context.WithoutCancel` and are never cut, and a stop is said as what it left (`stopped`: nothing merged, or merged as a commit and the pull request not brought up to date), with the error of a step that went wrong meanwhile kept after it.
+  An update counts its merge as made only once it is recorded (`Update.Made`): a merge commit not recorded is on no branch.
+  The status labels the control Stop the update then, and `heldNow` says the default branch is being merged.
   The opening is noted once the lock of the pull request is held, and ended before the lock goes and before its answer is read, which `Close` waits for.
   Stop opening is a control of the status, enabled only in the program that runs the opening (`CardEndFacts.Opening`); the command maps it to Ctrl-C.
   `Opening` implies `Updating`, since the opening holds the lock: `heldNow` gives one reason for both, and says what this program does when it is the one.
-  `OpenPullRequest` tells each measurement and the push through `OpenProgress`, and the window shows them as they come.
-  Regression: `TestAnOpeningIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsTheOpeningAndLeavesNothing`, `TestAnOpeningTellsItsMeasurementAndItsPush`, `TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt`, `TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`.
+  `OpenPullRequest` and `UpdateFromBase` tell each measurement and the push through `OpenProgress`, and the window shows them as they come.
+  Regression: `TestAnOpeningIsStoppedByTheProgramThatRunsIt`, `TestClosingTheCoreStopsTheOpeningAndLeavesNothing`, `TestAnOpeningTellsItsMeasurementAndItsPush`, `TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt`, `TestTheWindowStopsTheOpeningItStartedAndQuittingEndsOne`, `TestAnUpdateFromBaseIsStoppedOnlyWhereItLeavesNothingHalfDone`, `TestAnUpdateStoppedBeforeItsMergeMergesNothing`, `TestAnUpdateStoppedOnceItsMergeIsRecordedSaysWhatWentWrong`, `TestTheWindowStopsTheUpdateItStarted`.
 - The Pull requests screen reads GitHub through `ShowPullRequest` when it opens and when the person asks, never in the background; the one read in the background is that of the run of the cards (`reviewPullRequests`).
   Its Approve asks for a confirmation that names the target branch and the subject exactly as the show gave them, and sends back that head and subject, so a pull request changed behind it is refused.
   Regression: `TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes`.
+- Send back and Update from base in the window call the functions the command calls and print nothing of their own: the empty comment is refused by the core, the comment goes to `gh` on its standard input, and the screen says `SentBack.FoundPosted` and each outcome of `Update` with the words `alamino pr send-back` and `alamino pr update` print.
+  Regression: `TestTheWindowSendsBackAndUpdatesTheCardAsTheCommandDoes`.
 - Approve merges the exact commit shown, under the subject shown: the caller passes the `Shown` head and `Subject` of the pull request it showed, the core asks GitHub again and refuses anything else, and `Merge` gets `--match-head-commit`.
   The subject is GitHub's current title with ` (#N)`.
   A merge GitHub queued is `scm.ErrNotMerged`, and nothing is recorded or cleaned up then.

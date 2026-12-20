@@ -26,6 +26,14 @@ import (
 // the window. It returns the service, its core, and the fake.
 func startedShop(t *testing.T, install string, told func(OpenStep)) (*Service, *core.Core, *fakegh.Fake) {
 	t.Helper()
+	service, c, fake, _ := startedShopOn(t, install, told)
+	return service, c, fake
+}
+
+// startedShopOn is startedShop that returns the repository that stands in
+// for the shop on GitHub too.
+func startedShopOn(t *testing.T, install string, told func(OpenStep)) (*Service, *core.Core, *fakegh.Fake, *gittest.Repo) {
+	t.Helper()
 	origin := confirmedShop(t, install, printsTheSecret(), marked)
 	fake := fakegh.Install(t, "github.com", "acme/shop")
 	fake.Over(origin.Dir)
@@ -35,7 +43,7 @@ func startedShop(t *testing.T, install string, told func(OpenStep)) (*Service, *
 	if _, err := service.StartTask(context.Background(), 1, ""); err != nil {
 		t.Fatalf("StartTask: %v", err)
 	}
-	return service, c, fake
+	return service, c, fake, origin
 }
 
 // roleIdentity is who makes a commit of a role.
@@ -47,14 +55,22 @@ var roleIdentity = []string{"-c", "user.name=Role", "-c", "user.email=role@examp
 // one hands back to the first, which is the terminal broadcast.
 func downThePack(t *testing.T, c *core.Core, dir string) {
 	t.Helper()
+	downThePackPrinting(t, c, dir, "1")
+}
+
+// downThePackPrinting is downThePack with the roles writing a main that
+// prints what is given, so a card can go down its pack again with commits
+// of its own.
+func downThePackPrinting(t *testing.T, c *core.Core, dir, printed string) {
+	t.Helper()
 	ctx := context.Background()
 	engine, err := c.Handoffs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, turn := range []struct{ role, to, text string }{
-		{"coder", "cleaner", "package main\n\nfunc main() { println(1) }\n"},
-		{"cleaner", "coder", "package main\n\nfunc main() {\n\tprintln(1)\n}\n"},
+		{"coder", "cleaner", "package main\n\nfunc main() { println(" + printed + ") }\n"},
+		{"cleaner", "coder", "package main\n\nfunc main() {\n\tprintln(" + printed + ")\n}\n"},
 	} {
 		seat, err := engine.SeatAt(ctx, dir, turn.role)
 		if err != nil {
@@ -466,23 +482,27 @@ func TestAnOpenStepIsWrittenAsThePageReadsIt(t *testing.T) {
 	}{
 		{
 			OpenStep{Task: 3, Kind: OpenBegun},
-			`{"task":3,"kind":"begun","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":""}`,
+			`{"task":3,"fromBase":false,"kind":"begun","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":""}`,
 		},
 		{
 			OpenStep{Task: 3, Kind: StepStarted, Commit: "c0ffee", Log: "/home/logs/card-1-final.log"},
-			`{"task":3,"kind":"started","commit":"c0ffee","log":"/home/logs/card-1-final.log","index":0,"command":null,"tool":null,"branch":"","error":""}`,
+			`{"task":3,"fromBase":false,"kind":"started","commit":"c0ffee","log":"/home/logs/card-1-final.log","index":0,"command":null,"tool":null,"branch":"","error":""}`,
 		},
 		{
 			OpenStep{Task: 3, Kind: StepRan, Index: 1, Command: &setup.Command{Folder: ".", Step: "test", Command: "go test ./...", Outcome: setup.Passed}},
-			`{"task":3,"kind":"ran","commit":"","log":"","index":1,"command":{"folder":".","step":"test","command":"go test ./...","outcome":"passed","exitCode":0,"millis":0,"note":""},"tool":null,"branch":"","error":""}`,
+			`{"task":3,"fromBase":false,"kind":"ran","commit":"","log":"","index":1,"command":{"folder":".","step":"test","command":"go test ./...","outcome":"passed","exitCode":0,"millis":0,"note":""},"tool":null,"branch":"","error":""}`,
 		},
 		{
 			OpenStep{Task: 3, Kind: OpenPushing, Branch: "alamino/3-keep-the-total"},
-			`{"task":3,"kind":"pushing","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"alamino/3-keep-the-total","error":""}`,
+			`{"task":3,"fromBase":false,"kind":"pushing","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"alamino/3-keep-the-total","error":""}`,
+		},
+		{
+			OpenStep{Task: 3, FromBase: true, Kind: OpenBegun},
+			`{"task":3,"fromBase":true,"kind":"begun","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":""}`,
 		},
 		{
 			OpenStep{Task: 3, Kind: StepEnded, Error: "stopped"},
-			`{"task":3,"kind":"ended","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":"stopped"}`,
+			`{"task":3,"fromBase":false,"kind":"ended","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":"stopped"}`,
 		},
 	} {
 		if text, err := json.Marshal(tc.step); err != nil || string(text) != tc.want {

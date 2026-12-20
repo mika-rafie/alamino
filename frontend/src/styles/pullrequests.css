@@ -1,4 +1,4 @@
-/* The pull requests screen, and the forms that start a task and answer its question. */
+/* The pull requests screen, the form of a send back, and the forms that start a task and answer its question. */
 
 .pull-requests-table th.pull-requests-project {
   width: 20%;
@@ -137,6 +137,35 @@
 
 .pull-request-subject {
   font-weight: 600;
+}
+
+/* The comment of a send back, written on lines. */
+.pull-request-comment {
+  min-height: 7.5em;
+  resize: vertical;
+}
+
+/* What a send back or an update did: its sentences one under another. */
+.pull-request-done {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.pull-request-done .edit-actions {
+  margin-top: 0;
+}
+
+/* The comment as the person wrote it, kept as text on its lines. */
+.pull-request-comment-text {
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border-strong);
+  background: var(--color-background);
+  font-size: 13px;
+  white-space: pre-wrap;
+  tab-size: 4;
+  overflow-wrap: anywhere;
 }
 
 .task-confirm-title {

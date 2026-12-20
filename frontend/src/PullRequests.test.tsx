@@ -1,12 +1,13 @@
 // The pull requests screen: the cards, the pull request of one as the Go
-// side gives it, and Open, Stop opening and Approve. What GitHub says is text
-// from outside, so the title, the description, the files and the checks are
-// shown as text, and an address opens only through the Go side.
+// side gives it, and Open, Send back, Update from base, Stop and Approve.
+// What GitHub says is text from outside, and so is the comment of a send
+// back, so the title, the description, the files, the checks and the comment
+// are shown as text, and an address opens only through the Go side.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Board, Control, Core, OpenStep, PullRequest, Sample, Task } from "./core";
+import type { Board, Control, Core, OpenStep, PullRequest, Sample, SentBack, Task, Update } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { useOpenings } from "./opens";
 import { PullRequests } from "./PullRequests";
@@ -111,6 +112,7 @@ function anOpenPullRequest(parts: Partial<PullRequest> = {}): PullRequest {
       label: "In review",
       awaitsApproval: true,
       opening: false,
+      fromBase: false,
       controls: [
         openControl(false, "This card has its pull request already: #12."),
         approveControl(true),
@@ -141,6 +143,7 @@ function anUnopenedPullRequest(parts: Partial<PullRequest["status"]> = {}): Pull
       label: "No pull request",
       awaitsApproval: false,
       opening: false,
+      fromBase: false,
       controls: [openControl(true), approveControl(false, "This card has no pull request."), stopControl(false)],
       ...parts,
     },
@@ -203,23 +206,501 @@ function show(parts: Partial<Core>, task: number | null = 5): StandIn {
   return stand;
 }
 
-const sendBackControl: Control = { action: "send-back", label: "Send back", enabled: true, reason: "" };
-const updateControl: Control = { action: "update-from-base", label: "Update from base", enabled: true, reason: "" };
+const sendBackControl = (enabled: boolean, reason = ""): Control => ({
+  action: "send-back",
+  label: "Send back",
+  enabled,
+  reason,
+});
+const updateControl = (enabled: boolean, reason = ""): Control => ({
+  action: "update-from-base",
+  label: "Update from base",
+  enabled,
+  reason,
+});
 
-describe("The controls the window does not do yet", () => {
-  it("leaves Send back and Update from base out of the screen, which a follow-up adds", async () => {
-    const pr = anOpenPullRequest();
-    pr.status.controls = [...pr.status.controls, sendBackControl, updateControl];
-    show({ showPullRequest: () => Promise.resolve(pr) });
+/** The pull request of task 5, open and waiting, with every control the status gives it. */
+function aReturnablePullRequest(parts: Partial<PullRequest["status"]> = {}): PullRequest {
+  const pr = anOpenPullRequest();
+  return {
+    ...pr,
+    status: {
+      ...pr.status,
+      controls: [
+        openControl(false, "This card has its pull request already: #12, and it shows the head of the card's branch."),
+        approveControl(true),
+        sendBackControl(true),
+        updateControl(true),
+        stopControl(false),
+      ],
+      ...parts,
+    },
+  };
+}
 
-    const group = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
-    expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Open the pull request",
-      "Approve",
-      "Stop opening",
-    ]);
-    expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Update from base" })).toBeNull();
+const hasIt = "A role of this card has it now: it goes back to its pack only once that role is through.";
+
+/** The pull request of task 5 once its card was sent back, as the Go side records it, with GitHub not asked. */
+function sentBackPullRequest(): PullRequest {
+  return {
+    ...aReturnablePullRequest({
+      controls: [
+        openControl(false, "The card has not gone down its whole pack: its last role has not handed off yet."),
+        approveControl(false, "A role of this card has it again, so what the pull request holds is not settled."),
+        sendBackControl(false, hasIt),
+        updateControl(false, hasIt),
+        stopControl(false),
+      ],
+    }),
+    github: null,
+  };
+}
+
+/** A comment as a person could write it: markup, a script and a command, on lines. */
+const hostileComment = "<b>Keep</b> the old endpoint for a release.\n\n<script>alert(1)</script> $(touch /tmp/owned)";
+
+function aSentBack(parts: Partial<SentBack> = {}): SentBack {
+  return { pullRequest: sentBackPullRequest(), undid: "", foundPosted: false, ...parts };
+}
+
+describe("Send back", () => {
+  it("opens the form of the comment, sends the comment as typed, and says what was done with the comment shown as text", async () => {
+    let pr = aReturnablePullRequest();
+    const showPullRequest = vi.fn(() => Promise.resolve(pr));
+    const sendBack = vi.fn(() => Promise.resolve(aSentBack()));
+    show({ showPullRequest, sendBack });
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+    expect(
+      within(controls)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Open the pull request", "Approve", "Send back", "Update from base", "Stop opening"]);
+    fireEvent.click(within(controls).getByRole("button", { name: "Send back" }));
+
+    const form = await screen.findByRole("form", { name: "Send task 5 back to its pack" });
+    expect(form.textContent).toContain("Your comment is posted on pull request #12 of acme/shop");
+    const box = within(form).getByRole("textbox", { name: "Your comment" });
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: hostileComment } });
+    pr = sentBackPullRequest();
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Post the comment and send back" }));
+      await Promise.resolve();
+    });
+
+    expect(sendBack).toHaveBeenCalledWith(5, hostileComment);
+    expect(screen.queryByRole("form", { name: "Send task 5 back to its pack" })).toBeNull();
+    const notice = await screen.findByRole("status", { name: "What the send back did" });
+    expect(notice.textContent).toContain("Commented on pull request #12 and sent task 5 back to its pack.");
+    expect(notice.textContent).toContain(hostileComment);
+    expect(notice.querySelector("b, script")).toBeNull();
+    // The comment is on GitHub now, which the screen reads again, and the controls follow the status.
+    await vi.waitFor(() => {
+      expect(showPullRequest).toHaveBeenCalledTimes(2);
+    });
+    const send = within(controls).getByRole("button", { name: "Send back" });
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getAllByText(hasIt)[0]?.className).toBe("controls-reason");
+
+    fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "What the send back did" })).toBeNull();
+  });
+
+  it("says the comment was found posted by an earlier try, and what was undone first", async () => {
+    const undid =
+      "An update that stopped had left its merge of abc123 in progress in the worktree of task 5, which nothing recorded, and it was undone.";
+    const sendBack = vi.fn(() => Promise.resolve(aSentBack({ foundPosted: true, undid })));
+    show({ showPullRequest: () => Promise.resolve(aReturnablePullRequest()), sendBack });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+    const form = await screen.findByRole("form", { name: "Send task 5 back to its pack" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Your comment" }), {
+      target: { value: "Keep the old endpoint." },
+    });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Post the comment and send back" }));
+      await Promise.resolve();
+    });
+
+    const notice = await screen.findByRole("status", { name: "What the send back did" });
+    expect(notice.textContent).toContain(undid);
+    expect(notice.textContent).toContain(
+      "Found your comment on pull request #12 already, from an earlier try that gh did not confirm, so it was not posted again, and sent task 5 back to its pack.",
+    );
+  });
+
+  it("is refused for an empty comment as the Go side refuses it, and keeps the form", async () => {
+    const refusal = "the comment is empty: say what the roles are to change";
+    const sendBack = vi.fn(() => Promise.reject(new Error(refusal)));
+    show({ showPullRequest: () => Promise.resolve(aReturnablePullRequest()), sendBack });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+    const form = await screen.findByRole("form", { name: "Send task 5 back to its pack" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Your comment" }), { target: { value: "  \n\t" } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Post the comment and send back" }));
+      await Promise.resolve();
+    });
+
+    expect(sendBack).toHaveBeenCalledWith(5, "  \n\t");
+    expect((await within(form).findByRole("alert")).textContent).toBe(refusal);
+    expect(screen.queryByRole("status", { name: "What the send back did" })).toBeNull();
+  });
+
+  it("sends nothing from the form once Send back is disabled, and says why", async () => {
+    let pr = aReturnablePullRequest();
+    const sendBack = vi.fn(() => never<SentBack>());
+    show({ showPullRequest: () => Promise.resolve(pr), sendBack });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
+    const form = await screen.findByRole("form", { name: "Send task 5 back to its pack" });
+    const held =
+      "The pull request of this card is being opened, brought up to date or approved, or its card sent back or updated from its base, by an alamino program: show it again once that ends.";
+    pr = aReturnablePullRequest({
+      controls: [
+        openControl(false, held),
+        approveControl(false, held),
+        sendBackControl(false, held),
+        updateControl(false, held),
+        stopControl(false),
+      ],
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Read GitHub again" }));
+      await Promise.resolve();
+    });
+
+    const post = within(form).getByRole("button", { name: "Post the comment and send back" });
+    await vi.waitFor(() => {
+      expect(post.getAttribute("aria-disabled")).toBe("true");
+    });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Your comment" }), { target: { value: "Keep it." } });
+    fireEvent.click(post);
+    expect(within(form).getByText(held).className).toBe("controls-reason");
+    expect(sendBack).not.toHaveBeenCalled();
+
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "Send task 5 back to its pack" })).toBeNull();
+  });
+});
+
+/** An update as the Go side answers it. */
+function anUpdate(parts: Partial<Update> = {}): Update {
+  return {
+    pullRequest: { ...aReturnablePullRequest(), github: null },
+    merged: "beef0123456789abcdef",
+    upToDate: false,
+    broughtUpToDate: false,
+    made: "",
+    conflicts: [],
+    role: "",
+    undid: "",
+    ...parts,
+  };
+}
+
+/** A step of an update of the card of task 5 from its base. */
+const updateStep = (told: Partial<OpenStep>): OpenStep => ({
+  task: 5,
+  fromBase: true,
+  kind: "begun",
+  commit: "",
+  log: "",
+  index: 0,
+  command: null,
+  tool: null,
+  branch: "",
+  error: "",
+  ...told,
+});
+
+/** The pull request of task 5 while this window updates its card. */
+function updatingPullRequest(): PullRequest {
+  const why = "The default branch is being merged into this card, and then its pull request brought up to date.";
+  return aReturnablePullRequest({
+    opening: true,
+    fromBase: true,
+    controls: [
+      openControl(false, why),
+      approveControl(false, why),
+      sendBackControl(false, why),
+      updateControl(false, why),
+      { action: "stop-open", label: "Stop the update", enabled: true, reason: "" },
+    ],
+  });
+}
+
+/** Presses Update from base on the pull request of task 5, and has the update begin. */
+async function startTheUpdate(stand: StandIn, now: (pr: PullRequest) => void) {
+  const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+  fireEvent.click(within(controls).getByRole("button", { name: "Update from base" }));
+  now(updatingPullRequest());
+  await act(async () => {
+    stand.openStep(updateStep({ kind: "begun" }));
+    await Promise.resolve();
+  });
+  return controls;
+}
+
+describe("Update from base", () => {
+  it("runs the update, says what it does as it goes, and what it merged", async () => {
+    let pr = aReturnablePullRequest();
+    const showPullRequest = vi.fn(() => Promise.resolve(pr));
+    let answer: (done: Update) => void = () => undefined;
+    const updateFromBase = vi.fn(
+      () =>
+        new Promise<Update>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const stand = show({ showPullRequest, updateFromBase });
+
+    const controls = await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    expect(updateFromBase).toHaveBeenCalledWith(5);
+    // The update began, so the screen reads the status that says so.
+    await vi.waitFor(() => {
+      expect(showPullRequest).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByText("Updating from base now")).toBeTruthy();
+    const running = await screen.findByRole("group", { name: "The update that runs now" });
+    expect(running.textContent).toContain("Fetching main and merging it into the branch of the card…");
+    expect(within(controls).getByRole("button", { name: "Stop the update" }).getAttribute("aria-disabled")).toBeNull();
+
+    await act(async () => {
+      stand.openStep(
+        updateStep({ kind: "started", commit: "facade0123456789", log: "/home/me/.alamino/logs/final.log" }),
+      );
+      await Promise.resolve();
+    });
+    expect(running.textContent).toContain("Measuring a fresh working tree of commit facade012345…");
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "pushing", branch: "alamino/5-show-the-total" }));
+      await Promise.resolve();
+    });
+    expect(running.textContent).toContain(
+      "Pushing the branch alamino/5-show-the-total and writing pull request #12 on GitHub again…",
+    );
+
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "ended" }));
+      answer(anUpdate({ made: "facade0123456789" }));
+      await Promise.resolve();
+    });
+    const said = await screen.findByRole("status", { name: "What the update did" });
+    expect(said.textContent).toBe(
+      "Merged commit beef01234567 of main into the branch of task 5 as facade012345, and pull request #12 shows it now.Dismiss",
+    );
+    expect(screen.queryByRole("group", { name: "The update that runs now" })).toBeNull();
+    // GitHub shows what was pushed, which the screen reads again.
+    await vi.waitFor(() => {
+      expect(showPullRequest).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.getByTestId("runs").textContent).toBe("5");
+
+    fireEvent.click(within(said).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "What the update did" })).toBeNull();
+    expect(screen.getByTestId("runs").textContent).toBe("");
+  });
+
+  it.each([
+    {
+      what: "a conflict given to a role",
+      done: anUpdate({ conflicts: ["cart/<b>total</b>.go"], role: "coder" }),
+      says: [
+        "Merging commit beef01234567 of main into the branch of task 5 conflicts in 1 file:",
+        "cart/<b>total</b>.go",
+        "The merge is left in the card's worktree for coder, and the card goes down its pack again from there, where the cards run: in this app while it is open, or with alamino card run.",
+      ],
+    },
+    {
+      what: "nothing to merge",
+      done: anUpdate({ upToDate: true }),
+      says: ["The branch of task 5 has commit beef01234567 of main already: nothing was merged."],
+    },
+    {
+      what: "a pull request brought up to date after an earlier update",
+      done: anUpdate({ upToDate: true, broughtUpToDate: true }),
+      says: [
+        "The branch of task 5 had commit beef01234567 of main already, from an earlier update whose pull request was not brought up to date, so nothing was merged, and pull request #12 shows the branch now.",
+      ],
+    },
+  ])("says what it did for $what", async ({ done, says }) => {
+    let pr = aReturnablePullRequest();
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), updateFromBase: () => Promise.resolve(done) });
+
+    await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "ended" }));
+      await Promise.resolve();
+    });
+
+    const said = await screen.findByRole("status", { name: "What the update did" });
+    for (const words of says) {
+      expect(said.textContent).toContain(words);
+    }
+    expect(said.querySelector("b")).toBeNull();
+  });
+
+  it("says why an update did not end well, as text, until it is dismissed", async () => {
+    let pr = aReturnablePullRequest();
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), updateFromBase: () => never<Update>() });
+
+    await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      stand.openStep(
+        updateStep({ kind: "started", commit: "facade0123456789", log: "/home/me/.alamino/logs/final.log" }),
+      );
+      stand.openStep(
+        updateStep({
+          kind: "ended",
+          error:
+            "updating task 5 from its base was stopped once the default branch was merged as facade012345, and the pull request was not brought up to date",
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    const failed = await screen.findByRole("group", { name: "The update that did not end well" });
+    expect(within(failed).getByRole("status").textContent).toBe(
+      "Updating task 5 from its base was stopped once the default branch was merged as facade012345, and the pull request was not brought up to date.",
+    );
+    expect(failed.textContent).toContain("/home/me/.alamino/logs/final.log");
+    // The pull request is opened all along, and reading it again keeps what the update said.
+    fireEvent.click(screen.getByRole("button", { name: "Read GitHub again" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("group", { name: "The update that did not end well" })).toBe(failed);
+
+    fireEvent.click(within(failed).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("group", { name: "The update that did not end well" })).toBeNull();
+  });
+
+  it("stops the update this window started, with Stop the update", async () => {
+    let pr = aReturnablePullRequest();
+    const stopOpening = vi.fn(() => Promise.resolve({ ...aReturnablePullRequest(), github: null }));
+    const stand = show({
+      showPullRequest: () => Promise.resolve(pr),
+      updateFromBase: () => never<Update>(),
+      stopOpening,
+    });
+
+    const controls = await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    const stop = await within(controls).findByRole("button", { name: "Stop the update" });
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      fireEvent.click(stop);
+      await Promise.resolve();
+    });
+
+    expect(stopOpening).toHaveBeenCalledWith(5);
+    expect(await within(controls).findByRole("button", { name: "Stop opening" })).toBeTruthy();
+  });
+
+  it("says why the Go side refused it", async () => {
+    const refusal = "task 5: The worktree of the card holds a change to cart/total.go that no role committed.";
+    const updateFromBase = vi.fn(() => Promise.reject(new Error(refusal)));
+    show({ showPullRequest: () => Promise.resolve(aReturnablePullRequest()), updateFromBase });
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+    await act(async () => {
+      fireEvent.click(within(controls).getByRole("button", { name: "Update from base" }));
+      await Promise.resolve();
+    });
+
+    expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+    expect(screen.queryByRole("group", { name: "The update that runs now" })).toBeNull();
+  });
+
+  it("says what an update did when its answer comes before its first step, after an earlier update ended", async () => {
+    let pr = aReturnablePullRequest();
+    const answers = [anUpdate({ made: "facade0123456789" }), anUpdate({ upToDate: true })];
+    const updateFromBase = vi.fn(() => Promise.resolve(answers[updateFromBase.mock.calls.length - 1] ?? anUpdate()));
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), updateFromBase });
+
+    // The first update ends, and what it did stays.
+    const controls = await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "ended" }));
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole("status", { name: "What the update did" })).textContent).toContain(
+      "as facade012345",
+    );
+
+    // The second has nothing to merge, and its answer comes before its steps.
+    await act(async () => {
+      fireEvent.click(within(controls).getByRole("button", { name: "Update from base" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(updateFromBase).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "begun" }));
+      stand.openStep(updateStep({ kind: "ended" }));
+      await Promise.resolve();
+    });
+
+    const said = await screen.findByRole("status", { name: "What the update did" });
+    expect(said.textContent).toBe(
+      "The branch of task 5 has commit beef01234567 of main already: nothing was merged.Dismiss",
+    );
+  });
+});
+
+describe("Send back and Update from base disabled", () => {
+  it("send nothing when pressed, and say why each is disabled", async () => {
+    const merging =
+      "A merge is in progress in the worktree of the card: it goes back to its pack to be resolved and committed first.";
+    const sendBack = vi.fn(() => never<SentBack>());
+    const updateFromBase = vi.fn(() => never<Update>());
+    show({
+      showPullRequest: () =>
+        Promise.resolve(
+          aReturnablePullRequest({
+            controls: [
+              openControl(false, "x"),
+              approveControl(true),
+              sendBackControl(false, hasIt),
+              updateControl(false, merging),
+              stopControl(false),
+            ],
+          }),
+        ),
+      sendBack,
+      updateFromBase,
+    });
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+    for (const name of ["Send back", "Update from base"]) {
+      const button = within(controls).getByRole("button", { name });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button);
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(hasIt).className).toBe("controls-reason");
+    expect(screen.getByText(merging).className).toBe("controls-reason");
+    expect(sendBack).not.toHaveBeenCalled();
+    expect(updateFromBase).not.toHaveBeenCalled();
+    expect(screen.queryByRole("form", { name: "Send task 5 back to its pack" })).toBeNull();
   });
 });
 
@@ -418,6 +899,7 @@ describe("Open", () => {
 
     const step = (told: Partial<OpenStep>): OpenStep => ({
       task: 4,
+      fromBase: false,
       kind: "started",
       commit: "",
       log: "",
@@ -430,6 +912,7 @@ describe("Open", () => {
     });
     pr = anUnopenedPullRequest({
       opening: true,
+      fromBase: false,
       controls: [
         openControl(false, "The pull request of this card is being opened."),
         approveControl(false, "This card has no pull request."),
@@ -484,6 +967,7 @@ describe("Open", () => {
     const stand = show({ showPullRequest: () => Promise.resolve(pr), openPullRequest }, 4);
     const step = (told: Partial<OpenStep>): OpenStep => ({
       task: 4,
+      fromBase: false,
       kind: "begun",
       commit: "",
       log: "",
@@ -496,6 +980,7 @@ describe("Open", () => {
     });
     const opening = anUnopenedPullRequest({
       opening: true,
+      fromBase: false,
       controls: [
         openControl(false, "The pull request of this card is being opened."),
         approveControl(false, "This card has no pull request."),
@@ -569,6 +1054,7 @@ describe("Open", () => {
     const stand = show({ showPullRequest: () => Promise.resolve(pr), openPullRequest: () => never<PullRequest>() }, 4);
     const step = (told: Partial<OpenStep>): OpenStep => ({
       task: 4,
+      fromBase: false,
       kind: "begun",
       commit: "",
       log: "",
@@ -600,9 +1086,85 @@ describe("Open", () => {
     expect(screen.getByTestId("runs").textContent).toBe("");
   });
 
+  it("brings an opened pull request up to date, reading it as the opening begins and ends, and keeps why it failed", async () => {
+    const outdated = aReturnablePullRequest({
+      controls: [
+        { action: "open-pr", label: "Update the pull request", enabled: true, reason: "" },
+        approveControl(false, "The card's branch is at feed01234567, which the pull request does not show yet."),
+        sendBackControl(true),
+        updateControl(true),
+        stopControl(false),
+      ],
+    });
+    let pr = outdated;
+    const showPullRequest = vi.fn(() => Promise.resolve(pr));
+    const openPullRequest = vi.fn(() => never<PullRequest>());
+    const stand = show({ showPullRequest, openPullRequest });
+    const step = (told: Partial<OpenStep>): OpenStep => ({
+      task: 5,
+      fromBase: false,
+      kind: "begun",
+      commit: "",
+      log: "",
+      index: 0,
+      command: null,
+      tool: null,
+      branch: "",
+      error: "",
+      ...told,
+    });
+
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+    fireEvent.click(within(controls).getByRole("button", { name: "Update the pull request" }));
+    expect(openPullRequest).toHaveBeenCalledWith(5);
+    pr = aReturnablePullRequest({
+      opening: true,
+      controls: [
+        openControl(false, "The pull request of this card is being brought up to date."),
+        approveControl(false, "The pull request of this card is being brought up to date."),
+        sendBackControl(false, "The pull request of this card is being brought up to date."),
+        updateControl(false, "The pull request of this card is being brought up to date."),
+        stopControl(true),
+      ],
+    });
+    await act(async () => {
+      stand.openStep(step({ kind: "begun" }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("Bringing up to date now")).toBeTruthy();
+    expect(showPullRequest).toHaveBeenCalledTimes(2);
+    const running = screen.getByRole("group", { name: "The opening that runs now" });
+    expect(running.textContent).toContain("Getting ready to bring the pull request up to date…");
+    await act(async () => {
+      stand.openStep(step({ kind: "pushing", branch: "alamino/5-show-the-total" }));
+      await Promise.resolve();
+    });
+    expect(running.textContent).toContain(
+      "Pushing the branch alamino/5-show-the-total and writing pull request #12 on GitHub again…",
+    );
+
+    pr = outdated;
+    await act(async () => {
+      stand.openStep(step({ kind: "ended", error: "pull request #12 was pushed, and writing its title failed" }));
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(showPullRequest).toHaveBeenCalledTimes(3);
+    });
+    const failed = await screen.findByRole("group", {
+      name: "The bringing of the pull request up to date that did not end well",
+    });
+    expect(within(failed).getByRole("status").textContent).toBe(
+      "Pull request #12 was pushed, and writing its title failed.",
+    );
+    fireEvent.click(within(failed).getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByTestId("runs").textContent).toBe("");
+  });
+
   it("stops the opening this window started, with Stop opening", async () => {
     const opening = anUnopenedPullRequest({
       opening: true,
+      fromBase: false,
       controls: [
         openControl(false, "The pull request of this card is being opened."),
         approveControl(false, "x"),
@@ -673,6 +1235,7 @@ describe("Approve", () => {
         label: "Merged",
         awaitsApproval: false,
         opening: false,
+        fromBase: false,
         controls: [openControl(false, "x"), approveControl(false, "This pull request is merged."), stopControl(false)],
       },
     });

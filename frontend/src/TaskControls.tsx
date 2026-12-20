@@ -7,7 +7,9 @@ import { useCore } from "./CoreContext";
  * The calls of the controls of a task and of the steps of its card. Start
  * and Answer ask for words first, so they open their form, in the panel of
  * the task when onAsk is not given; Approve shows the pull request, where it
- * is confirmed. The others are sent as they are pressed.
+ * is confirmed, Send back shows it with the form of the comment, and Update
+ * from base shows it and runs there, where how it goes is shown. The others
+ * are sent as they are pressed.
  */
 export function useTaskCalls(
   task: number,
@@ -40,6 +42,14 @@ export function useTaskCalls(
   if (acts !== null) {
     calls.approve = () => {
       acts.pullRequest(task);
+      return Promise.resolve();
+    };
+    calls["send-back"] = () => {
+      acts.pullRequest(task, "send-back");
+      return Promise.resolve();
+    };
+    calls["update-from-base"] = () => {
+      acts.pullRequest(task, "update-from-base");
       return Promise.resolve();
     };
   }

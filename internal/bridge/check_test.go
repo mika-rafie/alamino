@@ -49,6 +49,14 @@ func waits() string {
 func confirmedShop(t *testing.T, install, test, lint string) *gittest.Repo {
 	t.Helper()
 	origin := shopWithSecrets(t)
+	confirmRecipe(t, install, test, lint)
+	return origin
+}
+
+// confirmRecipe gives the shop a recipe of the commands given and confirms
+// it, with the command.
+func confirmRecipe(t *testing.T, install, test, lint string) {
+	t.Helper()
 	written, err := json.Marshal(map[string]any{"recipe": map[string]any{
 		"version": 1,
 		"folders": []map[string]any{{"path": ".", "install": []string{install}, "test": []string{test}, "lint": []string{lint}}},
@@ -67,7 +75,6 @@ func confirmedShop(t *testing.T, install, test, lint string) *gittest.Repo {
 		t.Fatal(err)
 	}
 	command(t, "recipe", "confirm", "--project", "shop", shown.Fingerprint)
-	return origin
 }
 
 // steps keeps the steps of a check the page is told, as they come.
