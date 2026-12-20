@@ -538,51 +538,51 @@ class InlineParser {
    * Pairs the runs of delimiters above one of them into emphasis, strong
    * emphasis and struck text, by the algorithm of the CommonMark
    * specification. floors keeps the search for an opener from going over
-   * the same runs for each closer.
+   * the same runs for each closing run.
    */
   private pair(bottom: Delimiter | null): void {
     const floors = new Map<string, number>();
     // The first run above bottom, or none when nothing was put above it, as
     // in the text of a link with no delimiter in it. The walk stops at
     // bottom, so the runs below it are neither paired here nor gone over.
-    let closer: Delimiter | null = null;
+    let closing: Delimiter | null = null;
     for (let above = this.delimiters; above !== null && above !== bottom; above = above.previous) {
-      closer = above;
+      closing = above;
     }
-    while (closer !== null) {
-      if (!closer.canClose) {
-        closer = closer.next;
+    while (closing !== null) {
+      if (!closing.canClose) {
+        closing = closing.next;
         continue;
       }
-      const tilde = closer.char === "~";
+      const tilde = closing.char === "~";
       const bucket = tilde
-        ? `~${String(closer.original)}`
-        : `${closer.char}${closer.canOpen ? "o" : "c"}${String(closer.original % 3)}`;
+        ? `~${String(closing.original)}`
+        : `${closing.char}${closing.canOpen ? "o" : "c"}${String(closing.original % 3)}`;
       const floor = floors.get(bucket) ?? -1;
-      let opener = closer.previous;
+      let opener = closing.previous;
       let found = false;
       while (opener !== null && opener !== bottom && opener.at >= floor) {
-        if (opener.char === closer.char && opener.canOpen && pairs(opener, closer)) {
+        if (opener.char === closing.char && opener.canOpen && pairs(opener, closing)) {
           found = true;
           break;
         }
         opener = opener.previous;
       }
-      if (found && opener !== null && this.wrap(opener, closer)) {
-        if (closer.count === 0) {
-          const next: Delimiter | null = closer.next;
-          this.remove(closer);
-          closer = next;
+      if (found && opener !== null && this.wrap(opener, closing)) {
+        if (closing.count === 0) {
+          const next: Delimiter | null = closing.next;
+          this.remove(closing);
+          closing = next;
         }
         continue;
       }
-      // No opener for this closer, so none for a later one of its kind before it.
-      floors.set(bucket, closer.at);
-      const next: Delimiter | null = closer.next;
-      if (!closer.canOpen) {
-        this.remove(closer);
+      // No opener for this closing, so none for a later one of its kind before it.
+      floors.set(bucket, closing.at);
+      const next: Delimiter | null = closing.next;
+      if (!closing.canOpen) {
+        this.remove(closing);
       }
-      closer = next;
+      closing = next;
     }
     while (this.delimiters !== null && this.delimiters !== bottom) {
       this.remove(this.delimiters);
@@ -594,40 +594,40 @@ class InlineParser {
    * delimiters used off both. It does nothing, and says so, when the new
    * part would nest too deep.
    */
-  private wrap(opener: Delimiter, closer: Delimiter): boolean {
+  private wrap(opener: Delimiter, closing: Delimiter): boolean {
     let depth = 0;
-    for (let piece = opener.piece.next; piece !== null && piece !== closer.piece; piece = piece.next) {
+    for (let piece = opener.piece.next; piece !== null && piece !== closing.piece; piece = piece.next) {
       depth = Math.max(depth, piece.depth);
     }
     if (depth >= maxInlineNesting) {
       return false;
     }
 
-    const tilde = closer.char === "~";
-    const used = tilde ? closer.count : closer.count >= 2 && opener.count >= 2 ? 2 : 1;
+    const tilde = closing.char === "~";
+    const used = tilde ? closing.count : closing.count >= 2 && opener.count >= 2 ? 2 : 1;
     opener.count -= used;
-    closer.count -= used;
+    closing.count -= used;
     opener.piece.text = opener.piece.text.slice(0, opener.count);
-    closer.piece.text = closer.piece.text.slice(0, closer.count);
+    closing.piece.text = closing.piece.text.slice(0, closing.count);
 
     const wrapper = new Piece(tilde ? "struck" : used === 1 ? "emphasis" : "strong");
     wrapper.depth = depth + 1;
     let piece = opener.piece.next;
-    while (piece !== null && piece !== closer.piece) {
+    while (piece !== null && piece !== closing.piece) {
       const next: Piece | null = piece.next;
       wrapper.append(piece);
       piece = next;
     }
     opener.piece.insertAfter(wrapper);
 
-    opener.next = closer;
-    closer.previous = opener;
+    opener.next = closing;
+    closing.previous = opener;
     if (opener.count === 0) {
       opener.piece.unlink();
       this.remove(opener);
     }
-    if (closer.count === 0) {
-      closer.piece.unlink();
+    if (closing.count === 0) {
+      closing.piece.unlink();
     }
     return true;
   }
@@ -939,12 +939,12 @@ function withoutLinks(parent: Piece): void {
 }
 
 /** Whether a closing run may pair with an opening one of its own character. */
-function pairs(opener: Delimiter, closer: Delimiter): boolean {
-  if (closer.char === "~") {
-    return opener.count === closer.count;
+function pairs(opener: Delimiter, closing: Delimiter): boolean {
+  if (closing.char === "~") {
+    return opener.count === closing.count;
   }
   const oddMatch =
-    (closer.canOpen || opener.canClose) && closer.original % 3 !== 0 && (opener.original + closer.original) % 3 === 0;
+    (closing.canOpen || opener.canClose) && closing.original % 3 !== 0 && (opener.original + closing.original) % 3 === 0;
   return !oddMatch;
 }
 
