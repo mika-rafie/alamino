@@ -736,6 +736,9 @@ func TestATurnPastItsWallTimeFailsAndIsRetried(t *testing.T) {
 
 	f.scenario(`actions:
 ` + handsOff("maker", "checker", "feature.txt") + handsOff("checker", "maker", "feature.txt"))
+	// The turns of the retried card do their work, which on a slow machine
+	// takes more than the short wall time the turn that hung was given.
+	f.opts.MaxWallTime = 0
 	if _, err := f.c.RetryTask(ctx, task.ID); err != nil {
 		t.Fatalf("RetryTask: %v", err)
 	}
