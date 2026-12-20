@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 )
 
@@ -89,6 +90,19 @@ You cannot
 	origin.Commit("docs: another change on main")
 	if updated := ok(t, "pr", "update", "1"); !strings.Contains(updated, "\nPushing the branch alamino/1-keep-the-total and writing pull request #1 on GitHub again.\n") {
 		t.Errorf("a clean update prints\n%s", updated)
+	}
+
+	// A merge whose pull request gh did not write again is shown by the
+	// next update, which merges nothing.
+	origin.Write("docs/later.md", "# Later, once more\n")
+	origin.Commit("docs: one more change on main")
+	fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr edit": "HTTP 502"} })
+	if code, _, stderr := run(t, "pr", "update", "1"); code == 0 || !strings.Contains(stderr, "writing its title and text again failed") {
+		t.Fatalf("an update whose pull request gh did not write ends with %d and prints %q", code, stderr)
+	}
+	fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
+	if updated := prSettled(ok(t, "pr", "update", "1")); !strings.Contains(updated, "\nThe branch of task 1 has commit COMMIT of main already, from an earlier update whose pull request was not brought up to date, so nothing was merged, and pull request #1 shows the branch now.\n") {
+		t.Errorf("an update after one whose pull request was not written prints\n%s", updated)
 	}
 }
 

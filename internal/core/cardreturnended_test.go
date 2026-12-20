@@ -95,3 +95,33 @@ func TestAnUpdateMakesTheWorktreeOfTheCardWhenItIsGone(t *testing.T) {
 		t.Errorf("the worktree made again is at %s, want the merge %s", got, done.Made)
 	}
 }
+
+// A clean update whose merge was recorded but whose pull request could not
+// be written again, gh pr edit failing, leaves the pull request behind the
+// branch. The update asked again merges nothing, and brings the pull
+// request up to date with the merge it has, and says so.
+func TestAnUpdateAskedAgainBringsUpToDateWhatAFailedOneLeftBehind(t *testing.T) {
+	asPerson(t)
+	en, task, head := approvable(t, checkable(printsEnv()))
+	en.origin.Write("docs/later.md", "# Later\n")
+	merged := en.origin.Commit("a change on main")
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr edit": "HTTP 502"} })
+	if _, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{}); err == nil {
+		t.Fatal("an update whose pull request could not be written again answered no error")
+	}
+	if shown := en.pullRequest(task.ID).Shown; shown != head {
+		t.Fatalf("the failed update recorded the pull request at %s", shown)
+	}
+
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
+	if err != nil {
+		t.Fatalf("UpdateFromBase again: %v", err)
+	}
+	if !done.UpToDate || done.Merged != merged || !done.BroughtUpToDate || done.PullRequest.Shown == head {
+		t.Errorf("the update asked again is %+v, want nothing merged and the pull request brought up to date", done)
+	}
+	if approve, _ := en.show(task.ID).Status.Control(status.Approve); !approve.Enabled {
+		t.Errorf("after the update asked again Approve is %+v", approve)
+	}
+}

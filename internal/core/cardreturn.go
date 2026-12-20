@@ -23,6 +23,10 @@ type Update struct {
 	// merged.
 	Merged   string `json:"merged"`
 	UpToDate bool   `json:"upToDate"`
+	// BroughtUpToDate says the branch had the default branch already, from
+	// an earlier update that merged it, and the pull request, which did not
+	// show that merge, was brought up to date with it.
+	BroughtUpToDate bool `json:"broughtUpToDate"`
 	// Made is the merge commit of a clean merge, which the pull request
 	// shows once it was tested, measured and pushed.
 	Made string `json:"made"`
@@ -151,8 +155,18 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 		return Update{}, err
 	}
 	done.Merged, done.Conflicts = merged, []string{}
-	if done.UpToDate, err = repo.IsAncestor(ctx, merged, head); err != nil || done.UpToDate {
-		return done, err
+	if done.UpToDate, err = repo.IsAncestor(ctx, merged, head); err != nil {
+		return Update{}, err
+	}
+	if done.UpToDate {
+		// An earlier update merged it and stopped before the pull request
+		// showed the merge, at its push or at gh: nothing is merged again,
+		// and the pull request is brought up to date with the merge.
+		if e.pr.ShownCommit == head {
+			return done, nil
+		}
+		done.BroughtUpToDate = true
+		return done, c.upToDate(ctx, e, progress, fmt.Sprintf("the branch had the default branch at %s already", short(merged)))
 	}
 	engine, err := c.Handoffs()
 	if err != nil {
@@ -217,17 +231,29 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	if err := repo.FastForward(ctx, dir, done.Made); err != nil {
 		return Update{}, err
 	}
-	if e, err = c.cardEnd(ctx, taskID); err != nil {
+	if err := c.upToDate(ctx, e, progress, "the default branch was merged as "+short(done.Made)); err != nil {
 		return Update{}, err
+	}
+	return done, nil
+}
+
+// upToDate brings the pull request of an updated card up to date with the
+// head of its branch, read again, as the status enables Open once the
+// update is no longer counted (bringUpToDate). what says what the update
+// did, for an error.
+func (c *Core) upToDate(ctx context.Context, e cardEnd, progress OpenProgress, what string) error {
+	e, err := c.cardEnd(ctx, e.task.ID)
+	if err != nil {
+		return err
 	}
 	e.facts.Updating = false
 	if err := e.allows(status.OpenPullRequest); err != nil {
-		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
+		return fmt.Errorf("%s, and the pull request was not brought up to date: %w", what, err)
 	}
 	if err := c.bringUpToDate(ctx, e, progress); err != nil {
-		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
+		return fmt.Errorf("%s, and the pull request was not brought up to date: %w", what, err)
 	}
-	return done, nil
+	return nil
 }
 
 // sameComments counts the comments of a text on a pull request that the

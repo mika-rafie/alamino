@@ -262,6 +262,8 @@ func newPRUpdate() *cobra.Command {
 					fmt.Fprintf(out, "%s\n\n", printable(done.Undid))
 				}
 				switch {
+				case done.BroughtUpToDate:
+					fmt.Fprintf(out, "\nThe branch of task %d has commit %s of %s already, from an earlier update whose pull request was not brought up to date, so nothing was merged, and pull request #%d shows the branch now.\n\n", pr.Task, printable(short(done.Merged)), printable(pr.Base), pr.Number)
 				case done.UpToDate:
 					fmt.Fprintf(out, "The branch of task %d has commit %s of %s already: nothing was merged.\n\n", pr.Task, printable(short(done.Merged)), printable(pr.Base))
 				case len(done.Conflicts) > 0:
