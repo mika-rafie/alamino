@@ -619,7 +619,9 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 			before = &s
 		}
 	}
-	after, err := measured(head, facts.Ready(), "final")
+	after, err := c.finalRun(run, card, head, facts.Ready(), e.recipe.Recipe, func() (Sample, error) {
+		return measured(head, facts.Ready(), "final")
+	})
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -651,6 +653,49 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
 	}
 	return c.PullRequest(ctx, taskID)
+}
+
+// finalRun is the measurement of the final commit of a card: the one an
+// earlier try took, when a push or the opening on GitHub failed after it,
+// and measure otherwise. An earlier one is taken only when it was of the
+// same commit for the card, by the same tools or as surely without them,
+// ran the recipe as it is now, and every command of it passed, so that a
+// run that failed, which can be a flaky test, is run again.
+func (c *Core) finalRun(ctx context.Context, card db.Card, head string, tools bool, r recipe.Recipe, measure func() (Sample, error)) (Sample, error) {
+	digest := ""
+	if tools {
+		digest = c.tools().Digest()
+	}
+	kept, ok, err := c.db.SampleOfCard(ctx, card.ID, head, digest)
+	if err != nil {
+		return Sample{}, err
+	}
+	if s := sampleOf(kept); ok && commandsFailed(s) == 0 && ranAsRecipe(s.Detail.Commands, r) {
+		return s, nil
+	}
+	return measure()
+}
+
+// ranAsRecipe says commands are those a run of a recipe runs, in the order
+// setup.Run runs them: the installs of every folder, then the tests and the
+// lints of each folder.
+func ranAsRecipe(commands []setup.Command, r recipe.Recipe) bool {
+	var want []setup.Command
+	for _, folder := range r.Folders {
+		for _, command := range folder.Install {
+			want = append(want, setup.Command{Folder: folder.Path, Step: lang.StepInstall, Command: command})
+		}
+	}
+	for _, folder := range r.Folders {
+		for _, step := range []lang.Step{lang.StepTest, lang.StepLint} {
+			for _, command := range folder.Commands(step) {
+				want = append(want, setup.Command{Folder: folder.Path, Step: step, Command: command})
+			}
+		}
+	}
+	return slices.EqualFunc(commands, want, func(a, b setup.Command) bool {
+		return a.Folder == b.Folder && a.Step == b.Step && a.Command == b.Command
+	})
 }
 
 // createPR opens a pull request on GitHub, or takes the one that is open

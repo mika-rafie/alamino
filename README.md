@@ -658,6 +658,7 @@ With the tools not set up, the recipe still runs and the scores are said to be n
 When the commit the card started from cannot be measured, an install broken there say, it is said to be not measured and the pull request still opens.
 It writes the title in the project's convention and the text from what was recorded of the card: the task, what changed and who changed it, the risks, the testing, and what each role did.
 Then it pushes the card's branch from alamino's clone to GitHub and opens the pull request into the default branch.
+When the push or the opening failed, running it again keeps the run of the final commit the first try took, as long as the recipe is the same and every command of it passed.
 A branch with a commit that adds a file the recipe copies from your checkout is not pushed, and the command names the file.
 
 `alamino pr show` asks GitHub how the pull request stands: its title, its head, whether it can be merged and the checks on its head, and once it is merged, the workflow runs of the merge commit.

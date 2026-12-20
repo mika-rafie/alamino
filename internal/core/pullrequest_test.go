@@ -17,6 +17,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/qualitytools/toolstest"
 	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/scm"
+	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
@@ -960,5 +961,54 @@ func TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore(t *testing.T
 	}
 	if got := sampleOf(kept).Detail.Mutated; !slices.Equal(got, []string{"api/app/main.py"}) {
 		t.Errorf("the base was mutated on %q, want the file the card changes", got)
+	}
+}
+
+func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	head := en.fullyRun(card, nil)
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr create": "HTTP 502: Bad Gateway"} })
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{}); err == nil {
+		t.Fatal("a failure of gh opened a pull request")
+	}
+	first, ok, err := en.c.db.SampleOfCard(ctx, card.ID, head, "")
+	if err != nil || !ok {
+		t.Fatalf("the run of the first try was not kept: %v", err)
+	}
+
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
+	ran := 0
+	opened, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Ran: func(setup.Command) { ran++ }})
+	if err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	if ran != 0 || opened.TestRun == nil || opened.TestRun.ID != first.ID {
+		t.Errorf("the retry ran %d commands and kept the run %+v, want the run of the first try, %d", ran, opened.TestRun, first.ID)
+	}
+
+	// A change of the recipe since is run anew.
+	other, card2 := en.started("Count the items", "two-pack")
+	head2 := en.fullyRun(card2, nil)
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr create": "HTTP 502: Bad Gateway"} })
+	if _, err := en.c.OpenPullRequest(ctx, other.ID, MeasureOptions{}); err == nil {
+		t.Fatal("a failure of gh opened a pull request")
+	}
+	r := checkable(printsEnv())
+	r.Folders[0].Test = append(r.Folders[0].Test, hasFile("made.txt"))
+	set, err := en.c.SetRecipe(ctx, "shop", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	en.fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
+	ran = 0
+	if _, err := en.c.OpenPullRequest(ctx, other.ID, MeasureOptions{Ran: func(setup.Command) { ran++ }}); err != nil {
+		t.Fatalf("the retry with the recipe changed: %v", err)
+	}
+	if ran != 4 {
+		t.Errorf("with the recipe changed the retry ran %d commands of %s, want the 4 of the new recipe", ran, head2)
 	}
 }
