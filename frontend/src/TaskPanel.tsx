@@ -5,6 +5,7 @@ import { Moment } from "./Moment";
 import { Panel } from "./Panel";
 import { useRead } from "./read";
 import { PanelFailed, PanelLoading, ReadFailed } from "./States";
+import { StepList, Waits } from "./Steps";
 import { TaskControls } from "./TaskControls";
 
 interface TaskPanelProps {
@@ -16,8 +17,9 @@ interface TaskPanelProps {
 
 /**
  * One task, beside the screen it was opened from: what was typed, where it
- * stands, and every control with its reason. It is what alamino task show
- * prints, and it is read again whenever the data changes.
+ * stands, and every control with its reason, and for a started task what of
+ * it waits on the person and the line of steps of its card. It is what
+ * alamino task show prints, and it is read again whenever the data changes.
  */
 export function TaskPanel({ id, onClose, onOpenItem }: TaskPanelProps) {
   const read = useCallback((core: Core) => core.task(id), [id]);
@@ -57,6 +59,8 @@ interface TaskDetailsProps {
 }
 
 function TaskDetails({ task, titleId, error, again, onOpenItem }: TaskDetailsProps) {
+  const stepsId = useId();
+
   return (
     <div className="panel-content">
       {error !== null && (
@@ -110,6 +114,15 @@ function TaskDetails({ task, titleId, error, again, onOpenItem }: TaskDetailsPro
           </div>
         )}
       </dl>
+      <Waits waits={task.status.waits} />
+      {task.status.steps.length > 0 && (
+        <section className="panel-section" aria-labelledby={stepsId}>
+          <h3 id={stepsId} className="panel-section-title">
+            Steps
+          </h3>
+          <StepList steps={task.status.steps} titleId={stepsId} />
+        </section>
+      )}
       {task.body === "" ? (
         <p className="panel-body panel-body-empty">Nothing more was written about this task.</p>
       ) : (
