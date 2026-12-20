@@ -59,7 +59,7 @@ The person approves it, the app merges the commit it showed and tested, and the 
   Regression: `TestACleanupCutShortIsFinishedByTheNextShow`.
 - `endCard` removes the card's worktree under the home, keeps the branch's last commit under the tag `archive/<branch>` and deletes the branch in the clone, touching only the paths and refs recorded with the card.
   It can run twice and after a crash, and refuses while a role of the card runs.
-  It is the one cleanup for a card that ended in any way, so a dropped or closed card and a sweep call it too.
+  Only a merge calls it for now (`finishMerge`, from `ApprovePullRequest` and `ShowPullRequest`): no cleanup of a dropped card or sweep exists yet, which is why Done and Drop wait while the pull request is open.
 - `cardRunning` and `roleRuns` are the two inputs the role runner fills: whether a role of the card runs now, and the agent, tokens and wall time of each role's runs.
   Until then a card never runs again and the text says each of those is not recorded.
 - The board is read on every change, so what it shows of a pull request comes from the records alone: the state, the number, a copied file that keeps the branch from being pushed (`NotOpened`), and the reasons Approve is disabled that the app recorded (a role has the card again, its own test run did not pass).

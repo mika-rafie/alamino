@@ -922,7 +922,8 @@ func (c *Core) finishMerge(ctx context.Context, e cardEnd) error {
 //
 // It touches only the worktree and the branch recorded with the card. It
 // can be run again, after a crash too: what is gone already is left gone. It
-// is refused while a role of the card runs.
+// is refused while a role of the card runs. Only a merge calls it for now
+// (finishMerge).
 func (c *Core) endCard(ctx context.Context, projectID int64, card db.Card) error {
 	if c.cardRunning(card) {
 		return fmt.Errorf("a role of card %d is running, so its worktree and its branch are left", card.ID)
