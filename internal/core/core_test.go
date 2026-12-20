@@ -45,10 +45,14 @@ func newCore(t *testing.T) (*Core, *paths.Paths) {
 }
 
 // shop is a repository in two parts, a Python service and a React interface,
-// whose history uses the project's own areas as title prefixes.
+// whose history uses the project's own areas as title prefixes. It is made
+// once for the tests and copied for each.
 func shop(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := gittest.NewRepo(t)
+	return gittest.Template(t, "shop", makeShop)
+}
+
+func makeShop(repo *gittest.Repo) {
 	repo.Write("README.md", "# shop\n")
 	repo.Commit("all: start the shop")
 	repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\"]\n")
@@ -63,7 +67,6 @@ func shop(t *testing.T) *gittest.Repo {
 	repo.Commit("web: draw the cart")
 	repo.Write(".github/workflows/tests.yml", "name: Tests\non: [push]\njobs: {}\n")
 	repo.Commit("all: run the tests on every push")
-	return repo
 }
 
 // snapshot describes every file and folder under a folder: its kind, size and

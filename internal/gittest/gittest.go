@@ -2,9 +2,10 @@
 // reading or changing the git configuration of the person running it.
 //
 // A package whose tests run git calls Main from its TestMain. A test then
-// makes repositories with NewRepo, and stands one in for a repository on
-// GitHub with GitHub.Host, so the code under test fetches a github.com
-// address and reaches a folder on this machine.
+// makes repositories with NewRepo, or copies one made once for the whole
+// package with Template, and stands one in for a repository on GitHub with
+// GitHub.Host, so the code under test fetches a github.com address and
+// reaches a folder on this machine.
 //
 // The helpers start as few git processes as they can. On Windows a process
 // takes many times longer to start than on Linux, and the tests of a package
@@ -14,10 +15,13 @@ package gittest
 
 import (
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -37,6 +41,12 @@ func With(run func() int) int {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
+	// The resolved path, for the same reason as in NewRepo.
+	if templates, err = filepath.EvalSymlinks(dir); err != nil {
+		panic(err)
+	}
+	templates = filepath.Join(templates, "templates")
+	defer func() { templates, made = "", map[string]string{} }()
 	// A file that does not exist: the person's commit.gpgsign and
 	// url.insteadOf rules are not read. HOME alone would not do it, because
 	// git also reads $XDG_CONFIG_HOME/git/config.
@@ -128,6 +138,106 @@ func tempDir(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+var (
+	// templates is the folder of the repositories Template makes, which With
+	// gives the test process.
+	templates string
+	// made holds the folder of each repository Template made, by its name.
+	made        = map[string]string{}
+	templatesMu sync.Mutex
+)
+
+// Template gives the test its own copy of a repository that build makes out
+// of an empty one. Build runs once in the test process for each name, in the
+// first test that asks, and every test gets a copy of what it made, which
+// costs one git process where making it costs two for each commit. A
+// repository many tests start from is made this way once, and not once for
+// each test.
+//
+// Build must make the same repository whichever test asks first: it writes
+// and commits files and reads nothing of the test. The copies hold the same
+// commits, so two tests see the same commit IDs. In a package whose TestMain
+// does not call With, each test makes its own.
+func Template(t testing.TB, name string, build func(*Repo)) *Repo {
+	t.Helper()
+	if templates == "" {
+		r := NewRepo(t)
+		build(r)
+		return r
+	}
+	templatesMu.Lock()
+	defer templatesMu.Unlock()
+	source, ok := made[name]
+	if !ok {
+		if err := os.MkdirAll(templates, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := os.MkdirTemp(templates, "template-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A build that fails ends the test, and leaves nothing in made, so
+		// the next test that asks builds it again and fails with its own
+		// message.
+		build(initRepo(t, dir))
+		made[name], source = dir, dir
+	}
+	r := &Repo{t: t, Dir: tempDir(t)}
+	if err := copyTree(source, r.Dir); err != nil {
+		t.Fatalf("gittest: copy the template %s: %v", name, err)
+	}
+	// The index holds the times and the place on disk of each file, which
+	// are not those of the copies, so a git command that does not look into
+	// the files, such as git diff-index, would find every file changed. The
+	// index is written again here, as a commit leaves it.
+	r.Git("update-index", "-q", "--refresh")
+	return r
+}
+
+// copyTree copies the files and folders under from to the folder to, with
+// their permissions.
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode().IsRegular():
+			return copyFile(path, target, info.Mode().Perm())
+		default:
+			return fmt.Errorf("%s is neither a file nor a folder", path)
+		}
+	})
+}
+
+func copyFile(from, to string, mode fs.FileMode) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // Git runs git in the repository and returns what it printed, trimmed. A

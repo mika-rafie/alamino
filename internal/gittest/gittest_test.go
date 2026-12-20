@@ -1,10 +1,12 @@
 package gittest
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -41,6 +43,55 @@ func TestCommitAsksGitWhenTheRefsArePacked(t *testing.T) {
 	}
 	if got, want := r.head(), r.Git("rev-parse", "HEAD"); got != want {
 		t.Errorf("head is %q, want %q", got, want)
+	}
+}
+
+// runs counts the runs of a test in the process.
+var runs atomic.Int64
+
+func TestEachTestGetsACopyOfATemplateThatIsMadeOnce(t *testing.T) {
+	builds := 0
+	build := func(r *Repo) {
+		builds++
+		r.Write("README.md", "# a\n")
+		r.Commit("start")
+		r.Write("src/main.go", "package main\n")
+		r.Commit("add the program")
+	}
+	// A name of this run's own, since a template outlives the test, and
+	// go test -count runs the test again in the same process.
+	name := fmt.Sprintf("%s %d", t.Name(), runs.Add(1))
+	first := Template(t, name, build)
+	second := Template(t, name, build)
+	if builds != 1 {
+		t.Errorf("the template was made %d times, want once", builds)
+	}
+	if first.Dir == second.Dir {
+		t.Fatal("two copies share a folder")
+	}
+	if a, b := first.Git("rev-parse", "HEAD"), second.Git("rev-parse", "HEAD"); a != b {
+		t.Errorf("the copies are on %s and %s", a, b)
+	}
+	if log := first.Git("log", "--format=%s"); log != "add the program\nstart" {
+		t.Errorf("the history of a copy is %q", log)
+	}
+	// A copy is a clean working tree, also for a command that does not look
+	// into the files.
+	if status := first.Git("--no-optional-locks", "status", "--porcelain"); status != "" {
+		t.Errorf("a copy is not clean:\n%s", status)
+	}
+	if changed := first.Git("diff-index", "--name-only", "HEAD"); changed != "" {
+		t.Errorf("the index of a copy does not match its files:\n%s", changed)
+	}
+	// What a test does to its copy is not seen by the next.
+	first.Write("README.md", "# changed\n")
+	first.Commit("change")
+	third := Template(t, name, build)
+	if log := third.Git("log", "--format=%s"); log != "add the program\nstart" {
+		t.Errorf("a later copy has the history %q", log)
+	}
+	if text, err := os.ReadFile(filepath.Join(third.Dir, "README.md")); err != nil || string(text) != "# a\n" {
+		t.Errorf("a later copy reads %q, %v", text, err)
 	}
 }
 

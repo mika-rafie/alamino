@@ -51,10 +51,13 @@ func useHome(t *testing.T) string {
 }
 
 // shop is a repository in two parts whose history uses the project's own
-// areas as title prefixes.
+// areas as title prefixes. It is made once for the tests and copied for each.
 func shop(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := gittest.NewRepo(t)
+	return gittest.Template(t, "shop", makeShop)
+}
+
+func makeShop(repo *gittest.Repo) {
 	repo.Write("README.md", "# shop\n")
 	repo.Commit("all: start the shop")
 	repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\", \"sqlalchemy\"]\n")
@@ -69,7 +72,6 @@ func shop(t *testing.T) *gittest.Repo {
 	repo.Commit("web: ask the api")
 	repo.Write(".github/workflows/tests.yml", "name: Tests\non: [push]\njobs: {}\n")
 	repo.Commit("all: run the tests on every push")
-	return repo
 }
 
 // ok runs a command that must succeed and returns what it printed.
