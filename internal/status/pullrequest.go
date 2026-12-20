@@ -10,6 +10,9 @@ const (
 	// Approve merges the pull request at the commit that was shown, as one
 	// squashed commit, and deletes its branch.
 	Approve Action = "approve"
+	// StopOpening stops the opening of the pull request of a card that this
+	// program runs: its measurement, its push and its call to GitHub.
+	StopOpening Action = "stop-open"
 )
 
 // CardEndFacts is what the app has recorded about a card and its pull
@@ -39,6 +42,9 @@ type CardEndFacts struct {
 	// Tools says whether a setup of the quality tools or a measurement runs
 	// now, and where. One runs at a time, and opening measures.
 	Tools ToolsUse
+	// Opening says this program is opening the pull request of the card
+	// now, seen from what runs and never stored.
+	Opening bool
 	// Copied is a file the recipe copies from the person's checkout that a
 	// commit of the card's branch adds or changes, or empty. A copied file
 	// can hold a secret, so such a branch is never pushed.
@@ -85,6 +91,10 @@ type PullRequestStatus struct {
 	// person to approve it. Whether Approve can be pressed now is its
 	// control.
 	AwaitsApproval bool `json:"awaitsApproval"`
+	// Opening says this program is opening the pull request now: it
+	// measures the final commit, pushes the branch or asks GitHub to open
+	// it. Only this program can stop it.
+	Opening bool `json:"opening"`
 	// Controls is every action there is, in the same order every time, each
 	// enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
@@ -115,7 +125,8 @@ func OfPullRequest(f CardEndFacts) PullRequestStatus {
 		s.State, s.Label = PullRequestOpen, "In review"
 		s.AwaitsApproval = true
 	}
-	s.Controls = []Control{openControl(f), approveControl(f)}
+	s.Opening = f.Opening
+	s.Controls = []Control{openControl(f), approveControl(f), stopOpeningControl(f)}
 	return s
 }
 
@@ -127,6 +138,8 @@ func openControl(f CardEndFacts) Control {
 		reason = "This task was not started with a pack, so it has no card."
 	case f.Number != 0:
 		reason = fmt.Sprintf("This card has its pull request already: #%d.", f.Number)
+	case f.Opening:
+		reason = "The pull request of this card is being opened."
 	case f.TaskClosed:
 		reason = "This task is closed."
 	case !f.FullyRun && !f.HandedOff:
@@ -189,6 +202,16 @@ func approveControl(f CardEndFacts) Control {
 		approve.Enabled, approve.Reason = false, reason
 	}
 	return approve
+}
+
+// stopOpeningControl is the control that stops the opening of the pull
+// request of a card, which only the program that opens it can stop.
+func stopOpeningControl(f CardEndFacts) Control {
+	stop := Control{Action: StopOpening, Label: "Stop opening", Enabled: true}
+	if !f.Opening {
+		stop.Enabled, stop.Reason = false, "This program is not opening the pull request of this card."
+	}
+	return stop
 }
 
 // copiedReason is why the branch of a card that adds a copied file is not

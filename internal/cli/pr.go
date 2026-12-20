@@ -53,7 +53,7 @@ func newPROpen() *cobra.Command {
 			}
 			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
 				out := cmd.OutOrStdout()
-				var opts core.MeasureOptions
+				var progress core.OpenProgress
 				if !asJSON {
 					// The folder column is as wide as the longest folder of
 					// the commands, which are printed as they end.
@@ -65,18 +65,21 @@ func newPROpen() *cobra.Command {
 					if r, err := c.Recipe(ctx, shown.Project); err == nil {
 						width = folderWidth(r.Recipe.Folders)
 					}
-					opts.Started = func(commit, log string) {
+					progress.Measure.Started = func(commit, log string) {
 						fmt.Fprintf(out, "Running the recipe on commit %s in a fresh working tree.\n", printable(short(commit)))
 						fmt.Fprintf(out, "What the commands and the tools print goes to %s.\n\n", printable(log))
 					}
-					opts.Ran = func(command setup.Command) {
+					progress.Measure.Ran = func(command setup.Command) {
 						fmt.Fprintf(out, "  %s\n", commandLine(command, width))
 					}
-					opts.Tool = func(run core.ToolRun) {
+					progress.Measure.Tool = func(run core.ToolRun) {
 						fmt.Fprintf(out, "  %s\n", toolLine(run, width))
 					}
+					progress.Pushing = func(branch string) {
+						fmt.Fprintf(out, "\nPushing the branch %s and opening the pull request on GitHub.\n", printable(branch))
+					}
 				}
-				opened, err := c.OpenPullRequest(ctx, id, opts)
+				opened, err := c.OpenPullRequest(ctx, id, progress)
 				if err != nil {
 					return err
 				}
@@ -234,8 +237,13 @@ func printPullRequest(out io.Writer, pr core.PullRequest) error {
 		}
 	}
 	return printControls(out, pr.Status.Controls, func(action status.Action) string {
-		if action == status.Approve {
+		switch action {
+		case status.Approve:
 			return fmt.Sprintf("alamino pr approve %d", pr.Task)
+		case status.StopOpening:
+			// An opening is stopped by the program that runs it, and Ctrl-C
+			// stops the one this command runs.
+			return "Ctrl-C where alamino pr open runs"
 		}
 		return fmt.Sprintf("alamino pr open %d", pr.Task)
 	})
