@@ -257,6 +257,11 @@ const (
 	openWindowCheckName = "windowcheck-open"
 )
 
+// windowCheckPage is the folder of bin/ that holds what the window check adds
+// to the real page: the Markdown it draws there (frontend/src/test/windowcheck.tsx).
+// It is built here and nowhere else, so it never ships.
+const windowCheckPage = "windowcheck-page"
+
 // openPolicyTag builds a program that serves the interface without its
 // policy. The second build of the window check carries it, and nothing else.
 const openPolicyTag = "windowcheck_open"
@@ -276,16 +281,20 @@ func (b *builder) windowCheck() error {
 	if err := b.frontend(); err != nil {
 		return err
 	}
-	if err := b.runWindowCheck(windowCheckName, "production"); err != nil {
+	page := b.path("bin", windowCheckPage)
+	if err := b.run(command{dir: "frontend", name: "pnpm", args: []string{"exec", "vite", "build", "--mode", "windowcheck", "--outDir", page}}); err != nil {
 		return err
 	}
-	if err := b.runWindowCheck(openWindowCheckName, "production,"+openPolicyTag); err != nil {
+	if err := b.runWindowCheck(windowCheckName, "production", page); err != nil {
+		return err
+	}
+	if err := b.runWindowCheck(openWindowCheckName, "production,"+openPolicyTag, page); err != nil {
 		return err
 	}
 	return b.appRefusesTheOpenPolicy()
 }
 
-func (b *builder) runWindowCheck(name, tags string) error {
+func (b *builder) runWindowCheck(name, tags, page string) error {
 	out := b.path("bin", b.exe(name))
 	build := command{
 		env:  b.windowEnv(),
@@ -295,7 +304,7 @@ func (b *builder) runWindowCheck(name, tags string) error {
 	if err := b.run(build); err != nil {
 		return err
 	}
-	return b.run(command{name: out})
+	return b.run(command{name: out, args: []string{"-page", page}})
 }
 
 func (b *builder) appRefusesTheOpenPolicy() error {
