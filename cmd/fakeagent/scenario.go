@@ -80,6 +80,10 @@ type Action struct {
 	// active run.
 	DelayMS int `yaml:"delay_ms,omitempty"`
 
+	// DelayAfterMS pauses once the commands of Run ran, before the agent
+	// ends, for tests that look at what a run did while it still runs.
+	DelayAfterMS int `yaml:"delay_after_ms,omitempty"`
+
 	// Background names an environment variable that gives a file. Before
 	// anything else the action starts a process that outlives the agent and
 	// keeps writing to that file, as a tool an agent leaves running would,
@@ -209,7 +213,13 @@ func applyActionInDir(wd string, action Action) error {
 	if err := runCommandsInDir(wd, action.Run); err != nil {
 		return err
 	}
-	return writeEnvFiles(action.EnvFiles)
+	if err := writeEnvFiles(action.EnvFiles); err != nil {
+		return err
+	}
+	if action.DelayAfterMS > 0 {
+		time.Sleep(time.Duration(action.DelayAfterMS) * time.Millisecond)
+	}
+	return nil
 }
 
 // writeEnvFiles writes each text to the file its environment variable names.
