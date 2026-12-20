@@ -115,19 +115,19 @@ func (c Clone) FastForward(ctx context.Context, dir, commit string) error {
 
 // MergeInto merges a commit into the branch a working tree of the clone has
 // checked out, under the identity git finds for the person, and returns the
-// files that conflict. A merge that conflicts is left in progress, with the
-// conflicts in the files, for someone to resolve and commit.
+// files that conflict. The merge is left in progress and not committed,
+// with its message and the conflicts in the files, for someone to resolve
+// and commit, or to abort.
 func (c Clone) MergeInto(ctx context.Context, dir, commit, message string) ([]string, error) {
 	if err := checkCommits(commit); err != nil {
 		return nil, err
 	}
-	_, err := git.Run(ctx, dir, "merge", "--no-ff", "--no-edit", "--quiet", "-m", message, commit)
-	if err == nil {
-		return nil, nil
+	_, err := git.Run(ctx, dir, "merge", "--no-ff", "--no-commit", "--quiet", "-m", message, commit)
+	if err != nil && !exitedWith(err, 1) {
+		return nil, fmt.Errorf("merge %s into the working tree: %w", commit, err)
 	}
-	merging, mergingErr := c.Merging(ctx, dir)
-	if !exitedWith(err, 1) || mergingErr != nil || !merging {
-		return nil, errors.Join(fmt.Errorf("merge %s into the working tree: %w", commit, err), mergingErr)
+	if merging, mergingErr := c.Merging(ctx, dir); mergingErr != nil || !merging {
+		return nil, errors.Join(fmt.Errorf("the merge of %s into the working tree left no merge in progress", commit), err, mergingErr)
 	}
 	out, err := git.RunRaw(ctx, dir, "diff", "--name-only", "-z", "--diff-filter=U")
 	if err != nil {

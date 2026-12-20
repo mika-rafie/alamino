@@ -1,0 +1,241 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/mika-rafie/alamino/internal/handoff"
+	"github.com/mika-rafie/alamino/internal/status"
+	"github.com/mika-rafie/alamino/internal/survey"
+)
+
+// Update is what an update of a card from its base did.
+type Update struct {
+	// PullRequest is the pull request of the card once the update ended.
+	PullRequest PullRequest `json:"pullRequest"`
+	// Merged is the commit of the default branch the update merged, and
+	// UpToDate says the card's branch had it already, so nothing was
+	// merged.
+	Merged   string `json:"merged"`
+	UpToDate bool   `json:"upToDate"`
+	// Made is the merge commit of a clean merge, which the pull request
+	// shows once it was tested, measured and pushed.
+	Made string `json:"made"`
+	// Conflicts are the files a merge left in conflict in the card's
+	// worktree, and Role the role of the pack it gave the card to.
+	Conflicts []string `json:"conflicts"`
+	Role      string   `json:"role"`
+}
+
+// SendBack gives the card of an open pull request back to its pack with a
+// person's comment: the comment is posted on the pull request, then
+// delivered to the entry role of the pack, and the card goes down the whole
+// pack again on the same branch while the pull request stays open. Once it
+// went down its pack again, Open brings the pull request up to date, and
+// Approve waits until then.
+//
+// It is refused when the status disables Send back. The comment reaches gh
+// on its standard input and the role as data, never as a command.
+func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (PullRequest, error) {
+	text, err := checkedBlock("the comment", comment, maxBodyLength)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if text == "" {
+		return PullRequest{}, errors.New("the comment is empty: say what the roles are to change")
+	}
+	if err := c.underLock(ctx, taskID, status.SendBack, func(e cardEnd) error {
+		host, err := c.hostOf(e.project)
+		if err != nil {
+			return err
+		}
+		// The comment goes first: a person who sees it on GitHub knows why
+		// the card goes down its pack again, and a comment gh refused gives
+		// nothing back.
+		if err := host.Comment(ctx, e.pr.Number, text); err != nil {
+			return fmt.Errorf("the comment was not posted on pull request #%d, and the card was not sent back: %w", e.pr.Number, err)
+		}
+		engine, err := c.Handoffs()
+		if err != nil {
+			return err
+		}
+		if err := engine.SendBack(ctx, e.card.ID, text, e.work.Head); err != nil {
+			return fmt.Errorf("the comment was posted on pull request #%d, and sending the card back failed: %w", e.pr.Number, err)
+		}
+		return nil
+	}); err != nil {
+		return PullRequest{}, err
+	}
+	return c.PullRequest(ctx, taskID)
+}
+
+// UpdateFromBase brings the default branch into the card of an open pull
+// request. It fetches the default branch from origin, and merges it into
+// the card's branch when the branch does not have it yet.
+//
+// A clean merge is made in the app's clone, recorded, and the card's
+// worktree moved to it; then the pull request is brought up to date: the
+// merge is tested and measured, pushed, and the pull request shows it. A
+// merge that conflicts is left in progress in the card's worktree and given
+// to the role of the pack that writes the change, and the card goes down
+// the pack again from that role.
+//
+// It is refused when the status disables Update from base, and while the
+// card's worktree holds something no role committed.
+func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, opts MeasureOptions) (Update, error) {
+	var done Update
+	if err := c.underLock(ctx, taskID, status.UpdateFromBase, func(e cardEnd) (err error) {
+		done, err = c.update(ctx, e, opts)
+		return err
+	}); err != nil {
+		return Update{}, err
+	}
+	var err error
+	done.PullRequest, err = c.PullRequest(ctx, taskID)
+	return done, err
+}
+
+// update brings the default branch into the card of an open pull request,
+// with its lock held (UpdateFromBase).
+func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done Update, err error) {
+	taskID := e.task.ID
+	project, card, head := e.project, *e.card, e.work.Head
+	repo := c.cloneOf(project.ID)
+	merged, err := repo.Fetch(ctx, project.DefaultBranch)
+	if err != nil {
+		return Update{}, err
+	}
+	done.Merged, done.Conflicts = merged, []string{}
+	if done.UpToDate, err = repo.IsAncestor(ctx, merged, head); err != nil || done.UpToDate {
+		return done, err
+	}
+	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
+	settled, err := repo.Settled(ctx, dir)
+	if err != nil {
+		return Update{}, err
+	}
+	if !settled {
+		return Update{}, fmt.Errorf("the worktree of task %d holds a merge in progress or changes no role committed, so the default branch is not merged into it", taskID)
+	}
+	tree, err := repo.MergeTree(ctx, head, merged)
+	if err != nil {
+		return Update{}, err
+	}
+	engine, err := c.Handoffs()
+	if err != nil {
+		return Update{}, err
+	}
+	message := fmt.Sprintf("Merge %s into %s", project.DefaultBranch, card.Branch)
+	if tree == "" {
+		return c.conflicted(ctx, e, engine, dir, merged, message, done)
+	}
+	if done.Made, err = repo.CommitMerge(ctx, tree, head, merged, message); err != nil {
+		return Update{}, err
+	}
+	// The merge is recorded before the branch moves: a branch at a commit
+	// no role audited is never taken for a card that went down its pack.
+	if err := engine.Updated(ctx, card.ID, head, merged, done.Made); err != nil {
+		return Update{}, err
+	}
+	if err := repo.FastForward(ctx, dir, done.Made); err != nil {
+		return Update{}, err
+	}
+	if e, err = c.cardEnd(ctx, taskID); err != nil {
+		return Update{}, err
+	}
+	e.facts.Updating = false
+	if err := e.allows(status.OpenPullRequest); err != nil {
+		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
+	}
+	if err := c.bringUpToDate(ctx, e, opts); err != nil {
+		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
+	}
+	return done, nil
+}
+
+// conflicted leaves a merge of the default branch at merged in progress in
+// the worktree of a card, and gives the card to the role of its pack that
+// writes the change. A card that cannot be given has its merge aborted.
+func (c *Core) conflicted(ctx context.Context, e cardEnd, engine *handoff.Engine, dir, merged, message string, done Update) (Update, error) {
+	library, err := c.packs()
+	if err != nil {
+		return Update{}, err
+	}
+	p, ok := library.Pack(e.card.Pack)
+	if !ok {
+		return Update{}, fmt.Errorf("%w: %q", handoff.ErrNoPack, e.card.Pack)
+	}
+	repo := c.cloneOf(e.project.ID)
+	conflicts, err := repo.MergeInto(ctx, dir, merged, message)
+	if err != nil {
+		return Update{}, err
+	}
+	if len(conflicts) == 0 {
+		// The worktree merged what the clone could not: a merge that does
+		// not conflict is made in the clone, so this one is undone.
+		return Update{}, errors.Join(
+			fmt.Errorf("the merge of %s conflicted in the clone and not in the worktree of task %d, so it was undone", short(merged), e.task.ID),
+			repo.AbortMerge(ctx, dir))
+	}
+	if err := engine.Conflicted(ctx, e.card.ID, e.work.Head, merged); err != nil {
+		return Update{}, errors.Join(err, repo.AbortMerge(ctx, dir))
+	}
+	done.Conflicts, done.Role = conflicts, p.Author().Name
+	return done, nil
+}
+
+// bringUpToDate brings the open pull request of a card up to date with the
+// head of its branch, once the card went down its pack again or was updated
+// from its base: it runs the recipe on the head and measures it, as Open
+// does, pushes it to the card's branch, which only moves forward, and
+// records that the pull request shows it. The caller holds the lock of the
+// pull request, and the status enabled Open.
+//
+// Neither the title nor the text of the pull request is written again.
+func (c *Core) bringUpToDate(ctx context.Context, e cardEnd, opts MeasureOptions) error {
+	project, card, head := e.project, *e.card, e.work.Head
+	surveyed, _, err := survey.Stored(project.Survey)
+	if err != nil {
+		return err
+	}
+	facts, err := c.tools().Inspect(ctx)
+	if err != nil {
+		return err
+	}
+	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
+	if errors.Is(err, errToolsTaken) {
+		e.facts.Tools, _ = c.usedNow()
+		return e.allows(status.OpenPullRequest)
+	}
+	if err != nil {
+		return err
+	}
+	sample, err := func() (s Sample, err error) {
+		defer func() {
+			if err != nil && run.Err() != nil {
+				err = &stopped{what: fmt.Sprintf("bringing the pull request of task %d up to date was stopped, and nothing was pushed", e.task.ID), stop: run.Err()}
+			}
+			err = errors.Join(err, release())
+		}()
+		changed, err := c.cloneOf(project.ID).Between(run, e.work.Base(), head)
+		if err != nil {
+			return Sample{}, err
+		}
+		measured := c.measurer(run, e, surveyed, changed, opts)
+		return c.finalRun(run, card, head, facts.Ready(), e.recipe.Recipe, func() (Sample, error) {
+			return measured(head, facts.Ready(), "final")
+		})
+	}()
+	if err != nil {
+		return err
+	}
+	if err := c.cloneOf(project.ID).Push(ctx, card.Branch, head); err != nil {
+		return err
+	}
+	if err := c.db.ShowPullRequestAt(ctx, card.ID, head, sample.ID, c.now()); err != nil {
+		return fmt.Errorf("pull request #%d was pushed to %s, and recording it failed: %w", e.pr.Number, short(head), err)
+	}
+	return nil
+}

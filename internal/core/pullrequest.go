@@ -140,7 +140,8 @@ type cardEnd struct {
 	testRun *db.QualitySample
 	// work is what the handoff engine recorded of the card, read for an open
 	// task whose pull request is not merged, and recipe the recipe of the
-	// project, read only when the card has no pull request yet.
+	// project, read only when the card has no pull request yet or an open
+	// one.
 	work   *handoff.Facts
 	recipe ProjectRecipe
 	facts  status.CardEndFacts
@@ -224,8 +225,14 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	e.facts.FullyRun = work.FullyRun
 	e.facts.HandedOff = work.Terminal != nil
 	e.facts.Busy = busy(work)
-	if opened {
+	if e.facts.Updating, err = c.updating(card); err != nil {
+		return cardEnd{}, err
+	}
+	if e.facts.Closed {
 		return e, nil
+	}
+	if opened {
+		e.facts.CardHead = work.Head
 	}
 	if e.recipe, err = c.recipeOf(ctx, project); err != nil {
 		return cardEnd{}, err
@@ -233,11 +240,17 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	e.facts.RecipeConfirmed = e.recipe.Status.State == status.RecipeConfirmed
 	e.facts.Tools, _ = c.toolsUse()
 	if work.FullyRun {
-		if e.facts.Copied, err = copiedIn(ctx, c.cloneOf(project.ID), card.BaseCommit, work.Head, e.recipe.Recipe.Copy); err != nil {
+		if e.facts.Copied, err = copiedIn(ctx, c.cloneOf(project.ID), work.Base(), work.Head, e.recipe.Recipe.Copy); err != nil {
 			return cardEnd{}, err
 		}
 	}
 	return e, nil
+}
+
+// updating says a program opens the pull request of a card, brings it up to
+// date or updates the card from its base now (lockPullRequest).
+func (c *Core) updating(card db.Card) (bool, error) {
+	return filelock.Held(c.home.PullRequestRunning(strconv.FormatInt(card.ID, 10)))
 }
 
 // pullRequestSummary is what the line of steps of an open card shows of its
@@ -263,6 +276,30 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 			return status.PullRequestFacts{}, err
 		}
 		f.CommandsFailed = commandsFailed(sampleOf(sample))
+		if f.Merged || f.Closed {
+			break
+		}
+		// What Send back and Update from base are derived from, as cardEnd
+		// reads it, but for the recipe, which is confirmed only once it is
+		// stored.
+		f.CardHead = work.Head
+		if f.Updating, err = c.updating(card); err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		task, err := c.taskRow(ctx, card.TaskID)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		project, err := c.db.Project(ctx, task.ProjectID)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		stored, err := c.storedRecipe(ctx, project)
+		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		f.RecipeConfirmed = stored != nil && stored.Status.State == status.RecipeConfirmed
+		f.Tools, _ = c.toolsUse()
 	case work.FullyRun:
 		task, err := c.taskRow(ctx, card.TaskID)
 		if err != nil {
@@ -272,7 +309,7 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
-		if f.Copied, err = copiedIn(ctx, c.cloneOf(task.ProjectID), card.BaseCommit, work.Head, copied); err != nil {
+		if f.Copied, err = copiedIn(ctx, c.cloneOf(task.ProjectID), work.Base(), work.Head, copied); err != nil {
 			return status.PullRequestFacts{}, err
 		}
 	}
@@ -599,46 +636,41 @@ func runsView(runs []scm.WorkflowRun) []WorkflowRun {
 //
 // It is refused when the status disables it, and so for a branch one of
 // whose commits adds a file the recipe copies: then nothing is pushed.
-func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOptions) (opened PullRequest, err error) {
-	e, err := c.cardEnd(ctx, taskID)
-	if err != nil {
+//
+// The open pull request of a card that went down its pack again, or was
+// updated from its base, is brought up to date instead (bringUpToDate).
+func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOptions) (PullRequest, error) {
+	if err := c.underLock(ctx, taskID, status.OpenPullRequest, func(e cardEnd) error {
+		if e.pr != nil {
+			return c.bringUpToDate(ctx, e, opts)
+		}
+		return c.openNew(ctx, e, opts)
+	}); err != nil {
 		return PullRequest{}, err
 	}
-	if err := e.allows(status.OpenPullRequest); err != nil {
-		return PullRequest{}, err
-	}
-	// One program at a time opens the pull request of a card, from the
-	// measurement until the record is written: the tools are let go before
-	// the push, and two programs would each push and open, or take the
-	// same pull request and record it twice.
-	unlock, err := c.lockPullRequest(e.card.ID, taskID)
-	if err != nil {
-		return PullRequest{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	// Another program can have opened it between the look and the lock.
-	if e, err = c.cardEnd(ctx, taskID); err != nil {
-		return PullRequest{}, err
-	}
-	if err := e.allows(status.OpenPullRequest); err != nil {
-		return PullRequest{}, err
-	}
+	return c.PullRequest(ctx, taskID)
+}
+
+// openNew opens the pull request of a card that has none, with its lock
+// held (OpenPullRequest).
+func (c *Core) openNew(ctx context.Context, e cardEnd, opts MeasureOptions) (err error) {
+	taskID := e.task.ID
 	project, card, head := e.project, *e.card, e.work.Head
 	surveyed, _, err := survey.Stored(project.Survey)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	library, err := c.packs()
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	p, ok := library.Pack(card.Pack)
 	if !ok {
-		return PullRequest{}, fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
+		return fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
 	}
 	facts, err := c.tools().Inspect(ctx)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 
 	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
@@ -646,10 +678,10 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		// One started between the look of the status and the lock, so the
 		// refusal is the one the status gives now.
 		e.facts.Tools, _ = c.usedNow()
-		return PullRequest{}, e.allows(status.OpenPullRequest)
+		return e.allows(status.OpenPullRequest)
 	}
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	released := false
 	defer func() {
@@ -663,16 +695,9 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	repo := c.cloneOf(project.ID)
 	changed, err := repo.Between(run, card.BaseCommit, head)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
-	// The base and the final commit are measured into logs of their own,
-	// so the second does not write over the first.
-	measured := func(commit string, tools bool, which string) (Sample, error) {
-		return c.measure(run, project, e.recipe.Recipe, surveyed, target{
-			commit: commit, cardID: card.ID, tools: tools, log: c.home.CardMeasureLog(strconv.FormatInt(card.ID, 10), which),
-			changed: func(context.Context) ([]string, error) { return changed, nil },
-		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
-	}
+	measured := c.measurer(run, e, surveyed, changed, opts)
 	// The scores before are those of the commit the card started from,
 	// whoever measured it with the same tools, as long as its mutation ran
 	// on the files of the card, the only ones whose mutation the final
@@ -680,15 +705,15 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	// can.
 	listing, err := repo.Files(run, card.BaseCommit)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	mutated, err := mutatedAt(listing, changed, surveyed)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	var before *Sample
 	if kept, ok, err := c.db.SampleOfCommit(run, project.ID, card.BaseCommit, c.tools().Digest()); err != nil {
-		return PullRequest{}, err
+		return err
 	} else if s := sampleOf(kept); ok && slices.Equal(s.Detail.Mutated, mutated) {
 		before = &s
 	} else if facts.Ready() {
@@ -698,7 +723,7 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		s, err := measured(card.BaseCommit, true, "base")
 		switch {
 		case run.Err() != nil:
-			return PullRequest{}, err
+			return err
 		case err == nil:
 			before = &s
 		}
@@ -707,42 +732,103 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		return measured(head, facts.Ready(), "final")
 	})
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	released = true
 	if err := release(); err != nil {
-		return PullRequest{}, err
+		return err
 	}
 
 	composed, err := c.compose(ctx, e, p.RoleNames(), p.Author().Name, before, &after)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	if err := repo.Push(ctx, card.Branch, head); err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	host, err := c.hostOf(project)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	number, err := c.createPR(ctx, host, scm.NewPR{Title: composed.Title, Body: composed.Body, Base: project.DefaultBranch, Head: card.Branch}, head)
 	if err != nil {
-		return PullRequest{}, err
+		return err
 	}
 	now := c.now()
 	if err := c.db.RecordPullRequest(ctx, db.PullRequest{
 		CardID: card.ID, Number: number, Base: project.DefaultBranch,
 		OpenedAt: now, OpenedCommit: head, ShownCommit: head, ShownAt: now, SampleID: after.ID,
 	}); err != nil {
-		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
+		return fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
 	}
-	return c.PullRequest(ctx, taskID)
+	return nil
 }
 
-// lockPullRequest takes the lock of the opening of the pull request of a
-// card, and is refused while another program, or this one, holds it.
-func (c *Core) lockPullRequest(cardID, taskID int64) (unlock func() error, err error) {
-	name := c.home.PullRequestLock(strconv.FormatInt(cardID, 10))
+// measurer measures commits of the card of e, with the tools held by this
+// program in run, as changing the files given. The base and the final
+// commit are measured into logs of their own (which), so the second does
+// not write over the first.
+func (c *Core) measurer(run context.Context, e cardEnd, surveyed survey.Survey, changed []string, opts MeasureOptions) func(commit string, tools bool, which string) (Sample, error) {
+	return func(commit string, tools bool, which string) (Sample, error) {
+		return c.measure(run, e.project, e.recipe.Recipe, surveyed, target{
+			commit: commit, cardID: e.card.ID, tools: tools, log: c.home.CardMeasureLog(strconv.FormatInt(e.card.ID, 10), which),
+			changed: func(context.Context) ([]string, error) { return changed, nil },
+		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
+	}
+}
+
+// underLock does what an action on the pull request of a card does, with
+// the end of the card read and the lock of its pull request held
+// (lockedCardEnd), and lets the lock go once it ended, so what is read of
+// the pull request after it does not see this program's own lock.
+func (c *Core) underLock(ctx context.Context, taskID int64, action status.Action, do func(cardEnd) error) (err error) {
+	e, unlock, err := c.lockedCardEnd(ctx, taskID, action)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	return do(e)
+}
+
+// lockedCardEnd reads the end of the card of a task, refused when the
+// status disables an action on it, and takes the lock of its pull request
+// (lockPullRequest). It reads it again once the lock is held, since another
+// program can have acted between the look and the lock.
+func (c *Core) lockedCardEnd(ctx context.Context, taskID int64, action status.Action) (cardEnd, func() error, error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return cardEnd{}, nil, err
+	}
+	if err := e.allows(action); err != nil {
+		return cardEnd{}, nil, err
+	}
+	unlock, err := c.lockPullRequest(ctx, e.card.ID, taskID)
+	if err != nil {
+		return cardEnd{}, nil, err
+	}
+	if e, err = c.cardEnd(ctx, taskID); err == nil {
+		// This program is the one that holds it.
+		e.facts.Updating = false
+		err = e.allows(action)
+	}
+	if err != nil {
+		return cardEnd{}, nil, errors.Join(err, unlock())
+	}
+	return e, unlock, nil
+}
+
+// lockPullRequest takes the lock of the pull request of a card, and is
+// refused while another program, or this one, holds it. One program at a
+// time opens it, brings it up to date, sends its card back or updates its
+// card from its base, from the first look until what it did is recorded:
+// the tools are let go before a push, and two programs would each push and
+// open, or take the same pull request and record it twice.
+//
+// It holds paths.PullRequestRunning too, which a look of the status
+// (updating) sees.
+func (c *Core) lockPullRequest(ctx context.Context, cardID, taskID int64) (unlock func() error, err error) {
+	id := strconv.FormatInt(cardID, 10)
+	name := c.home.PullRequestLock(id)
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return nil, err
 	}
@@ -751,9 +837,13 @@ func (c *Core) lockPullRequest(cardID, taskID int64) (unlock func() error, err e
 		return nil, err
 	}
 	if !held {
-		return nil, fmt.Errorf("the pull request of task %d is being opened by another alamino program: show it once that ends", taskID)
+		return nil, fmt.Errorf("the pull request of task %d is being opened or brought up to date by another alamino program: show it once that ends", taskID)
 	}
-	return lock.Unlock, nil
+	running, err := filelock.Wait(ctx, c.home.PullRequestRunning(id))
+	if err != nil {
+		return nil, errors.Join(err, lock.Unlock())
+	}
+	return func() error { return errors.Join(running.Unlock(), lock.Unlock()) }, nil
 }
 
 // finalRun is the measurement of the final commit of a card: the one an
