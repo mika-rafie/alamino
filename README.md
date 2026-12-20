@@ -38,6 +38,7 @@ What works today:
   What waits on you on the board leads to the box that answers a question, and to the pull request that waits for your approval.
 - In Pull requests you read the pull request of a card as `alamino pr show` prints it: its title and description, its files, the checks on its head, alamino's own test run, and the workflow runs of its merge commit once it is merged.
   You open it there as `alamino pr open` does, see each step as it runs, and stop it, and you approve it after reading the branch it merges into and the subject of its commit.
+  You send the card back there with your comment, and update it from its base, seeing each step and stopping it, as `alamino pr send-back` and `alamino pr update` do.
 - The window's footer shows the version it was built from, and `alamino version` prints the same version.
 - `alamino project add` registers a project and reads its structure, as described under [Use](#use).
 - `alamino recipe show` proposes how a fresh copy of a project is installed, tested and linted, and `alamino recipe set` makes the recipe yours.
@@ -774,6 +775,10 @@ Each prints JSON with `--json`: `alamino pr approve` without `--yes` prints the 
 In the window, the Pull requests screen lists the started cards, and the steps of a card, what waits on you and the panel of a task lead to the pull request of one.
 It shows what `alamino pr show` prints, asks GitHub when it opens and when you ask, and never in the background.
 Open there shows each command and tool as it runs, then the push, and Stop opening stops it, as Ctrl-C stops `alamino pr open`.
+Send back there asks for your comment, posts it as you typed it and sends the card back, as `alamino pr send-back` does, and says whether it posted the comment or found it posted by an earlier try.
+Update from base there shows the merge, the commands and tools that test and measure a clean merge, and the push as they come, then what the update did: a clean merge and the pull request brought up to date, a conflict given to a role, nothing to merge, or a pull request brought up to date with a merge an earlier update made.
+Stop the update stops it, as Ctrl-C stops `alamino pr update`, only where it leaves nothing half done: before anything is merged, or while the pull request is brought up to date with a merge already recorded, which the next update or Update the pull request finishes.
+The steps of a card hold Send back and Update from base too, and lead to the Pull requests screen, where each is done and followed.
 Approve shows the branch it merges into and the subject of its commit, as `alamino pr approve` says them, and merges that head under that subject only: a pull request that changed since it was shown is refused.
 
 ## Security notes
@@ -790,7 +795,7 @@ What is true today:
   Its pages are files built into the program.
   Its content security policy allows no inline script, no inline style, no frame and no address outside the app.
   What the page can ask of the program is a fixed list, pinned by a test: the version, the board as `alamino status --json` prints it, the projects, the tasks, the plans, the sessions, the setup recipes, the quality tools and the scores as `alamino project list --json`, `alamino project show --json`, `alamino task list --json`, `alamino plan list --json`, `alamino plan show --json`, `alamino session list --json`, `alamino recipe show --json`, `alamino recipe files --json`, `alamino tools status --json` and `alamino quality show --json` print them, the pull request of a card as `alamino pr show --json` prints it, what confirming a recipe allows, what setting the tools up reaches, what starting a task exposes and the packs it can go down, opening an `https` address in your browser, and logging a policy violation.
-  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, `alamino task start`, `alamino card answer` and `alamino card retry`, `alamino recipe check`, `alamino tools setup`, `alamino quality measure` and `alamino pr open`, which it can also stop, and `alamino pr approve --yes`.
+  The page can change your data in the ways these commands offer: `alamino task add`, with `--plan-item` too, `alamino task done` and `alamino task drop`, `alamino project add`, `alamino project set`, `alamino project refresh` and `alamino project remove`, `alamino plan list`, which stores what it read, `alamino session capture`, which stores where and when your agents worked, `alamino recipe set`, `alamino recipe reset` and `alamino recipe confirm`, `alamino task start`, `alamino card answer` and `alamino card retry`, `alamino recipe check`, `alamino tools setup`, `alamino quality measure`, `alamino pr open` and `alamino pr update`, which it can also stop, `alamino pr send-back` and `alamino pr approve --yes`.
   Each goes through the same function as the command, which checks what it is given and refuses what the status of a task, of an item of a plan, of a recipe, of the tools or of a measurement disables.
   The page never sends the folder of a project: it asks the program to open the system's folder dialog, and only a folder you choose there is registered.
   Registering and refreshing a project read your checkout and run `git` to fetch from its origin, as the commands do.
@@ -882,7 +887,7 @@ What is true today:
   The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
 - **alamino acts on GitHub with your login.**
-  `alamino pr open`, `alamino pr show`, `alamino pr send-back`, `alamino pr update` and `alamino pr approve`, and Open, the Pull requests screen and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read, comment on, bring up to date and merge the pull request of a card.
+  `alamino pr open`, `alamino pr show`, `alamino pr send-back`, `alamino pr update` and `alamino pr approve`, and Open, the Pull requests screen, Send back, Update from base and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read, comment on, bring up to date and merge the pull request of a card.
   A comment you send back is posted as you typed it, through `gh`'s standard input.
   While the cards run, in the app or with `alamino card run --watch`, alamino also reads the pull request of each card in review that way every 5 minutes, and changes nothing on GitHub.
   The text of a pull request is written from what alamino recorded of the card, and never holds a file the recipe copies: a branch with a commit that adds one is not pushed.
