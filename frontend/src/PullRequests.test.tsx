@@ -438,6 +438,92 @@ describe("Open", () => {
     expect(stopped.querySelector("b")).toBeNull();
   });
 
+  it("follows a retry that measures nothing from its beginning to its end, apart from the try before", async () => {
+    let pr = anUnopenedPullRequest();
+    const openPullRequest = vi.fn(() => never<PullRequest>());
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), openPullRequest }, 4);
+    const step = (told: Partial<OpenStep>): OpenStep => ({
+      task: 4,
+      kind: "begun",
+      commit: "",
+      log: "",
+      index: 0,
+      command: null,
+      tool: null,
+      branch: "",
+      error: "",
+      ...told,
+    });
+    const opening = anUnopenedPullRequest({
+      opening: true,
+      controls: [
+        openControl(false, "The pull request of this card is being opened."),
+        approveControl(false, "This card has no pull request."),
+        stopControl(true),
+      ],
+    });
+    const controls = await screen.findByRole("group", { name: "What can be done with the pull request of task 4" });
+
+    // The first try measures, then gh refuses the pull request.
+    fireEvent.click(within(controls).getByRole("button", { name: "Open the pull request" }));
+    pr = opening;
+    await act(async () => {
+      stand.openStep(step({ kind: "begun" }));
+      stand.openStep(step({ kind: "started", commit: "feed0123456789", log: "/home/me/.alamino/logs/open.log" }));
+      stand.openStep(
+        step({
+          kind: "ran",
+          command: {
+            folder: ".",
+            step: "test",
+            command: "go test ./...",
+            outcome: "passed",
+            exitCode: 0,
+            millis: 9,
+            note: "",
+          },
+        }),
+      );
+      stand.openStep(step({ kind: "pushing", branch: "alamino/4-fix-the-login" }));
+      await Promise.resolve();
+    });
+    pr = anUnopenedPullRequest();
+    await act(async () => {
+      stand.openStep(step({ kind: "ended", error: "gh: the first try failed" }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("Gh: the first try failed.")).toBeTruthy();
+
+    // The retry takes the run of the first try, so it is told no measurement.
+    fireEvent.click(within(controls).getByRole("button", { name: "Open the pull request" }));
+    expect(openPullRequest).toHaveBeenCalledTimes(2);
+    pr = opening;
+    await act(async () => {
+      stand.openStep(step({ kind: "begun" }));
+      await Promise.resolve();
+    });
+    const running = await screen.findByRole("group", { name: "The opening that runs now" });
+    expect(running.textContent).toContain("Getting the opening ready…");
+    expect(within(running).queryByText("go test ./...")).toBeNull();
+    expect(await within(controls).findByRole("button", { name: "Stop opening" })).toBeTruthy();
+    expect(screen.queryByText("Gh: the first try failed.")).toBeNull();
+
+    await act(async () => {
+      stand.openStep(step({ kind: "pushing", branch: "alamino/4-fix-the-login" }));
+      await Promise.resolve();
+    });
+    expect(running.textContent).toContain("Pushing the branch alamino/4-fix-the-login");
+
+    pr = anUnopenedPullRequest();
+    await act(async () => {
+      stand.openStep(step({ kind: "ended", error: "gh: the retry failed" }));
+      await Promise.resolve();
+    });
+    const stopped = await screen.findByRole("group", { name: "The opening that did not open the pull request" });
+    expect(within(stopped).getByRole("status").textContent).toBe("Gh: the retry failed.");
+    expect(within(stopped).queryByText("go test ./...")).toBeNull();
+  });
+
   it("stops the opening this window started, with Stop opening", async () => {
     const opening = anUnopenedPullRequest({
       opening: true,

@@ -127,13 +127,16 @@ type Approval struct {
 	Subject string
 }
 
-// OpenProgress is told how an opening of a pull request goes. Measure is
-// told each measurement as it goes, the commit the card started from when
+// OpenProgress is told how an opening of a pull request goes. Begun is
+// told first, once the opening is noted, so the status says it opens, and
+// before any measurement: a retry that takes the run of its first try
+// measures nothing. Measure is told each measurement as it goes, the commit the card started from when
 // it is measured, then the final commit, each from its Started, and
 // Pushing once the measurements ended, before the branch is pushed. Any of
 // them can be nil, and the options of a measurement other than what it is
 // told are not read.
 type OpenProgress struct {
+	Begun   func()
 	Measure MeasureOptions
 	Pushing func(branch string)
 }
@@ -652,6 +655,9 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 		}
 		end()
 	}()
+	if progress.Begun != nil {
+		progress.Begun()
+	}
 	project, card, head := e.project, *e.card, e.work.Head
 	surveyed, _, err := survey.Stored(project.Survey)
 	if err != nil {

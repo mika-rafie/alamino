@@ -243,7 +243,13 @@ export interface MeasureStep {
 export interface OpenStep {
   /** The task whose pull request is opened. */
   task: number;
-  kind: "started" | "running" | "ran" | "pushing" | "ended";
+  /**
+   * "begun" first, once the opening is under way and before any measurement,
+   * as a retry that takes the run of its first try measures nothing; then
+   * "started" as each measurement starts, "running" and "ran", "pushing",
+   * and "ended" for every opening that began.
+   */
+  kind: "begun" | "started" | "running" | "ran" | "pushing" | "ended";
   /** The commit the working tree of a measurement holds, told when it started. */
   commit: string;
   /** The file the commands and the tools of a measurement print to, told when it started. */
@@ -331,7 +337,7 @@ const openEvent = "alamino:open";
 
 /** The kinds of step that start or end a check, a setup, a measurement or an opening, which change what the screens show. */
 function startsOrEnds(step: { kind: string }): boolean {
-  return step.kind === "started" || step.kind === "ended";
+  return step.kind === "begun" || step.kind === "started" || step.kind === "ended";
 }
 
 export interface Core {

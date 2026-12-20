@@ -598,7 +598,7 @@ function OpenProgress({ pr, run }: { pr: PullRequest; run: OpenRun | undefined }
               GitHub…
             </>
           ) : last === undefined || last.commit === "" ? (
-            "Making a fresh working tree…"
+            "Getting the opening ready…"
           ) : (
             <>
               Measuring a fresh working tree of commit <code className="recipe-commit">{short(last.commit)}</code>…

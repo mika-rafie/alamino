@@ -19,7 +19,11 @@ export interface OpenMeasurement {
 
 /** An opening this window started, as the Go side told it step by step. Nothing a program printed is in it. */
 export interface OpenRun {
-  /** The measurements told so far, in the order they ran: the last one runs while the push has not started. */
+  /**
+   * The measurements told so far, in the order they ran: the last one runs
+   * while the push has not started. A retry that takes the run of its first
+   * try has none.
+   */
   measurements: OpenMeasurement[];
   /** The branch pushed once the measurements ended, and "" until then. */
   pushing: string;
@@ -35,7 +39,7 @@ export interface Openings {
   runs: Partial<Record<number, OpenRun>>;
   /**
    * Opens the pull request of the card of a task, as alamino pr open does.
-   * It answers once the opening has started, so that its stop can be pressed
+   * It answers once the opening has begun, so that its stop can be pressed
    * while it runs, or fails with why the Go side refused it. How the opening
    * goes and how it ends arrive in runs.
    */
@@ -44,15 +48,19 @@ export interface Openings {
 
 /** The run of an opening after one more step. */
 function after(run: OpenRun | undefined, told: OpenStep): OpenRun {
-  // An opening that ended is followed by a new one, which starts afresh.
-  const before = run === undefined || (run.ended && told.kind === "started") ? undefined : run;
-  const now = before ?? {
-    measurements: [],
-    pushing: "",
-    ended: false,
-    error: "",
-  };
+  // Each opening begins afresh, whatever the one before it left.
+  const now: OpenRun =
+    run === undefined || told.kind === "begun"
+      ? {
+          measurements: [],
+          pushing: "",
+          ended: false,
+          error: "",
+        }
+      : run;
   switch (told.kind) {
+    case "begun":
+      return now;
     case "started":
       return {
         ...now,
@@ -103,7 +111,7 @@ export function useOpenings(): Openings {
           ...before,
           [told.task]: after(before[told.task], told),
         }));
-        if (told.kind === "started") {
+        if (told.kind === "begun") {
           starting.current.get(String(told.task))?.();
         }
       }),

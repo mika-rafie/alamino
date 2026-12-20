@@ -7,13 +7,19 @@ import (
 	"github.com/mika-rafie/alamino/internal/setup"
 )
 
+// OpenBegun is the first step of an opening of a pull request, told once
+// the core began it and its status says it opens, before any measurement:
+// a retry that takes the run of its first try measures nothing. Every
+// opening told begun is told ended.
+const OpenBegun = "begun"
+
 // OpenPushing is the step of an opening of a pull request told once its
 // measurements ended, as the branch is pushed and the pull request opened
 // on GitHub. The other steps are those of a measurement.
 const OpenPushing = "pushing"
 
 // OpenStep is one step of an opening of a pull request the window started,
-// told to the page as it happens: each measurement, the commit the card
+// told to the page as it happens: its beginning, each measurement, the commit the card
 // started from when it is measured and then its final commit, as it starts,
 // each command of the recipe and each run of a tool as it starts and ends,
 // then the push, then the end. Nothing a command or a tool printed is in
@@ -21,8 +27,8 @@ const OpenPushing = "pushing"
 type OpenStep struct {
 	// Task is the task whose pull request is opened, as the page named it.
 	Task int64 `json:"task"`
-	// Kind is StepStarted, told as each measurement starts, StepRunning,
-	// StepRan, OpenPushing or StepEnded.
+	// Kind is OpenBegun, StepStarted, told as each measurement starts,
+	// StepRunning, StepRan, OpenPushing or StepEnded.
 	Kind string `json:"kind"`
 	// Commit is the commit the working tree of a measurement holds, and Log
 	// the file its commands and tools print to, told when it started.
@@ -117,12 +123,15 @@ func (s *Service) OpenPullRequest(ctx context.Context, task int64) (core.PullReq
 	if err != nil {
 		return core.PullRequest{}, err
 	}
-	started := false
+	begun := false
 	next := 0
 	opened, err := c.OpenPullRequest(context.WithoutCancel(ctx), task, core.OpenProgress{
+		Begun: func() {
+			begun = true
+			s.opening(OpenStep{Task: task, Kind: OpenBegun})
+		},
 		Measure: core.MeasureOptions{
 			Started: func(commit, log string) {
-				started = true
 				next = 0
 				s.opening(OpenStep{Task: task, Kind: StepStarted, Commit: commit, Log: log})
 			},
@@ -145,9 +154,9 @@ func (s *Service) OpenPullRequest(ctx context.Context, task int64) (core.PullReq
 			s.opening(OpenStep{Task: task, Kind: OpenPushing, Branch: branch})
 		},
 	})
-	// An opening refused before its measurement started is the refusal of
-	// the call alone.
-	if started {
+	// An opening refused before it began is the refusal of the call alone,
+	// and every one that began is told ended, measured or not.
+	if begun {
 		ended := OpenStep{Task: task, Kind: StepEnded}
 		if err != nil {
 			ended.Error = err.Error()

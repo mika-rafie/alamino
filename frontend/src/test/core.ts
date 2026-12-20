@@ -207,7 +207,7 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     for (const listener of opening) {
       listener(told);
     }
-    if (told.kind === "started" || told.kind === "ended") {
+    if (told.kind === "begun" || told.kind === "started" || told.kind === "ended") {
       change();
     }
   };

@@ -269,6 +269,7 @@ func TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes(t *testing
 		steps = append(steps, line)
 	}
 	want := []string{
+		"begun",
 		"started " + head,
 		"running install echo installed> made.txt: running", "ran install echo installed> made.txt: passed",
 		"running test " + printsTheSecret() + ": running", "ran test " + printsTheSecret() + ": passed",
@@ -328,6 +329,75 @@ func TestTheWindowOpensShowsAndApprovesThePullRequestAsTheCommandDoes(t *testing
 		t.Errorf("gh pr merge was given %q, want the head and the subject shown", call.Args)
 	}
 	sameAsPrinted(t, "the merged pull request", merged, show())
+}
+
+// An opening that measures nothing, a retry after a push or a gh pr create
+// that failed, which takes the run of the first try, is told to the page as
+// any other: it begins while the status says it opens, so its stop shows,
+// and it ends, with why when it failed.
+func TestARetryOfAnOpeningThatMeasuresNothingIsToldFromItsBeginningToItsEnd(t *testing.T) {
+	useHome(t)
+	var c *core.Core
+	var stops []bool
+	told := newTold(func(OpenStep) bool { return false })
+	tell := func(step OpenStep) {
+		if step.Kind == OpenBegun {
+			// What the page reads again when it is told the opening began.
+			shown, err := c.PullRequest(context.Background(), step.Task)
+			stop, _ := shown.Status.Control(status.StopOpening)
+			stops = append(stops, err == nil && shown.Status.Opening && stop.Enabled)
+		}
+		told.tell(step)
+	}
+	service, opened, fake := startedShop(t, "echo installed> made.txt", tell)
+	c = opened
+	ctx := context.Background()
+	card, err := c.Task(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downThePack(t, c, card.Card.Worktree)
+	kinds := func(from int) string {
+		var kinds []string
+		for _, step := range told.all()[from:] {
+			line := step.Kind
+			if step.Kind == StepEnded && step.Error != "" {
+				line += " with an error"
+			}
+			kinds = append(kinds, line)
+		}
+		return strings.Join(kinds, ", ")
+	}
+
+	fake.Change(func(f *fakegh.Forge) { f.Fail = map[string]string{"pr create": "HTTP 502: Bad Gateway"} })
+	if _, err := service.OpenPullRequest(ctx, 1); err == nil {
+		t.Fatal("a failure of gh opened a pull request")
+	}
+	first := told.all()
+	if len(first) < 3 || first[0].Kind != OpenBegun || first[1].Kind != StepStarted || first[len(first)-1].Kind != StepEnded {
+		t.Fatalf("the first try was told %s, want it to begin, measure and end", kinds(0))
+	}
+
+	for _, tc := range []struct {
+		fail map[string]string
+		want string
+	}{
+		{map[string]string{"pr create": "HTTP 502: Bad Gateway"}, "begun, pushing, ended with an error"},
+		{nil, "begun, pushing, ended"},
+	} {
+		fake.Change(func(f *fakegh.Forge) { f.Fail = tc.fail })
+		from := len(told.all())
+		_, err := service.OpenPullRequest(ctx, 1)
+		if (err == nil) != (tc.fail == nil) {
+			t.Fatalf("the retry with gh failing %v answered %v", tc.fail, err)
+		}
+		if got := kinds(from); got != tc.want {
+			t.Errorf("the retry with gh failing %v was told %q, want %q", tc.fail, got, tc.want)
+		}
+	}
+	if !slices.Equal(stops, []bool{true, true, true}) {
+		t.Errorf("as each opening began, its stop was enabled %v, want every time", stops)
+	}
 }
 
 // The window stops the opening it started, and quitting the app stops one
@@ -394,6 +464,10 @@ func TestAnOpenStepIsWrittenAsThePageReadsIt(t *testing.T) {
 		step OpenStep
 		want string
 	}{
+		{
+			OpenStep{Task: 3, Kind: OpenBegun},
+			`{"task":3,"kind":"begun","commit":"","log":"","index":0,"command":null,"tool":null,"branch":"","error":""}`,
+		},
 		{
 			OpenStep{Task: 3, Kind: StepStarted, Commit: "c0ffee", Log: "/home/logs/card-1-final.log"},
 			`{"task":3,"kind":"started","commit":"c0ffee","log":"/home/logs/card-1-final.log","index":0,"command":null,"tool":null,"branch":"","error":""}`,
