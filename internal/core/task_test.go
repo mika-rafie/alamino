@@ -231,21 +231,67 @@ func TestAnActionWhoseControlIsDisabledIsRefused(t *testing.T) {
 // core refuses: the two are asked about every task and must agree.
 func TestTheCoreDoesExactlyWhatTheStatusEnables(t *testing.T) {
 	acts := map[status.Action]func(c *Core, id int64) (Task, error){
+		status.Start:    func(c *Core, id int64) (Task, error) { return c.StartTask(ctx, id, "") },
+		status.Answer:   func(c *Core, id int64) (Task, error) { return c.AnswerTask(ctx, id, "Three.") },
+		status.Retry:    func(c *Core, id int64) (Task, error) { return c.RetryTask(ctx, id) },
 		status.MarkDone: func(c *Core, id int64) (Task, error) { return c.MarkTaskDone(ctx, id) },
 		status.Drop:     func(c *Core, id int64) (Task, error) { return c.DropTask(ctx, id) },
 	}
-	prepare := map[string]func(c *Core, id int64){
-		"open":    func(*Core, int64) {},
-		"done":    func(c *Core, id int64) { c.MarkTaskDone(ctx, id) },
-		"dropped": func(c *Core, id int64) { c.DropTask(ctx, id) },
+	// One core holds every task: the shop is ready to start a card, and
+	// the tools are a project nothing was read of.
+	c, _ := newCore(t)
+	confirmed(t, c, preparable("exit 0"))
+	project(t, c, "tools", "/work/tools")
+	reach := map[string]func(t *testing.T) int64{
+		"not ready": func(t *testing.T) int64 { return add(t, c, "tools", "task").ID },
+		"ready":     func(t *testing.T) int64 { return add(t, c, "shop", "task").ID },
+		"started":   func(t *testing.T) int64 { return startedTask(t, c) },
+		"its preparation failed": func(t *testing.T) int64 {
+			id := startedTask(t, c)
+			setUp(t, c, id, false)
+			return id
+		},
+		"a turn failed": func(t *testing.T) int64 {
+			id := startedTask(t, c)
+			setUp(t, c, id, true)
+			read, err := c.cardOfTask(ctx, id)
+			if err != nil || !read.hasNext {
+				t.Fatalf("the card of task %d has no role to run (err %v)", id, err)
+			}
+			turn, err := c.db.AddRoleTurn(ctx, db.NewRoleTurn{
+				CardID: read.card.ID, Role: read.next.Role, ItemID: read.next.Item, Step: "work",
+				Agent: "claude", Run: fmt.Sprintf("card-%d", read.card.ID), QueuedAt: c.now(),
+			})
+			if err == nil {
+				err = c.db.EndRoleTurn(ctx, turn, db.TurnEnd{Kind: "failed", Reason: "The agent exited 1.", At: c.now()})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return id
+		},
+		"a role asks": func(t *testing.T) int64 {
+			id := startedTask(t, c)
+			setUp(t, c, id, true)
+			asks(t, c, id, "How many?")
+			return id
+		},
+		"done": func(t *testing.T) int64 {
+			id := add(t, c, "shop", "task").ID
+			c.MarkTaskDone(ctx, id)
+			return id
+		},
+		"dropped": func(t *testing.T) int64 {
+			id := add(t, c, "shop", "task").ID
+			c.DropTask(ctx, id)
+			return id
+		},
 	}
-	for state, reach := range prepare {
+	enabled := map[status.Action]int{}
+	for state, reach := range reach {
 		for action, act := range acts {
-			c, _ := newCore(t)
-			project(t, c, "shop", "/work/shop")
-			task := add(t, c, "shop", "task")
-			reach(c, task.ID)
-			task, err := c.Task(ctx, task.ID)
+			id := reach(t)
+			task, err := c.Task(ctx, id)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -253,25 +299,105 @@ func TestTheCoreDoesExactlyWhatTheStatusEnables(t *testing.T) {
 			if !known {
 				t.Fatalf("%s: the status has no control for %s", state, action)
 			}
-			_, err = act(c, task.ID)
+			_, err = act(c, id)
 			var refusal *Refusal
 			switch {
 			case control.Enabled && err != nil:
 				t.Errorf("%s: %s is enabled and the core refused it: %v", state, action, err)
 			case !control.Enabled && !errors.As(err, &refusal):
 				t.Errorf("%s: %s is disabled and the core answered %v", state, action, err)
+			case !control.Enabled && refusal.Control != control:
+				t.Errorf("%s: %s is refused with %+v, and the task shows %+v", state, action, refusal.Control, control)
+			}
+			if control.Enabled {
+				enabled[action]++
 			}
 		}
 	}
 	// Every action the status knows has a function here, so a new one cannot
-	// be added without this test asking about it.
+	// be added without this test asking about it, and each is done in one
+	// state at least.
 	for _, control := range status.Of(status.Facts{}).Controls {
 		if _, tested := acts[control.Action]; !tested {
 			t.Errorf("the action %s is not asked about here", control.Action)
 		}
-		if _, closes := closings[control.Action]; !closes {
-			t.Errorf("the action %s records no closing", control.Action)
+		if enabled[control.Action] == 0 {
+			t.Errorf("the action %s is enabled in none of the states", control.Action)
 		}
+	}
+	for action := range closings {
+		if _, tested := acts[action]; !tested {
+			t.Errorf("the closing action %s is not a control", action)
+		}
+	}
+}
+
+// startedTask adds a task to the shop and starts a card of it.
+func startedTask(t *testing.T, c *Core) int64 {
+	t.Helper()
+	task := add(t, c, "shop", "task")
+	if _, err := c.StartTask(ctx, task.ID, ""); err != nil {
+		t.Fatalf("StartTask: %v", err)
+	}
+	return task.ID
+}
+
+// setUp records the preparation of the worktree of a task's card as ended,
+// passed or failed, and makes the worktree when it passed, as the run of the
+// cards would.
+func setUp(t *testing.T, c *Core, id int64, passed bool) {
+	t.Helper()
+	card, err := c.db.CardOfTask(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passed {
+		e, err := c.Handoffs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.EnsureWorktree(ctx, card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := db.CardSetup{CardID: card.ID, StartedAt: c.now(), EndedAt: c.now(), Passed: passed}
+	if !passed {
+		setup.Reason = "1 of the 1 installs of the recipe did not pass."
+	}
+	if err := c.db.SetCardSetup(ctx, setup); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// asks gives the role that runs next on a task's card its item, and asks the
+// person a question for it, as the role would.
+func asks(t *testing.T, c *Core, id int64, question string) {
+	t.Helper()
+	e, err := c.Handoffs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := c.cardOfTask(ctx, id)
+	if err != nil || !read.hasNext {
+		t.Fatalf("the card of task %d has no role to run (err %v)", id, err)
+	}
+	dir := e.CardDir(read.card.ID)
+	seat, err := e.SeatAt(ctx, dir, read.next.Role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Receive(ctx, seat); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "tmp", "question.txt")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(question), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Ask(ctx, seat, file); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -528,6 +654,24 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
                 "lane": "backlog",
                 "controls": [
                   {
+                    "action": "start",
+                    "label": "Start",
+                    "enabled": false,
+                    "reason": "The structure of this project was not read: refresh the project first."
+                  },
+                  {
+                    "action": "answer",
+                    "label": "Answer",
+                    "enabled": false,
+                    "reason": "This task was not started, so no role asked anything."
+                  },
+                  {
+                    "action": "retry",
+                    "label": "Retry",
+                    "enabled": false,
+                    "reason": "This task was not started, so no step of it failed."
+                  },
+                  {
                     "action": "done",
                     "label": "Done",
                     "enabled": true,
@@ -540,7 +684,8 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
                     "reason": ""
                   }
                 ]
-              }
+              },
+              "card": null
             }
           ],
           "more": 0

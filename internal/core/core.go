@@ -15,9 +15,11 @@ import (
 	"github.com/mika-rafie/alamino/internal/agentsession"
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/pack"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/runenv"
+	"github.com/mika-rafie/alamino/internal/types"
 )
 
 // Core is the open state of a program: the database and the app's home.
@@ -32,6 +34,13 @@ type Core struct {
 	// toolSources is where a setup of the quality tools fetches from: the
 	// real places, which tests replace with folders of their own.
 	toolSources qualitytools.Sources
+	// packs is the packs a card can go down: nil for the ones the programs
+	// carry, which tests replace with packs of their own.
+	packs *pack.Library
+	// agentPrograms gives the program an agent of a role is started as, in
+	// the place of the one found on the PATH: nil for the programs, and the
+	// fake agent in tests.
+	agentPrograms map[types.AgentName]string
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex
@@ -42,6 +51,11 @@ type Core struct {
 	// runs, and nil when it runs none. One runs at a time, in either
 	// program.
 	tooling *runningTools
+	// cards is the run of the cards in this program, and nil when it runs
+	// none, and cardsHere says it holds the lock of the run, so the cards
+	// are run here.
+	cards     *runningCheck
+	cardsHere bool
 	// closing says the core is closing, so nothing starts.
 	closing bool
 	// running counts the checks, setups and measurements of this program
@@ -135,9 +149,10 @@ func (c *Core) watchRuns(ctx context.Context, every time.Duration, changed func(
 	}
 }
 
-// Close stops the checks, the setup of the tools and the measurement this
-// program runs, waits until each has ended and its working tree is gone, and
-// closes the database.
+// Close stops the checks, the setup of the tools, the measurement and the
+// run of the cards this program runs, waits until each has ended, its
+// working tree is gone and no process of a turn is left, and closes the
+// database.
 func (c *Core) Close() error {
 	c.stopRuns()
 	return c.db.Close()

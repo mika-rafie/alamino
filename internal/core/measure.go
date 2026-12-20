@@ -293,7 +293,7 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 			return Sample{}, err
 		}
 	}
-	if err := repo.SetExcluded(current.Recipe.Copy); err != nil {
+	if err := c.exclude(ctx, row, current.Recipe.Copy); err != nil {
 		return Sample{}, err
 	}
 	if err := setup.Copy(row.Checkout, tree, current.Recipe.Copy); err != nil {

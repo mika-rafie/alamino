@@ -244,12 +244,17 @@ func (c *Core) tasksByPlanItem(ctx context.Context, project db.Project) (map[int
 		return nil, err
 	}
 	made := map[int64][]Task{}
+	starts := c.starts()
 	for _, origin := range origins {
 		row, err := c.db.Task(ctx, origin.TaskID)
 		if err != nil {
 			return nil, err
 		}
-		made[origin.Item.ID] = append(made[origin.Item.ID], taskView(row, project.Name, originView(origin)))
+		task, err := c.viewTask(ctx, row, project.Name, originView(origin), starts)
+		if err != nil {
+			return nil, err
+		}
+		made[origin.Item.ID] = append(made[origin.Item.ID], task)
 	}
 	return made, nil
 }

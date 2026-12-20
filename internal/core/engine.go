@@ -1,0 +1,331 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/mika-rafie/alamino/internal/filelock"
+	"github.com/mika-rafie/alamino/internal/handoff"
+	"github.com/mika-rafie/alamino/internal/roleturn"
+	"github.com/mika-rafie/alamino/internal/types"
+)
+
+// ErrCardsRunElsewhere is returned when the cards are run by another
+// alamino program, the app or the command, which only one runs at a time.
+var ErrCardsRunElsewhere = errors.New("another alamino program runs the cards: the app, or alamino card run in a terminal")
+
+// DefaultAgent is the agent a role of a pack runs on when its pack leaves
+// the choice to the app.
+const DefaultAgent = types.AgentClaude
+
+// CardOptions is how the cards are run.
+type CardOptions struct {
+	// Program is the alamino command-line program, given whole. The helper
+	// commands a role runs call it.
+	Program string
+	// MaxWallTime is how long one turn of a role may run before it is
+	// stopped and fails. roleturn.DefaultMaxWallTime when not above zero.
+	MaxWallTime time.Duration
+	// MaxRunning is the most turns that run at one time, across the cards.
+	// A turn beyond it waits, queued with its reason.
+	// roleturn.DefaultMaxRunning when not above zero.
+	MaxRunning int
+	// DefaultAgent is the agent of a role whose pack leaves the choice to
+	// the app. DefaultAgent when empty.
+	DefaultAgent types.AgentName
+	// Wait waits for another program that runs the cards to end, and runs
+	// them then, in the place of returning ErrCardsRunElsewhere. The app
+	// waits, and the command does not.
+	Wait bool
+	// UntilIdle returns once no card has a step that can run now: each
+	// went down its pack, waits for an answer or a retry, or has nothing
+	// to do. Without it the cards run until ctx ends, and a card started
+	// meanwhile is taken up.
+	UntilIdle bool
+	// Problem is told of what went wrong with a card that the records of
+	// the card do not hold, once each time it changes. It may be nil.
+	Problem func(cardID int64, err error)
+}
+
+// cardCheck is how often the program that runs the cards reads them again.
+// A card started, answered or retried in the other program is taken up
+// within about this long.
+const cardCheck = 500 * time.Millisecond
+
+// cardRunner is the run of the cards in this program.
+type cardRunner struct {
+	opts   CardOptions
+	runner *roleturn.Runner
+	engine *handoff.Engine
+	// pathDirs are the folders put first on the PATH of a role: the helper
+	// commands, then the commands of the quality tools.
+	pathDirs []string
+
+	mu   sync.Mutex
+	busy map[int64]bool
+	// problems is the last problem told of each card, so each is told once.
+	problems map[int64]string
+	wake     chan struct{}
+}
+
+// RunCards runs the cards of the home: it makes the worktree of each ready
+// with the confirmed recipe of its project, then runs the roles of its pack
+// one turn after the other, until the card went down the whole pack, waits
+// for the person, or failed. It returns when ctx ends, when Close is
+// called, or with UntilIdle once no card has anything to run.
+//
+// One program runs the cards at a time, so no card is run twice: the app
+// waits for its turn, and the command is refused with ErrCardsRunElsewhere.
+// A turn that a program left going on when it stopped is resumed, and its
+// item is done once.
+func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
+	if !filepath.IsAbs(opts.Program) {
+		return fmt.Errorf("the alamino program the helper commands call is given whole, and %q is not", opts.Program)
+	}
+	if opts.DefaultAgent == "" {
+		opts.DefaultAgent = DefaultAgent
+	}
+	ctx, ended, err := c.startCards(ctx)
+	if err != nil {
+		return err
+	}
+	defer ended()
+	if err := os.MkdirAll(c.home.Root(), 0o700); err != nil {
+		return err
+	}
+	var lock *filelock.Lock
+	if opts.Wait {
+		if lock, err = filelock.Wait(ctx, c.home.EngineLock()); err != nil {
+			return nilWhenStopped(ctx, err)
+		}
+	} else {
+		var held bool
+		if lock, held, err = filelock.TryLock(c.home.EngineLock()); err != nil {
+			return err
+		}
+		if !held {
+			return ErrCardsRunElsewhere
+		}
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
+	// The lock a look sees. Only looks hold it now, for a moment each,
+	// because this program holds the other one.
+	running, err := filelock.Wait(ctx, c.home.EngineRunning())
+	if err != nil {
+		return nilWhenStopped(ctx, err)
+	}
+	defer func() { err = errors.Join(err, running.Unlock()) }()
+	c.setCardsHere(true)
+	defer c.setCardsHere(false)
+
+	// This program alone runs turns now, so a turn recorded as going on was
+	// left by a program that stopped. It ends as stopped, and is resumed.
+	if _, err := c.db.EndGoingRoleTurns(ctx, string(roleturn.Stopped), "alamino stopped while the turn was going on", c.now()); err != nil {
+		return err
+	}
+	r, err := c.newCardRunner(opts)
+	if err != nil {
+		return err
+	}
+	return r.loop(ctx, c)
+}
+
+// StartCards runs the cards in the background, as RunCards with Wait, until
+// Close is called. The app calls it once it is the only app running. A
+// problem that ends the run is told to failed, which may be nil.
+func (c *Core) StartCards(opts CardOptions, failed func(error)) {
+	opts.Wait, opts.UntilIdle = true, false
+	go func() {
+		if err := c.RunCards(context.Background(), opts); err != nil && failed != nil {
+			failed(err)
+		}
+	}()
+}
+
+func nilWhenStopped(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// startCards notes that this program runs the cards. It returns the context
+// they run in, which Close cancels, and the function to call once the run
+// has ended. They are run once at a time in a program, and not once the
+// core is closing.
+func (c *Core) startCards(ctx context.Context) (context.Context, func(), error) {
+	c.runs.Lock()
+	defer c.runs.Unlock()
+	if c.closing {
+		return nil, nil, errors.New("alamino is closing, so the cards are not run")
+	}
+	if c.cards != nil {
+		return nil, nil, errors.New("this program runs the cards already")
+	}
+	ctx, stop := context.WithCancel(ctx)
+	running := &runningCheck{stop: stop, ended: make(chan struct{})}
+	c.cards = running
+	c.running.Add(1)
+	return ctx, func() {
+		c.runs.Lock()
+		c.cards = nil
+		c.runs.Unlock()
+		stop()
+		close(running.ended)
+		c.running.Done()
+	}, nil
+}
+
+func (c *Core) setCardsHere(here bool) {
+	c.runs.Lock()
+	defer c.runs.Unlock()
+	c.cardsHere = here
+}
+
+// cardsRunBy says which program runs the cards now. Another program is seen
+// from the lock it holds, which ends with it however it ends.
+func (c *Core) cardsRunBy() Where {
+	c.runs.Lock()
+	here := c.cardsHere
+	c.runs.Unlock()
+	if here {
+		return Here
+	}
+	if held, err := filelock.Held(c.home.EngineRunning()); err == nil && held {
+		return Elsewhere
+	}
+	return Nowhere
+}
+
+func (c *Core) newCardRunner(opts CardOptions) (*cardRunner, error) {
+	e, err := c.Handoffs()
+	if err != nil {
+		return nil, err
+	}
+	// Written again each time, so they call this program and follow the
+	// home.
+	helpers, err := handoff.WriteShims(c.home, opts.Program)
+	if err != nil {
+		return nil, err
+	}
+	tools, err := c.tools().WriteCommands()
+	if err != nil {
+		return nil, err
+	}
+	runner, err := roleturn.New(roleturn.Config{Home: c.home, MaxRunning: opts.MaxRunning, Programs: c.agentPrograms})
+	if err != nil {
+		return nil, err
+	}
+	return &cardRunner{
+		opts: opts, runner: runner, engine: e, pathDirs: []string{helpers, tools},
+		busy: map[int64]bool{}, problems: map[int64]string{}, wake: make(chan struct{}, 1),
+	}, nil
+}
+
+// loop takes up each card that has a step to run and runs that step on a
+// goroutine of the card's own, so the cards go on side by side while the
+// turns of one card run one after the other. It reads the cards again when
+// a step ends and at each cardCheck.
+func (r *cardRunner) loop(ctx context.Context, c *Core) error {
+	var steps sync.WaitGroup
+	defer steps.Wait()
+	ticker := time.NewTicker(cardCheck)
+	defer ticker.Stop()
+	for {
+		cards, err := c.db.Cards(ctx)
+		if err != nil {
+			return nilWhenStopped(ctx, err)
+		}
+		started := false
+		for _, card := range cards {
+			if ctx.Err() != nil {
+				break
+			}
+			if r.isBusy(card.ID) {
+				continue
+			}
+			read, err := c.readCard(ctx, r.engine, card)
+			if err != nil {
+				r.tell(card.ID, err)
+				continue
+			}
+			step := stepOf(read, true)
+			if !step.runnable() {
+				continue
+			}
+			r.setBusy(card.ID, true)
+			started = true
+			steps.Add(1)
+			go func() {
+				defer steps.Done()
+				defer r.setBusy(card.ID, false)
+				var err error
+				if step.prepare {
+					err = c.prepareCard(ctx, card)
+				} else {
+					err = c.runTurn(ctx, r, read, step)
+				}
+				r.tell(card.ID, err)
+			}()
+		}
+		if r.opts.UntilIdle && !started && r.idle() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-r.wake:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *cardRunner) isBusy(cardID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.busy[cardID]
+}
+
+func (r *cardRunner) idle() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.busy) == 0
+}
+
+// setBusy notes that a step of a card runs or ended, and wakes the loop
+// when it ended.
+func (r *cardRunner) setBusy(cardID int64, busy bool) {
+	r.mu.Lock()
+	if busy {
+		r.busy[cardID] = true
+	} else {
+		delete(r.busy, cardID)
+	}
+	r.mu.Unlock()
+	if !busy {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// tell gives Problem what went wrong with a card, once each time it changes.
+func (r *cardRunner) tell(cardID int64, err error) {
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	r.mu.Lock()
+	changed := r.problems[cardID] != text
+	r.problems[cardID] = text
+	r.mu.Unlock()
+	if changed && err != nil && r.opts.Problem != nil {
+		r.opts.Problem(cardID, err)
+	}
+}

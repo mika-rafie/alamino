@@ -16,7 +16,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	gittest.Main(m)
+	gittest.Main(m, removePrograms)
 }
 
 // clock is the time every test's core tells.

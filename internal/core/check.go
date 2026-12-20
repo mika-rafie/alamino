@@ -178,7 +178,7 @@ func (c *Core) check(ctx context.Context, row db.Project, current ProjectRecipe,
 
 	// Git is told to pass over the copied files before they are there, so
 	// that nothing done in the tree sees them as new files to commit.
-	if err := repo.SetExcluded(current.Recipe.Copy); err != nil {
+	if err := c.exclude(ctx, row, current.Recipe.Copy); err != nil {
 		return err
 	}
 	if err := setup.Copy(row.Checkout, tree, current.Recipe.Copy); err != nil {
@@ -284,9 +284,9 @@ func (c *Core) startCheck(ctx context.Context, projectID int64) (context.Context
 	}, nil
 }
 
-// stopRuns stops every check, setup of the tools and measurement this
-// program runs, and returns once each has ended and its working tree is
-// gone. None starts after it.
+// stopRuns stops every check, setup of the tools, measurement and run of
+// the cards this program runs, and returns once each has ended and its
+// working tree is gone. None starts after it.
 func (c *Core) stopRuns() {
 	c.runs.Lock()
 	c.closing = true
@@ -295,6 +295,9 @@ func (c *Core) stopRuns() {
 	}
 	if c.tooling != nil {
 		c.tooling.stop()
+	}
+	if c.cards != nil {
+		c.cards.stop()
 	}
 	c.runs.Unlock()
 	c.running.Wait()
@@ -326,6 +329,10 @@ func (c *Core) runningNow() map[string]bool {
 	// look can be made at.
 	if held, err := filelock.Held(c.home.ToolsRunning()); err == nil && held {
 		running[c.home.ToolsRunning()] = true
+	}
+	// So does the run of the cards.
+	if held, err := filelock.Held(c.home.EngineRunning()); err == nil && held {
+		running[c.home.EngineRunning()] = true
 	}
 	entries, err := os.ReadDir(c.home.ChecksDir())
 	if err != nil {
