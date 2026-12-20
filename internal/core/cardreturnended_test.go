@@ -2,6 +2,7 @@ package core
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -155,5 +156,31 @@ func TestTheMergeOfACleanUpdateIsNoRolesCommit(t *testing.T) {
 		if !regexp.MustCompile("`" + regexp.QuoteMeta(role.Name) + "`, with [^:]*: 2 commits,").MatchString(body) {
 			t.Errorf("the pipeline does not count 2 commits for %s:\n%s", role.Name, body)
 		}
+	}
+}
+
+// A file the card removed and the default branch did not change since is
+// not written by a merge, so the worktree holding it again untracked, as a
+// tool's run makes it, does not stop an update.
+func TestAFileTheCardRemovedDoesNotStopAnUpdate(t *testing.T) {
+	asPerson(t)
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.started("Drop the cart", "two-pack")
+	en.fullyRun(card, map[string]string{"web/src/Cart.jsx": ""})
+	en.open(task.ID)
+	worktree := en.c.home.CardDir(itoa(card.ID))
+	cart := filepath.Join(worktree, "web", "src", "Cart.jsx")
+	if err := os.WriteFile(cart, []byte("// made again by a tool\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	en.origin.Write("docs/later.md", "# Later\n")
+	en.origin.Commit("a change on main")
+
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
+	if err != nil || done.Made == "" {
+		t.Fatalf("UpdateFromBase with a removed file back untracked = %+v, %v", done, err)
+	}
+	if text, err := os.ReadFile(cart); err != nil || string(text) != "// made again by a tool\n" {
+		t.Errorf("the untracked file is %q, %v after the update", text, err)
 	}
 }

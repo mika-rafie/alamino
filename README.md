@@ -745,7 +745,7 @@ A clean merge is made in alamino's clone, under the git identity you commit with
 When the push or `gh` failed after such a merge, the next `alamino pr update` merges nothing, brings the pull request up to date with that merge, and says so.
 A merge that conflicts is left in the card's worktree for the role that writes the change, and the card goes down the pack again from that role.
 It waits while the card's worktree holds a change to a tracked file that no role committed: send the card back, and a role commits or undoes it.
-A file git neither tracks nor ignores, such as a report a test run left, stays as it is, unless the default branch has a file at that path.
+A file git neither tracks nor ignores, such as a report a test run left, stays as it is, unless the default branch added, changed or removed a file at that path since the card parted from it.
 An update that was stopped in the middle of a conflicting merge is undone by the next update or send back, which says so.
 
 Once a card sent back or given a conflict went down its pack again, `alamino pr open` brings the pull request up to date: it runs the recipe on the new head and measures it, pushes it, writes the title and the text of the pull request again from what was recorded, and the pull request shows the new head.

@@ -105,6 +105,20 @@ func (c Clone) Between(ctx context.Context, from, to string) ([]string, error) {
 	return names(out), nil
 }
 
+// ChangedSince returns the files that differ between the commit two
+// histories last had in common and to: what the history of to changed
+// since it parted from that of from, from the top of the repository.
+func (c Clone) ChangedSince(ctx context.Context, from, to string) ([]string, error) {
+	if err := checkCommits(from, to); err != nil {
+		return nil, err
+	}
+	out, err := git.RunRaw(ctx, c.dir, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", from+"..."+to)
+	if err != nil {
+		return nil, fmt.Errorf("list what %s changed since %s: %w", to, from, err)
+	}
+	return names(out), nil
+}
+
 // Touched returns every file that a commit of head's history that is not in
 // base's added, changed or removed, each once. A file a commit added and a
 // later one removed is among them: it is in what a push of head sends,

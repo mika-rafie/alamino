@@ -314,15 +314,16 @@ func trackedCopy(ctx context.Context, repo clone.Clone, commit string, copied []
 
 // overwritten returns the first file of the worktree of a card that git
 // neither tracks nor ignores and that a merge of merged into head would
-// write: one merged has and head has not, or one in a folder where merged
-// has a file, or a folder where it has one. git refuses such a merge.
-// Every other such file stays as it is through a merge.
+// write: one the default branch added, changed or removed since head parted from
+// it, or one in a folder where it did, or a folder where it did. git
+// refuses such a merge. Every other such file stays as it is through a
+// merge, such as one the card removed and the default branch left alone.
 func overwritten(ctx context.Context, repo clone.Clone, dir, head, merged string) (string, error) {
 	w, err := repo.WorkState(ctx, dir)
 	if err != nil || len(w.Untracked) == 0 {
 		return "", err
 	}
-	written, err := repo.Between(ctx, head, merged)
+	written, err := repo.ChangedSince(ctx, head, merged)
 	if err != nil {
 		return "", err
 	}

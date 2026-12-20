@@ -79,6 +79,14 @@ func TestTheDiffOfTwoCommitsCountsTheLinesOfEachFile(t *testing.T) {
 	if err != nil || !slices.Equal(between, []string{"api/total.py", "web/logo.bin"}) {
 		t.Errorf("Between = %v, %v", between, err)
 	}
+	// What base changed since the card parted from it is nothing, and what
+	// the card changed since is what it changed.
+	if since, err := c.ChangedSince(ctx, head, base); err != nil || len(since) != 0 {
+		t.Errorf("ChangedSince of the base = %v, %v", since, err)
+	}
+	if since, err := c.ChangedSince(ctx, base, head); err != nil || !slices.Equal(since, between) {
+		t.Errorf("ChangedSince of the head = %v, %v, want %v", since, err, between)
+	}
 	if ids, err := c.Commits(ctx, base, head); err != nil || len(ids) != 2 || ids[0] != head {
 		t.Errorf("Commits = %v, %v, want 2, the head first", ids, err)
 	}
@@ -134,6 +142,9 @@ func TestWhatReadsCommitsRefusesWhatIsNotACommitID(t *testing.T) {
 		}
 		if _, err := c.Between(ctx, bad, base); err == nil {
 			t.Errorf("Between read %q", bad)
+		}
+		if _, err := c.ChangedSince(ctx, bad, base); err == nil {
+			t.Errorf("ChangedSince read %q", bad)
 		}
 		if _, err := c.Touched(ctx, bad, base); err == nil {
 			t.Errorf("Touched read %q", bad)
