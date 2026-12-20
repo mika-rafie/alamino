@@ -42,6 +42,15 @@ type Forge struct {
 	// Fail makes a command, given by its first two words such as
 	// "pr merge", fail and print the text on its standard error.
 	Fail map[string]string `json:"fail,omitempty"`
+	// Prints makes a command, given by its first two words, do what it
+	// does and print the text instead of what it prints, as a gh whose
+	// answer changed would.
+	Prints map[string]string `json:"prints,omitempty"`
+	// Waits makes a command, given by its first two words, wait until the
+	// file named exists before it reads the forge, as a GitHub that answers
+	// slowly would, so a test can act while a caller waits on it. The call
+	// is logged before it waits.
+	Waits map[string]string `json:"waits,omitempty"`
 }
 
 // PR is one pull request.

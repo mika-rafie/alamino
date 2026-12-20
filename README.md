@@ -15,7 +15,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
-| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, and the pull request of a card is opened, shown and approved from the command and from the Pull requests screen of the app, and a card ends by a merge, a drop or a pull request closed on GitHub |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, the pull request of a card is opened, shown, sent back, updated from its base and approved from the command, and opened, shown and approved from the Pull requests screen of the app, and a card ends by a merge, a drop or a pull request closed on GitHub |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
@@ -50,6 +50,7 @@ What works today:
 - `alamino task start` starts a card of a task, and its roles run down their pack, one turn after the other, while the app is open or while `alamino card run` runs.
   `alamino task show` says where the card stands, `alamino card turns` lists each turn of its roles, and `alamino card answer` and `alamino card retry` answer a role that asked a question and run again what failed.
 - `alamino pr open` opens the pull request of a card that went down its whole pack, `alamino pr show` shows it as GitHub has it, and `alamino pr approve` merges it.
+  `alamino pr send-back` sends the card back to its pack with your comment, `alamino pr update` brings the default branch into it, and `alamino pr open` then brings the pull request up to date.
 - `alamino task drop` ends the card of a started task, a pull request closed on GitHub ends its card too, and `alamino card sweep` removes what an end that was cut short left.
 
 alamino used to be a gate in front of `git push`.
@@ -448,6 +449,8 @@ A task that has a card is shown with its line of steps: one step per role of its
 `alamino task show` and the task panel of the app show the steps of the task's card.
 Once its pull request is open, the card is in review: it waits for your approval, and is listed with what waits on you, unless something alamino recorded holds Approve back, such as its own test run that did not pass, which the approval step then says.
 What only GitHub knows, such as the checks, is read by `alamino pr show` and `alamino pr approve`, and not on every look at the board.
+A card sent back from its pull request has every role step and the pull request step open again, and one whose update from base conflicts has them open from the role that writes the change.
+Once it went down its pack again, the card is at the pull request step until the pull request shows its new head.
 A task done by a merge says merged, and a task dropped because its pull request was closed on GitHub says so.
 
 ### Run a task down its roles
@@ -694,7 +697,7 @@ Quality in the app shows the same scores, measures the same way with neither opt
 It compares a score with the measurement before only when both ran the same tools, and draws no score that was not taken.
 One setup or measurement runs at a time, in either program.
 
-### Open and approve the pull request of a card
+### Open, update and approve the pull request of a card
 
 A task started with a pack becomes a card: a branch of alamino's clone with a worktree under `cards/` in the data folder, where the roles of the pack take turns.
 Once its last role handed off and no turn of it runs, the card's pull request can be opened.
@@ -731,12 +734,39 @@ A pull request with no check is not held back by checks.
 Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
 A merge made on GitHub is found the same way by the next `alamino pr show`, or by the program that runs the cards, which asks every 5 minutes.
 A pull request closed on GitHub without a merge ends the card the same way and drops its task, and one reopened, or reopened and merged, after that is not taken up again.
+`alamino pr send-back`, `alamino pr update` and `alamino pr open` ask GitHub first, so a pull request merged or closed there is not commented on, pushed to or written again: the command is refused, and the card ends as `alamino pr show` ends it.
 Once the merge is done, `alamino pr approve` exits 0 even when what follows it failed: it says what was left, and the next `alamino pr show` finishes it.
+
+While the pull request is open and no role has the card, two more things can be done with it.
+
+```sh
+alamino pr send-back 12 "Keep the old endpoint working for a release."
+alamino pr update 12
+```
+
+`alamino pr send-back` posts your comment on the pull request, then gives the card back to the first role of its pack with the comment, and the card goes down the whole pack again on the same branch.
+The comment can also come from a file with `--file`, or from standard input with `-`.
+It reaches `gh` on its standard input and the role as data, and nothing in it is run.
+When `gh` posted a comment and did not confirm it, the card is not sent back, and sending it back again with the same comment finds it and does not post it twice.
+
+`alamino pr update` fetches the default branch into alamino's clone and merges it into the card's branch, unless the branch has it already.
+A clean merge is made in alamino's clone, under the git identity you commit with, then tested and measured like the final commit, pushed, and the pull request shows it, with its title and text written again.
+When the push or `gh` failed after such a merge, the next `alamino pr update` merges nothing, brings the pull request up to date with that merge, and says so.
+A merge that conflicts is left in the card's worktree for the role that writes the change, and the card goes down the pack again from that role.
+It waits while the card's worktree holds a change to a tracked file that no role committed: send the card back, and a role commits or undoes it.
+A file git neither tracks nor ignores, such as a report a test run left, stays as it is, unless the default branch added, changed or removed a file at that path since the card parted from it.
+An update that was stopped in the middle of a conflicting merge is undone by the next update or send back, which says so.
+
+Once a card sent back or given a conflict went down its pack again, `alamino pr open` brings the pull request up to date: it runs the recipe on the new head and measures it, pushes it, writes the title and the text of the pull request again from what was recorded, and the pull request shows the new head.
+So the tests, the scores and the risks in its text are of the commit Approve merges.
+Approve waits until then.
 
 | Command | What it does |
 | --- | --- |
-| `alamino pr open <task>` | Runs the recipe on the final commit, measures it, pushes the card's branch and opens its pull request. |
+| `alamino pr open <task>` | Runs the recipe on the final commit, measures it, pushes the card's branch and opens its pull request, or brings an open one up to date. |
 | `alamino pr show <task>` | Shows the pull request as GitHub has it now, and what you can do with it. |
+| `alamino pr send-back <task> <comment>` | Comments on the pull request and sends the card back to its pack. |
+| `alamino pr update <task>` | Merges the default branch into the card's branch, and pushes a clean merge to the pull request. |
 | `alamino pr approve <task>` | Says what it would merge, and merges it with `--yes`. |
 
 Each prints JSON with `--json`: `alamino pr approve` without `--yes` prints the pull request it would merge.
@@ -793,8 +823,8 @@ What is true today:
   `alamino project remove`, or removing the project in the window, deletes it.
   A password or a token written into an `origin` address is taken out before the address is stored, so the clone fetches with the credentials git finds itself, your SSH key or your credential helper.
 - **alamino talks to the origin of a project you register, and to PyPI and GitHub only when you set up its quality tools.**
-  `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it.
-  `alamino pr open` pushes the branch of a card to it from alamino's clone, with the credentials git finds itself, and nothing else is ever pushed.
+  `alamino project add` and `alamino project refresh`, and adding or refreshing a project in the window, run `git` to fetch the default branch from it, and so does `alamino pr update`.
+  `alamino pr open` and `alamino pr update` push the branch of a card to it from alamino's clone, with the credentials git finds itself, only ever moving it forward, and nothing else is ever pushed.
   Your checkout is only read.
   `alamino tools setup`, and setting the tools up in the window, install `tree-sitter` and `tree-sitter-language-pack` from `pypi.org` with `pip`, and the language pack fetches its grammars from its releases on `github.com`.
   Nothing else reaches those places, and the setup runs only when you ask for it.
@@ -852,7 +882,8 @@ What is true today:
   The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
 - **alamino acts on GitHub with your login.**
-  `alamino pr open`, `alamino pr show` and `alamino pr approve`, and Open, the Pull requests screen and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read and merge the pull request of a card.
+  `alamino pr open`, `alamino pr show`, `alamino pr send-back`, `alamino pr update` and `alamino pr approve`, and Open, the Pull requests screen and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read, comment on, bring up to date and merge the pull request of a card.
+  A comment you send back is posted as you typed it, through `gh`'s standard input.
   While the cards run, in the app or with `alamino card run --watch`, alamino also reads the pull request of each card in review that way every 5 minutes, and changes nothing on GitHub.
   The text of a pull request is written from what alamino recorded of the card, and never holds a file the recipe copies: a branch with a commit that adds one is not pushed.
   A merge can start a deploy, so `alamino pr approve` merges only with `--yes`, and the app only after a confirmation that names the branch and the subject, only the head commit it showed and tested, and only while the status of the pull request allows it.
@@ -874,13 +905,18 @@ What is true today:
   Each card is a branch of the app's clone with one working tree under `cards/` in the data folder, and its roles take turns there.
   The commands a role runs to take, finish and hand on work (`ready_for_next.sh` and the others) are scripts under `helpers/` in the data folder, readable by your user only, that run `alamino handoff`.
   They pass what a role writes to git as arguments, keep its handoffs and its questions in the database, and fetch nothing.
-  A role pushes nothing: only `alamino pr open` pushes the branch of a card.
+  A role pushes nothing: only `alamino pr open` and `alamino pr update` push the branch of a card.
 - **alamino keeps how each turn of a role went, and nothing of what its agent said.**
   The database keeps the role, why it ran, the agent, its session, how it ended, how long it ran and the tokens it reported.
   What the agent printed goes to the live log of the turn under `logs/turns/`, readable by your user only.
   A question a role asks you and your answer are kept, since the role is given them.
 - **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
+
+What the role pipeline adds when the rest of it lands, in phase 3:
+
+- **The app sends a card back and updates it from its base with your login.**
+  Sending back and updating a pull request in the window will run `gh` and `git` as `alamino pr send-back` and `alamino pr update` do.
 
 ## Development
 

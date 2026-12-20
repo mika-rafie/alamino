@@ -203,6 +203,10 @@ func (e *Engine) Send(ctx context.Context, s Seat, draftPath string) (Sent, erro
 			return nil
 		}
 		if kind == db.HandoffGit {
+			if merge := unmerged(ctx, s.Dir, r, mine); merge != "" {
+				refusal = refuse(1, "Result commit %s does not hold commit %s of the default branch, which the update from base merged into the card: run git merge %s, resolve the conflict, commit the merge, and hand the card on.", shortCommit(commit), shortCommit(merge), merge)
+				return nil
+			}
 			changed, err := git.Run(ctx, s.Dir, "diff", "--name-only", s.Card.BaseCommit, commit)
 			if err != nil {
 				return fmt.Errorf("compare the card with where it started: %w", err)
@@ -385,4 +389,18 @@ func deliveries(p *pack.Pack, sender, kind string, recipients []string) []db.New
 		}
 	}
 	return items
+}
+
+// unmerged returns the commit of the default branch that a conflicting
+// update from base gave the role with one of the items in process, and that
+// the worktree's HEAD does not hold, or empty. A role given a conflict hands
+// the card on with the merge in its commit: one it aborted would send the
+// card down its pack as if it were updated.
+func unmerged(ctx context.Context, dir string, r db.CardRecords, mine []db.InboxItem) string {
+	for _, item := range mine {
+		if ret, ok := r.ReturnOf(item.HandoffID); ok && ret.Kind == db.ReturnUpdate && ret.Made == "" && !holds(ctx, dir, ret.Merged) {
+			return ret.Merged
+		}
+	}
+	return ""
 }

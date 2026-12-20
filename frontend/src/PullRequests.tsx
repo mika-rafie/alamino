@@ -563,8 +563,8 @@ function Act({ pr, run, openings, keep }: ActProps) {
             return Promise.resolve();
           },
           "stop-open": () => core.stopOpening(pr.task).then(keep),
-          // Send back and Update from base go here, as controls of the
-          // status of the pull request, once the core has them.
+          // Send back and Update from base are in the status, and Controls
+          // leaves them out until a follow-up adds their calls here.
         }}
       />
       {confirming && (

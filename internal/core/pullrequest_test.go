@@ -699,10 +699,28 @@ func TestTheCoreDoesExactlyWhatThePullRequestStatusEnables(t *testing.T) {
 			_, err := en.approve(task)
 			return err
 		},
+		status.SendBack: func(en *ending, task int64) error {
+			_, err := en.c.SendBack(ctx, task, "Keep the old endpoint.")
+			return err
+		},
+		status.UpdateFromBase: func(en *ending, task int64) error {
+			_, err := en.c.UpdateFromBase(ctx, task, OpenProgress{})
+			return err
+		},
 		status.StopOpening: func(en *ending, task int64) error {
 			_, err := en.c.StopOpening(ctx, task)
 			return err
 		},
+	}
+	// The enabled actions are done in this order, the ones that change the
+	// least first.
+	order := []status.Action{status.UpdateFromBase, status.OpenPullRequest, status.SendBack, status.Approve}
+	sentBack := func(t *testing.T) (*ending, int64) {
+		en, task, _ := approvable(t, checkable(printsEnv()))
+		if _, err := en.c.SendBack(ctx, task.ID, "Keep the old endpoint."); err != nil {
+			t.Fatal(err)
+		}
+		return en, task.ID
 	}
 	states := map[string]func(t *testing.T) (*ending, int64){
 		"not started": func(t *testing.T) (*ending, int64) {
@@ -741,6 +759,18 @@ func TestTheCoreDoesExactlyWhatThePullRequestStatusEnables(t *testing.T) {
 			en, task, _ := approvable(t, checkable(printsEnv()))
 			return en, task.ID
 		},
+		"sent back": sentBack,
+		"fully run again": func(t *testing.T) (*ending, int64) {
+			en, task := sentBack(t)
+			card, err := en.c.db.CardOfTask(ctx, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			library, _ := en.c.packs()
+			p, _ := library.Pack(card.Pack)
+			en.downFrom(card, p.Entry().Name, nil)
+			return en, task
+		},
 		"merged": func(t *testing.T) (*ending, int64) {
 			en, task, _ := approvable(t, checkable(printsEnv()))
 			if _, err := en.approve(task.ID); err != nil {
@@ -751,29 +781,39 @@ func TestTheCoreDoesExactlyWhatThePullRequestStatusEnables(t *testing.T) {
 	}
 	for name, state := range states {
 		t.Run(name, func(t *testing.T) {
+			asPerson(t)
 			en, task := state(t)
 			controls := en.show(task).Status.Controls
 			if len(controls) != len(acts) {
 				t.Fatalf("the status has %d controls and the test knows %d", len(controls), len(acts))
 			}
-			// The disabled ones first: an action that is done changes the
-			// state.
-			slices.SortFunc(controls, func(a, b status.Control) int {
-				if a.Enabled == b.Enabled {
-					return 0
+			// The disabled ones first, then the enabled ones in their order:
+			// an action that is done changes the state.
+			slices.SortStableFunc(controls, func(a, b status.Control) int {
+				rank := func(c status.Control) int {
+					if !c.Enabled {
+						return -1
+					}
+					return slices.Index(order, c.Action)
 				}
-				if a.Enabled {
-					return 1
-				}
-				return -1
+				return rank(a) - rank(b)
 			})
+			acted := false
 			for _, control := range controls {
 				act, known := acts[control.Action]
 				if !known {
 					t.Fatalf("the test does not know the action %s", control.Action)
 				}
+				if control.Enabled && acted {
+					// What was done can have disabled this one: it is then
+					// done on the state as it was.
+					if now, _ := en.show(task).Status.Control(control.Action); !now.Enabled {
+						en, task = state(t)
+					}
+				}
 				err := act(en, task)
 				if control.Enabled {
+					acted = true
 					if err != nil {
 						t.Errorf("%s is enabled and was refused: %v", control.Action, err)
 					}
@@ -1100,7 +1140,7 @@ func TestAPullRequestIsOpenedByOneProgramAtATime(t *testing.T) {
 		t.Fatalf("TryLock: %v, %v", held, err)
 	}
 	_, err = en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
-	if err == nil || !strings.Contains(err.Error(), "being opened by another alamino program") {
+	if err == nil || !strings.Contains(err.Error(), "by another alamino program") {
 		t.Errorf("opened while another program opens it: %v", err)
 	}
 	if _, ok := en.fake.Last("pr", "create"); ok || en.onGitHub(card.Branch) {

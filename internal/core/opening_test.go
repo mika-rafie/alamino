@@ -181,6 +181,64 @@ func TestAnOpeningTellsItsMeasurementAndItsPush(t *testing.T) {
 	}
 }
 
+// Bringing an open pull request up to date is an opening too: the status
+// says this program does it, with one reason on every other control, only
+// the program that does it stops it, and a stop pushes nothing and leaves
+// the pull request showing what it showed.
+func TestBringingAPullRequestUpToDateIsStoppedAsAnOpeningIs(t *testing.T) {
+	en, task, head := approvable(t, checkable(printsEnv()))
+	if _, err := en.c.SendBack(ctx, task.ID, "Keep the old endpoint."); err != nil {
+		t.Fatal(err)
+	}
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	library, _ := en.c.packs()
+	p, _ := library.Pack(card.Pack)
+	en.downFrom(card, p.Entry().Name, nil)
+	set, err := en.c.SetRecipe(ctx, "shop", waitedRecipe())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	ended := openingHere(t, en, task.ID)
+
+	shown := en.pullRequest(task.ID).Status
+	const why = "The pull request of this card is being brought up to date."
+	for _, control := range shown.Controls {
+		if control.Action == status.StopOpening {
+			if !control.Enabled {
+				t.Errorf("Stop opening is disabled while this program brings the pull request up to date: %q", control.Reason)
+			}
+			continue
+		}
+		if control.Enabled || control.Reason != why {
+			t.Errorf("%s is %+v while this program brings the pull request up to date, want %q", control.Action, control, why)
+		}
+	}
+	if !shown.Opening {
+		t.Error("the status does not say this program brings the pull request up to date")
+	}
+
+	stopped, err := en.c.StopOpening(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("StopOpening: %v", err)
+	}
+	measuredNothing(t, en)
+	if err := <-ended; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "was stopped") {
+		t.Errorf("the stopped update ended with %v, want the stop", err)
+	}
+	if again, _ := stopped.Status.Control(status.OpenPullRequest); stopped.Status.Opening || stopped.Shown != head || !again.Enabled {
+		t.Errorf("the pull request after the stop is %+v, want it showing %s with Update enabled again", stopped, head)
+	}
+	if pushed := strings.TrimSpace(en.origin.Git("rev-parse", "refs/heads/"+card.Branch)); pushed != head {
+		t.Errorf("a stopped update pushed %s over %s", pushed, head)
+	}
+}
+
 // A drop while this program opens the pull request of the card would end
 // the card under the opening. The status holds Drop with the reason while
 // the opening runs, and the core refuses it for that reason, so the two

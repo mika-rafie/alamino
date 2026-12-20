@@ -27,6 +27,7 @@ var migrations = []migration{
 	{name: "cards and handoffs", sql: cardsStep},
 	{name: "pull requests of cards", sql: cardPullRequestStep},
 	{name: "role turns", sql: roleTurnsStep},
+	{name: "returns of cards", sql: cardReturnsStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -388,6 +389,45 @@ CREATE TABLE card_setup (
 	copied     TEXT NOT NULL DEFAULT '[]',
 	retried_at TEXT NOT NULL DEFAULT '',
 	CHECK (passed = 0 OR (reason = '' AND ended_at <> ''))
+) STRICT;
+`
+
+// A return of a card is a person sending its pull request back to the
+// pack, or the app bringing the default branch into it (Update from base).
+//
+// A send back keeps the person's comment, and an update the commit of the
+// default branch it merged. head is the commit the card's branch was at when
+// it was asked. A return that gives the card back to a role names the
+// handoff that delivered it: a send back always, to the entry role of the
+// pack, and an update whose merge conflicts, to the role that writes the
+// change. That handoff is of type task, from no role, as the task the card
+// started with is. An update whose merge was clean gives the card to no role:
+// made is the merge commit the app made then.
+//
+// A send back tried and not recorded, since gh did not confirm its comment,
+// keeps the comment and how many comments of that text the person had on
+// the pull request before its first try, so the next try takes one more for
+// its own and does not post it twice. A send back recorded clears it.
+const cardReturnsStep = `
+CREATE TABLE card_return (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	card_id    INTEGER NOT NULL REFERENCES card (id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL CHECK (kind IN ('send-back', 'update')),
+	handoff_id INTEGER UNIQUE REFERENCES handoff (id) ON DELETE CASCADE,
+	comment    TEXT NOT NULL DEFAULT '',
+	head       TEXT NOT NULL CHECK (head <> ''),
+	merged     TEXT NOT NULL DEFAULT '',
+	made       TEXT NOT NULL DEFAULT '',
+	at         TEXT NOT NULL,
+	CHECK ((kind = 'send-back') = (comment <> '')),
+	CHECK ((kind = 'update') = (merged <> '')),
+	CHECK ((handoff_id IS NULL) = (made <> ''))
+) STRICT;
+CREATE INDEX card_return_by_card ON card_return (card_id, id);
+CREATE TABLE send_back_try (
+	card_id INTEGER PRIMARY KEY REFERENCES card (id) ON DELETE CASCADE,
+	comment TEXT NOT NULL CHECK (comment <> ''),
+	seen    INTEGER NOT NULL CHECK (seen >= 0)
 ) STRICT;
 `
 

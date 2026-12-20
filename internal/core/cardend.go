@@ -103,7 +103,7 @@ func (c *Core) dropStarted(ctx context.Context, row db.Task, card db.Card) (err 
 		return err
 	}
 	if !held {
-		return fmt.Errorf("the pull request of task %d is being opened, or its card ended, by another alamino program: try again once that ends", row.ID)
+		return fmt.Errorf("the pull request of task %d is being opened, brought up to date or approved, or its card sent back, updated from its base or ended, by another alamino program: try again once that ends", row.ID)
 	}
 	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	// The pull request can have been opened between the look and the lock.

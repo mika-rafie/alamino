@@ -391,7 +391,10 @@ func printTask(out io.Writer, task core.Task) error {
 // stepCommands is the command that does each action at a step of the card
 // of a task, with the number of the task to write in.
 var stepCommands = map[status.Action]string{
-	status.Approve: "alamino pr approve %d",
+	status.OpenPullRequest: "alamino pr open %d",
+	status.SendBack:        "alamino pr send-back %d <comment>",
+	status.UpdateFromBase:  "alamino pr update %d",
+	status.Approve:         "alamino pr approve %d",
 }
 
 // commandFor is what a person types to do an action on a task.
@@ -401,6 +404,11 @@ func commandFor(action status.Action, id int64) string {
 	}
 	if command, has := stepCommands[action]; has {
 		return fmt.Sprintf(command, id)
+	}
+	if action == status.StopOpening {
+		// An opening is stopped by the program that runs it, and Ctrl-C
+		// stops the one alamino pr open runs.
+		return "Ctrl-C where alamino pr open runs"
 	}
 	return "in the app"
 }

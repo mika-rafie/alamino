@@ -11,6 +11,7 @@ metadata:
 A started task has a card (the `handoff` skill).
 The run of the cards makes the card's worktree ready with the confirmed recipe, then runs the roles of its pack one turn at a time, until the card went down the whole pack, a role waits for the person, or a step failed.
 It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it, though Open and Approve wait while a turn of the card is recorded as going on or the card waits to run (`cardRead.running`).
+A send back, or an update from base that conflicts, gives the card an item again (the `handoff` skill), and the run takes it up as any other at its next look; the turn tells the role which it is and gives the comment as data (`promptOf`, with `handoff.Facts.Base` for the base).
 
 ## Owners
 

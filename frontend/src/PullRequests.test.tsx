@@ -203,6 +203,26 @@ function show(parts: Partial<Core>, task: number | null = 5): StandIn {
   return stand;
 }
 
+const sendBackControl: Control = { action: "send-back", label: "Send back", enabled: true, reason: "" };
+const updateControl: Control = { action: "update-from-base", label: "Update from base", enabled: true, reason: "" };
+
+describe("The controls the window does not do yet", () => {
+  it("leaves Send back and Update from base out of the screen, which a follow-up adds", async () => {
+    const pr = anOpenPullRequest();
+    pr.status.controls = [...pr.status.controls, sendBackControl, updateControl];
+    show({ showPullRequest: () => Promise.resolve(pr) });
+
+    const group = await screen.findByRole("group", { name: "What can be done with the pull request of task 5" });
+    expect(within(group).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Open the pull request",
+      "Approve",
+      "Stop opening",
+    ]);
+    expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update from base" })).toBeNull();
+  });
+});
+
 describe("The list of the cards", () => {
   it("lists the started cards, each opening its pull request", async () => {
     const showPullRequest = vi.fn((task: number) =>

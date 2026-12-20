@@ -98,6 +98,7 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   The page's own access to Wails' dialogs is not used: only `internal/desktop` opens one.
 - A screen sends a change through `useWrite` in `frontend/src/write.ts`, which sends one at a time and keeps the reason the Go side refused it, shown as text.
 - A control of an answer of the Go side, of a task or of an item of a plan, is drawn by `Controls` in `frontend/src/Controls.tsx`, enabled or disabled with its reason, and a disabled one sends nothing when it is pressed.
+  The actions of `notDrawnYet` there (Send back and Update from base for now) are left out until the window calls them, and the status is never changed to fit the window.
   A form a control opens checks the control again when it is sent, and says its reason instead of sending while it is disabled.
 - The task panel, the project panel and the panel of a plan item share `Panel`: it takes the focus when it opens, and Escape closes it unless an edit inside it took the key first, which ends the edit instead.
 - `OpenExternal` opens `https` addresses only, with a host, without userinfo or control characters, and within a length limit.

@@ -117,6 +117,13 @@ func TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt(t *testing.
 		{"fully run", openable(), false},
 		{"measured elsewhere", func() CardEndFacts { f := openable(); f.Tools = ToolsUsedElsewhere; return f }(), false},
 		{"opened", approvable(), false},
+		// Bringing an open pull request up to date is an opening too, and
+		// holds the lock that Updating sees.
+		{"brought up to date here", func() CardEndFacts {
+			f := approvable()
+			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
+			return f
+		}(), true},
 	} {
 		got := OfPullRequest(c.facts)
 		stop, _ := got.Control(StopOpening)
@@ -125,6 +132,47 @@ func TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt(t *testing.
 		}
 		if !c.enabled && !strings.Contains(stop.Reason, "not opening the pull request of this card") {
 			t.Errorf("%s: Stop opening is disabled because %q", c.name, stop.Reason)
+		}
+	}
+}
+
+// While this program opens the pull request of a card, or brings it up to
+// date, every other control says so once, and not that another program
+// holds it.
+func TestWhatThisProgramOpensIsSaidOnceByEveryControl(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		facts CardEndFacts
+		want  string
+	}{
+		{"opening", func() CardEndFacts {
+			f := openable()
+			f.Opening, f.Updating, f.Tools = true, true, MeasuringHere
+			return f
+		}(),
+			"The pull request of this card is being opened."},
+		{"bringing up to date", func() CardEndFacts {
+			f := approvable()
+			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
+			return f
+		}(), "The pull request of this card is being brought up to date."},
+	} {
+		for _, control := range OfPullRequest(c.facts).Controls {
+			if control.Action == StopOpening || control.Action == Approve && c.facts.Number == 0 ||
+				(control.Action == SendBack || control.Action == UpdateFromBase) && c.facts.Number == 0 {
+				continue
+			}
+			if control.Enabled || control.Reason != c.want {
+				t.Errorf("%s: %s is %+v, want disabled because %q", c.name, control.Action, control, c.want)
+			}
+		}
+	}
+	// Another program, or this one sending the card back, says it is held.
+	held := approvable()
+	held.CardHead, held.Updating = "fedcba", true
+	for _, control := range OfPullRequest(held).Controls {
+		if control.Action != StopOpening && !strings.Contains(control.Reason, "by an alamino program") {
+			t.Errorf("held elsewhere: %s is %+v", control.Action, control)
 		}
 	}
 }
@@ -209,7 +257,7 @@ func TestThePullRequestOfACardIsNoneOpenMergedOrClosed(t *testing.T) {
 				t.Errorf("%s: %+v is enabled or says why it is not", c.state, control)
 			}
 		}
-		if want := []Action{OpenPullRequest, Approve, StopOpening}; !slices.Equal(actions, want) {
+		if want := []Action{OpenPullRequest, Approve, SendBack, UpdateFromBase, StopOpening}; !slices.Equal(actions, want) {
 			t.Errorf("%s: the controls are %v, want %v", c.state, actions, want)
 		}
 		if _, ok := got.Control(Measure); ok {
@@ -239,7 +287,11 @@ func TestTheLineOfACardShowsItsPullRequestFromTheRecordsAlone(t *testing.T) {
 		{"open with its test run failed", recorded(func(f *CardEndFacts) { f.CommandsFailed = 1 }),
 			PullRequestFacts{State: PullRequestOpen, Number: 7, ApproveBlocked: "The app's own run of the recipe on the commit shown did not pass: 1 test or lint command failed."}},
 		{"open with a role on it again", recorded(func(f *CardEndFacts) { f.Busy = true }),
-			PullRequestFacts{State: PullRequestOpen, Number: 7, ApproveBlocked: "A role of this card has it again, so what the pull request holds is not settled."}},
+			PullRequestFacts{
+				State: PullRequestOpen, Number: 7, ApproveBlocked: "A role of this card has it again, so what the pull request holds is not settled.",
+				SendBackBlocked: "A role of this card has it now: it goes back to its pack only once that role is through.",
+				UpdateBlocked:   "A role of this card has it now: it goes back to its pack only once that role is through.",
+			}},
 		{"merged", recorded(func(f *CardEndFacts) { f.Merged = true }), PullRequestFacts{State: PullRequestMerged, Number: 7}},
 		{"closed", recorded(func(f *CardEndFacts) { f.Closed = true }), PullRequestFacts{State: PullRequestClosed, Number: 7}},
 	} {
@@ -272,7 +324,9 @@ func TestTheApproveStepHoldsTheApproveControl(t *testing.T) {
 		} {
 			s := Of(Facts{Card: &c.card})
 			approve := s.Steps[len(s.Steps)-1]
-			if approve.Kind != ApproveStep || len(approve.Controls) != 1 {
+			// Send back and Update from base follow Approve while the card
+			// is at its approval.
+			if approve.Kind != ApproveStep || len(approve.Controls) == 0 {
 				t.Fatalf("%s/%s: the approve step is %+v", p.Name, c.name, approve)
 			}
 			got := approve.Controls[0]

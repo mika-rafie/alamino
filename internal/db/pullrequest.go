@@ -89,6 +89,31 @@ func (d *DB) PullRequestOfCard(ctx context.Context, cardID int64) (PullRequest, 
 		`SELECT `+pullRequestColumns+` FROM card_pull_request WHERE card_id = ?`, cardID)))
 }
 
+// ShowPullRequestAt records that the pull request of a card was brought up
+// to date: the head pushed to it is the commit shown now, and the sample
+// the measurement of that commit. Only an open pull request is changed, and
+// it returns ErrNotOpen for one that was merged or closed, and ErrNotFound
+// when the card has none.
+func (d *DB) ShowPullRequestAt(ctx context.Context, cardID int64, commit string, sampleID int64, at time.Time) error {
+	result, err := d.sql.ExecContext(ctx,
+		`UPDATE card_pull_request SET shown_commit = ?, shown_at = ?, sample_id = ? WHERE card_id = ? AND merged_at = '' AND closed_at = ''`,
+		commit, timeText(at), sampleID, cardID)
+	if err != nil {
+		return fmt.Errorf("record the head shown by the pull request of card %d: %w", cardID, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("record the head shown by the pull request of card %d: %w", cardID, err)
+	} else if changed > 0 {
+		return nil
+	}
+	if _, ok, err := d.PullRequestOfCard(ctx, cardID); err != nil {
+		return err
+	} else if !ok {
+		return ErrNotFound
+	}
+	return ErrNotOpen
+}
+
 // MarkPullRequestMerged records that the pull request of a card was merged,
 // as the commit given. One that is recorded merged already keeps what it
 // has, so the first record of a merge is the one kept. It returns

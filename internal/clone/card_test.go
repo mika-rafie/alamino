@@ -79,11 +79,19 @@ func TestTheDiffOfTwoCommitsCountsTheLinesOfEachFile(t *testing.T) {
 	if err != nil || !slices.Equal(between, []string{"api/total.py", "web/logo.bin"}) {
 		t.Errorf("Between = %v, %v", between, err)
 	}
-	if n, err := c.Commits(ctx, base, head); err != nil || n != 2 {
-		t.Errorf("Commits = %d, %v, want 2", n, err)
+	// What base changed since the card parted from it is nothing, and what
+	// the card changed since is what it changed.
+	if since, err := c.ChangedSince(ctx, head, base); err != nil || len(since) != 0 {
+		t.Errorf("ChangedSince of the base = %v, %v", since, err)
 	}
-	if n, err := c.Commits(ctx, head, base); err != nil || n != 0 {
-		t.Errorf("Commits the other way = %d, %v, want 0", n, err)
+	if since, err := c.ChangedSince(ctx, base, head); err != nil || !slices.Equal(since, between) {
+		t.Errorf("ChangedSince of the head = %v, %v, want %v", since, err, between)
+	}
+	if ids, err := c.Commits(ctx, base, head); err != nil || len(ids) != 2 || ids[0] != head {
+		t.Errorf("Commits = %v, %v, want 2, the head first", ids, err)
+	}
+	if ids, err := c.Commits(ctx, head, base); err != nil || len(ids) != 0 {
+		t.Errorf("Commits the other way = %v, %v, want none", ids, err)
 	}
 }
 
@@ -104,6 +112,22 @@ func TestTouchedNamesAFileThatACommitAddedAndALaterOneRemoved(t *testing.T) {
 	if none, err := c.Touched(ctx, head, head); err != nil || len(none) != 0 {
 		t.Errorf("no commit touched %v, %v", none, err)
 	}
+	// The commits one by one name what the range does.
+	ids, err := c.Commits(ctx, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by, err := c.TouchedBy(ctx, ids...)
+	slices.Sort(by)
+	if err != nil || !slices.Equal(by, got) {
+		t.Errorf("TouchedBy = %v, %v, want %v", by, err, got)
+	}
+	if first, err := c.TouchedBy(ctx, ids[1]); err != nil || !slices.Equal(first, []string{"api/.env", "api/total.py"}) {
+		t.Errorf("TouchedBy of the first commit alone = %v, %v", first, err)
+	}
+	if none, err := c.TouchedBy(ctx); err != nil || len(none) != 0 {
+		t.Errorf("TouchedBy of no commit = %v, %v", none, err)
+	}
 }
 
 func TestWhatReadsCommitsRefusesWhatIsNotACommitID(t *testing.T) {
@@ -119,11 +143,17 @@ func TestWhatReadsCommitsRefusesWhatIsNotACommitID(t *testing.T) {
 		if _, err := c.Between(ctx, bad, base); err == nil {
 			t.Errorf("Between read %q", bad)
 		}
+		if _, err := c.ChangedSince(ctx, bad, base); err == nil {
+			t.Errorf("ChangedSince read %q", bad)
+		}
 		if _, err := c.Touched(ctx, bad, base); err == nil {
 			t.Errorf("Touched read %q", bad)
 		}
 		if _, err := c.Commits(ctx, base, bad); err == nil {
 			t.Errorf("Commits read %q", bad)
+		}
+		if _, err := c.TouchedBy(ctx, base, bad); err == nil {
+			t.Errorf("TouchedBy read %q", bad)
 		}
 		if err := c.Push(ctx, cardBranch, bad); err == nil {
 			t.Errorf("Push sent %q", bad)
@@ -254,8 +284,8 @@ func TestAnArchivedBranchIsKeptUnderATagAndThenDeleted(t *testing.T) {
 		t.Errorf("the clone holds the refs\n%s\nwant main of origin and the tag", refs)
 	}
 	// The commits are still read from the tag.
-	if n, err := c.Commits(ctx, base, head); err != nil || n != 2 {
-		t.Errorf("after the branch went, Commits = %d, %v", n, err)
+	if ids, err := c.Commits(ctx, base, head); err != nil || len(ids) != 2 {
+		t.Errorf("after the branch went, Commits = %v, %v", ids, err)
 	}
 
 	// Both again change nothing.

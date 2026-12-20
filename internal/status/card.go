@@ -280,6 +280,17 @@ type PullRequestFacts struct {
 	// while State is PullRequestOpen, and an open pull request with no such
 	// reason waits for the person's approval.
 	ApproveBlocked string
+	// Outdated says the pull request is open and the card went down its pack
+	// again, or was updated from its base, to a head the pull request does
+	// not show yet: the pull request step is current until it is brought up
+	// to date.
+	Outdated bool
+	// SendBackBlocked and UpdateBlocked are why the card of the pull request
+	// cannot be sent back or updated from its base now, the reasons of the
+	// disabled controls, and empty when they can. They are read only while
+	// State is PullRequestOpen.
+	SendBackBlocked string
+	UpdateBlocked   string
 }
 
 // CardFacts is what is recorded of the card of a started task.
@@ -461,8 +472,12 @@ func place(c CardFacts, controls []Control) placed {
 
 	// The steps behind the card: every role up to the last one that handed
 	// the card on or the one that has it, every role once the pack is fully
-	// run, the pull request once it was opened, and the approval once it was
-	// merged.
+	// run, the pull request once it was opened and shows the head of the
+	// fully run card, and the approval once it was merged. A card sent back,
+	// or given back on a conflict with its base, is handed on again from the
+	// role it was given to (handoff.Facts.HandedOn), so the steps from that
+	// role on, and the pull request, are open again until the card is fully
+	// run and its pull request shows its new head.
 	pr := c.PullRequest
 	behind := 0
 	for i, role := range c.Roles {
@@ -480,7 +495,7 @@ func place(c CardFacts, controls []Control) placed {
 	switch {
 	case pr.State == PullRequestMerged:
 		behind = len(steps)
-	case pr.State != NoPullRequest:
+	case pr.State == PullRequestClosed, pr.State == PullRequestOpen && c.FullyRun && !pr.Outdated:
 		behind = approve
 	case c.FullyRun:
 		behind = max(behind, pull)
@@ -521,7 +536,11 @@ func place(c CardFacts, controls []Control) placed {
 		}
 		note = sentences(back, doing)
 
-	case pr.State == PullRequestOpen:
+	case pr.State == PullRequestOpen && pr.Outdated:
+		p.state, p.label = InReview, "In review"
+		note = "The card's branch is at a commit the pull request does not show yet: update the pull request."
+
+	case pr.State == PullRequestOpen && c.FullyRun:
 		p.state, p.label = InReview, "In review"
 		if pr.ApproveBlocked != "" {
 			note = pr.ApproveBlocked
@@ -556,6 +575,23 @@ func place(c CardFacts, controls []Control) placed {
 		p.waits = append(p.waits, Wait{Kind: WaitFailed, Label: "Failed", What: note})
 	}
 
+	// held is why nothing is done with the pull request from the line now,
+	// whatever its records say, and empty when they say it all.
+	held := ""
+	switch {
+	case c.Unreadable != "":
+		held = "The card could not be read."
+	case again:
+		held = "A role of this card has it again, so what the pull request holds is not settled."
+	}
+	// Send back and Update from base act on the card of an open pull
+	// request, so the step the card is at holds them with its other
+	// controls while its pull request is open.
+	returns := []Control{}
+	if pr.State == PullRequestOpen {
+		returns = pr.returnControls(c.FullyRun, held)
+	}
+	controls = append(slices.Clone(controls), returns...)
 	for i := range steps {
 		switch {
 		case i < behind:
@@ -568,12 +604,19 @@ func place(c CardFacts, controls []Control) placed {
 		steps[i].StateLabel = stepStates[steps[i].State]
 		steps[i].Controls = []Control{}
 		if i == behind {
-			steps[i].Controls = slices.Clone(controls)
+			steps[i].Controls = controls
 		}
 	}
-	// Approve is at its step whatever the card does, enabled only while
-	// the card is there and nothing recorded holds it back.
-	steps[approve].Controls = []Control{pr.approveControl(again || c.Unreadable != "")}
+	// Approve is at its step whatever the card does, as OfPullRequest
+	// derives it: it is enabled only for a card that went down its whole
+	// pack to the head its pull request shows, which is where the card is at
+	// that step. The card's controls of a task (Start, Answer, Retry) are
+	// never at that step, and Send back and Update from base follow Approve
+	// there.
+	steps[approve].Controls = []Control{pr.approveControl(held)}
+	if behind == approve {
+		steps[approve].Controls = append(steps[approve].Controls, returns...)
+	}
 	p.steps = steps
 	return p
 }

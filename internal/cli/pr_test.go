@@ -162,6 +162,8 @@ func TestThePullRequestOfACardIsOpenedShownAndApproved(t *testing.T) {
 You cannot
   Open the pull request  The card has not gone down its whole pack: its last role has not handed off yet.
   Approve                This card has no pull request.
+  Send back              This card has no pull request.
+  Update from base       This card has no pull request.
   Stop opening           This program is not opening the pull request of this card.
 `
 	same(t, "show before the card went down its pack", ok(t, "pr", "show", "1"), notOpened)
@@ -191,10 +193,14 @@ Task 1: pull request #1 of acme/shop, In review
 
 alamino pr show 1 asks GitHub how it stands now.
 
+You can
+  Send back         alamino pr send-back 1 <comment>
+  Update from base  alamino pr update 1
+
 You cannot
-  Open the pull request  This card has its pull request already: #1.
-  Approve                GitHub was not asked how this pull request stands now: show it first.
-  Stop opening           This program is not opening the pull request of this card.
+  Update the pull request  This card has its pull request already: #1, and it shows the head of the card's branch.
+  Approve                  GitHub was not asked how this pull request stands now: show it first.
+  Stop opening             This program is not opening the pull request of this card.
 `)
 	head := gittest.Run(t, dir, "rev-parse", "HEAD")
 	if got := origin.Git("rev-parse", "refs/heads/alamino/1-keep-the-total"); got != head {
@@ -221,10 +227,14 @@ You cannot
 Checks on the head
   pending  test  https://github.com/acme/shop/actions/runs/1
 
+You can
+  Send back         alamino pr send-back 1 <comment>
+  Update from base  alamino pr update 1
+
 You cannot
-  Open the pull request  This card has its pull request already: #1.
-  Approve                On GitHub 1 check has not finished yet.
-  Stop opening           This program is not opening the pull request of this card.
+  Update the pull request  This card has its pull request already: #1, and it shows the head of the card's branch.
+  Approve                  On GitHub 1 check has not finished yet.
+  Stop opening             This program is not opening the pull request of this card.
 `)
 	same(t, "approve with a check running", refused(t, "pr", "approve", "1", "--yes"),
 		"alamino: Approve is not possible for task 1. On GitHub 1 check has not finished yet.\n")
@@ -264,6 +274,8 @@ No workflow run of the merge commit yet.
 You cannot
   Open the pull request  This card has its pull request already: #1.
   Approve                This pull request is merged.
+  Send back              This pull request is merged.
+  Update from base       This pull request is merged.
   Stop opening           This program is not opening the pull request of this card.
 `)
 	call, _ := fake.Last("pr", "merge")

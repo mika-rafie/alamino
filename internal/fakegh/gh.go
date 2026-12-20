@@ -86,14 +86,46 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fake gh: %v\n", err)
 		return 1
 	}
+	if len(c.words) >= 2 {
+		if until, ok := forge.Waits[c.words[0]+" "+c.words[1]]; ok {
+			if err := waitFor(until); err != nil {
+				fmt.Fprintf(stderr, "fake gh: %v\n", err)
+				return 1
+			}
+			// What the test changed while the call waited is what it reads.
+			if forge, err = Load(path); err != nil {
+				fmt.Fprintf(stderr, "fake gh: %v\n", err)
+				return 1
+			}
+		}
+	}
 	s := &session{forge: forge, path: path, call: c, stdin: input, stdout: stdout, stderr: stderr}
+	printed, reprinted := "", false
+	if len(c.words) >= 2 {
+		if printed, reprinted = forge.Prints[c.words[0]+" "+c.words[1]]; reprinted {
+			s.stdout = io.Discard
+		}
+	}
 	code := s.answer()
 	if code == 0 && s.changed {
 		if !s.save() {
 			return 1
 		}
 	}
+	if code == 0 && reprinted {
+		fmt.Fprintln(stdout, printed)
+	}
 	return code
+}
+
+// waitFor returns once the file named exists, and fails after a minute.
+func waitFor(name string) error {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(name); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s did not appear within a minute", name)
 }
 
 func record(c Call) error {
@@ -231,6 +263,10 @@ func (s *session) answer() int {
 		return s.create()
 	case "pr list":
 		return s.list()
+	case "pr edit":
+		return s.edit()
+	case "pr view":
+		return s.view()
 	case "pr comment":
 		return s.comment()
 	case "pr merge":
@@ -332,6 +368,46 @@ func (s *session) list() int {
 		out = append(out, picked)
 	}
 	return s.json(out)
+}
+
+// edit writes the title and the text of a pull request again, as gh pr
+// edit does, and prints its address.
+func (s *session) edit() int {
+	pr, code := s.number()
+	if pr == nil {
+		return code
+	}
+	v := s.call.values
+	if v["body-file"] != "-" {
+		return s.fail("fake gh: the body is read from standard input only")
+	}
+	title, ok := v["title"]
+	if !ok {
+		return s.fail("fake gh: pr edit without --title")
+	}
+	pr.Title, pr.Body = title, s.stdin
+	s.changed = true
+	fmt.Fprintln(s.stdout, s.forge.URL(pr.Number))
+	return 0
+}
+
+// view answers gh pr view --json=comments, the one field the code under
+// test reads with it. Every comment of the forge is the signed-in person's.
+func (s *session) view() int {
+	pr, code := s.number()
+	if pr == nil {
+		return code
+	}
+	if s.call.values["json"] != "comments" {
+		return s.fail("fake gh: pr view answers --json=comments only")
+	}
+	comments := []map[string]any{}
+	for i, body := range pr.Comments {
+		comments = append(comments, map[string]any{
+			"body": body, "viewerDidAuthor": true, "url": fmt.Sprintf("%s#issuecomment-%d", s.forge.URL(pr.Number), i+1),
+		})
+	}
+	return s.json(map[string]any{"comments": comments})
 }
 
 func (s *session) comment() int {

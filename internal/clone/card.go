@@ -105,45 +105,101 @@ func (c Clone) Between(ctx context.Context, from, to string) ([]string, error) {
 	return names(out), nil
 }
 
+// ChangedSince returns the files that differ between the commit two
+// histories last had in common and to: what the history of to changed
+// since it parted from that of from, from the top of the repository.
+func (c Clone) ChangedSince(ctx context.Context, from, to string) ([]string, error) {
+	if err := checkCommits(from, to); err != nil {
+		return nil, err
+	}
+	out, err := git.RunRaw(ctx, c.dir, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", from+"..."+to)
+	if err != nil {
+		return nil, fmt.Errorf("list what %s changed since %s: %w", to, from, err)
+	}
+	return names(out), nil
+}
+
 // Touched returns every file that a commit of head's history that is not in
 // base's added, changed or removed, each once. A file a commit added and a
 // later one removed is among them: it is in what a push of head sends,
-// though the diff of the two commits does not show it.
-func (c Clone) Touched(ctx context.Context, base, head string) ([]string, error) {
-	if err := checkCommits(base, head); err != nil {
+// though the diff of the two commits does not show it. A merge commit
+// counts for the files it changed against all of its parents, what it
+// wrote itself, and not for what one of its sides brought in. The commits
+// of the history of each commit of not are left out too.
+func (c Clone) Touched(ctx context.Context, base, head string, not ...string) ([]string, error) {
+	if err := checkCommits(append([]string{base, head}, not...)...); err != nil {
 		return nil, err
 	}
-	// -m shows what a merge changed against each of its parents, which
-	// names more files and never fewer.
-	out, err := git.RunRaw(ctx, c.dir, "log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-m", base+".."+head)
+	// -c names, for a merge, the files it changed against every one of its
+	// parents: what the merge wrote itself, such as a resolution. What one
+	// side brought in is that side's, and its own commits name it when they
+	// are in the range: a merge of the default branch brings in commits that
+	// are on origin already, and that base, the commit of the default
+	// branch the card is counted from, leaves out.
+	args := append([]string{"log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c", base + ".." + head}, excluded(not)...)
+	out, err := git.RunRaw(ctx, c.dir, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list what the commits from %s to %s changed: %w", base, head, err)
 	}
+	return once(names(out)), nil
+}
+
+// once returns the names with each one kept once, in their order.
+func once(list []string) []string {
 	seen := map[string]bool{}
 	files := []string{}
-	for _, name := range names(out) {
+	for _, name := range list {
 		if !seen[name] {
 			seen[name] = true
 			files = append(files, name)
 		}
 	}
-	return files, nil
+	return files
 }
 
-// Commits counts the commits of head's history that are not in base's.
-func (c Clone) Commits(ctx context.Context, base, head string) (int, error) {
-	if err := checkCommits(base, head); err != nil {
-		return 0, err
+// Commits returns the ids of the commits of head's history that are not in
+// base's, nor in the history of a commit of not, the newest first.
+func (c Clone) Commits(ctx context.Context, base, head string, not ...string) ([]string, error) {
+	if err := checkCommits(append([]string{base, head}, not...)...); err != nil {
+		return nil, err
 	}
-	out, err := git.RunBare(ctx, c.dir, "rev-list", "--count", base+".."+head)
+	out, err := git.RunBare(ctx, c.dir, append([]string{"rev-list", base + ".." + head}, excluded(not)...)...)
 	if err != nil {
-		return 0, fmt.Errorf("count the commits from %s to %s: %w", base, head, err)
+		return nil, fmt.Errorf("list the commits from %s to %s: %w", base, head, err)
 	}
-	n, err := strconv.Atoi(out)
+	ids := strings.Fields(out)
+	if err := checkCommits(ids...); err != nil {
+		return nil, fmt.Errorf("list the commits from %s to %s: %w", base, head, err)
+	}
+	return ids, nil
+}
+
+// TouchedBy returns every file the commits added, changed or removed, each
+// once, as Touched names them: a merge commit counts for what it wrote
+// itself.
+func (c Clone) TouchedBy(ctx context.Context, commits ...string) ([]string, error) {
+	if len(commits) == 0 {
+		return []string{}, nil
+	}
+	if err := checkCommits(commits...); err != nil {
+		return nil, err
+	}
+	args := append([]string{"log", "--no-walk=unsorted", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c"}, commits...)
+	out, err := git.RunRaw(ctx, c.dir, args...)
 	if err != nil {
-		return 0, fmt.Errorf("count the commits from %s to %s: git said %q", base, head, out)
+		return nil, fmt.Errorf("list what %d commits changed: %w", len(commits), err)
 	}
-	return n, nil
+	return once(names(out)), nil
+}
+
+// excluded are the arguments that leave the history of commits out of a
+// range of git log or git rev-list.
+func excluded(commits []string) []string {
+	args := make([]string, 0, len(commits))
+	for _, commit := range commits {
+		args = append(args, "^"+commit)
+	}
+	return args
 }
 
 // names reads a list git wrote with -z. A name is never empty, and git
