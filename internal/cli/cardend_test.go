@@ -63,6 +63,20 @@ func TestATurnLeftGoingOnIsNotSaidToRun(t *testing.T) {
 	}
 }
 
+func TestAPreparationLeftGoingOnIsNotSaidToRun(t *testing.T) {
+	going := &core.Preparation{State: "going"}
+	for runner, want := range map[core.Where]string{
+		core.Nowhere:   "the worktree was being made ready when alamino stopped",
+		core.Elsewhere: "the worktree is being made ready",
+		core.Here:      "the worktree is being made ready",
+	} {
+		task := core.Task{Card: &core.Card{Pack: "two-pack", Runner: runner, Preparation: going}}
+		if got := cardState(task); got != want {
+			t.Errorf("with the cards run %q: %q, want %q", runner, got, want)
+		}
+	}
+}
+
 // The processes a sweep stopped are said, also for a card whose cleanup
 // was not finished.
 func TestASweepSaysTheProcessesItStopped(t *testing.T) {

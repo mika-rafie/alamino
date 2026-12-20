@@ -337,6 +337,8 @@ func cardState(task core.Task) string {
 		return fmt.Sprintf("the %s role waits for a slot", printable(card.Turn.Role))
 	case card.Turn != nil:
 		return fmt.Sprintf("the %s role runs (%s)", printable(card.Turn.Role), printable(card.Turn.Step))
+	case card.Preparation != nil && card.Preparation.State == "going" && card.Runner == core.Nowhere:
+		return "the worktree was being made ready when alamino stopped"
 	case card.Preparation != nil && card.Preparation.State == "going":
 		return "the worktree is being made ready"
 	case card.Next != nil:
