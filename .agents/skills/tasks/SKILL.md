@@ -14,9 +14,9 @@ It is open until a person closes it, as done or as dropped.
 ## Owners
 
 - `internal/status`: `Of`, the one function that derives where a task stands from its `Facts`: its state, its lane of the board, and every control, enabled or disabled with a reason.
-  `Lanes` is the lanes of the board of a project, in order: the backlog, the roles of each pack given, and done.
+  `Lanes` is the lanes of the board of a project, in order, from its open cards: the backlog, the roles of each of their packs, once each and by the names of the packs, and done.
 - `internal/status/card.go`: what `Of` adds for a started task, from its `CardFacts`: the state, the lane of the role that has the card (`RoleLane`, of a pack and a role), the line of steps (`Steps`) and what waits on the person (`Waits`).
-- `internal/core/card.go`: `cardFacts` reads the facts of a card from the handoff engine in one reading, `started` reads them for every open card, `packsOf` gives the packs of a band's lanes, and `attention` collects the `Board.Attention` list.
+- `internal/core/card.go`: `cardFacts` reads the facts of a card from the handoff engine in one reading, `started` reads them for every open card, and `attention` collects the `Board.Attention` list.
 - `internal/core/task.go`: `AddTask`, `Task`, `Tasks`, `MarkTaskDone`, `DropTask`, `Board`, and `ProjectAt`, which finds the project of a folder.
   `allowed` is the guard every action goes through.
 - `internal/core/text.go`: `checkedLine` and `checkedBlock`, the checks of what a person types.
@@ -80,7 +80,7 @@ On `main` a card is made only through the handoff engine (`Engine.Start`): no co
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
   Only the step the card is at may hold an enabled control; none holds one yet, since Start, Answer, Retry and Approve come with the changes that do them.
   Regression: `TestAStartedTaskStandsWhereItsCardDoes`, `TestWhateverIsRecordedTheLineAndTheStatusAgree`, `TestACardMovesThroughTheLanesAndTheStepsOfItsPack`, `TestTheLineIsTheSameAfterTheProgramStartsAgain`.
-- A band's lanes come from the packs of its open cards, sorted by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
+- A band's lanes come from the packs of its open cards, which `status.Lanes` chooses and orders by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
   Regression: `TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach`.
 - `Board.Attention` is every `Wait` of every open card, project after project: an unanswered question, a card that cannot go on by itself, and a pull request waiting for approval.
   A question is text from outside, printed through `printableLines` and drawn as text.

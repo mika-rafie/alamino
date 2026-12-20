@@ -40,21 +40,23 @@ func RoleLane(pack, role string) Lane {
 	return Lane(pack + "/" + role)
 }
 
-// PackRoles is a pack whose cards are on the board of a project, with the
-// names of its roles in the order a card goes down them.
-type PackRoles struct {
-	Name  string
-	Roles []string
-}
-
-// Lanes returns the lanes of the board of a project, from left to right:
-// the backlog, one lane per role of each pack given, in the order given, and
-// done.
-func Lanes(packs ...PackRoles) []LaneInfo {
+// Lanes returns the lanes of the board of a project whose open cards are
+// given, from left to right: the backlog, one lane per role of each pack the
+// cards go down, and done. Each pack comes once, in the order of the names
+// of the packs, and its roles in the order a card goes down them: a role is
+// of its pack, so two packs never share a lane, even for roles of one name.
+func Lanes(cards ...CardFacts) []LaneInfo {
+	var packs []CardFacts
+	for _, card := range cards {
+		if !slices.ContainsFunc(packs, func(p CardFacts) bool { return p.Pack == card.Pack }) {
+			packs = append(packs, card)
+		}
+	}
+	slices.SortStableFunc(packs, func(a, b CardFacts) int { return strings.Compare(a.Pack, b.Pack) })
 	lanes := []LaneInfo{{ID: BacklogLane, Label: "Backlog"}}
 	for _, pack := range packs {
 		for _, role := range pack.Roles {
-			lanes = append(lanes, LaneInfo{ID: RoleLane(pack.Name, role), Label: role, Pack: pack.Name})
+			lanes = append(lanes, LaneInfo{ID: RoleLane(pack.Pack, role.Name), Label: role.Name, Pack: pack.Pack})
 		}
 	}
 	return append(lanes, LaneInfo{ID: DoneLane, Label: "Done"})

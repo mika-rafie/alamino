@@ -12,6 +12,13 @@ import (
 	"github.com/mika-rafie/alamino/internal/pack/packtest"
 )
 
+// PackRoles is a pack the tests start cards of, with the names of its roles
+// in order.
+type PackRoles struct {
+	Name  string
+	Roles []string
+}
+
 // packs are the packs the status of a card is tested with: a carried one,
 // and the fixture packs, whose roles have names of their own. Nothing here
 // names a role: each test takes the names from the pack.
@@ -91,7 +98,15 @@ func TestALaneOfTheBoardIsTheBacklogARoleOfAPackOrDone(t *testing.T) {
 		t.Errorf("with no pack the lanes are %+v, want %+v", got, want)
 	}
 	all := packs(t)
-	lanes := Lanes(all...)
+	// The cards of a board come in any order, and two go down one pack.
+	var cards []CardFacts
+	for _, p := range all {
+		cards = append(cards, card(p, 0, p.Roles[0]), card(p, 1, p.Roles[1]))
+	}
+	slices.Reverse(cards)
+	lanes := Lanes(cards...)
+	// The packs come once each, by their names.
+	slices.SortFunc(all, func(a, b PackRoles) int { return strings.Compare(a.Name, b.Name) })
 	var want []string
 	want = append(want, "backlog")
 	for _, p := range all {
@@ -435,7 +450,7 @@ func TestWhateverIsRecordedTheLineAndTheStatusAgree(t *testing.T) {
 	plain := Of(Facts{})
 	for _, p := range packs(t) {
 		lanes := map[Lane]bool{}
-		for _, lane := range Lanes(p) {
+		for _, lane := range Lanes(card(p, 0, p.Roles[0])) {
 			lanes[lane.ID] = true
 		}
 		for name, c := range everyCard(p) {

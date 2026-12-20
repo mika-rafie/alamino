@@ -3,8 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
@@ -95,23 +93,16 @@ func cardFacts(ctx context.Context, engine *handoff.Engine, card db.Card) (*stat
 	return facts, nil
 }
 
-// packsOf returns the packs the cards of some tasks go down, each once, in
-// the order of their names, with their roles in order.
-func (s started) packsOf(tasks []db.Task) []status.PackRoles {
-	var packs []status.PackRoles
+// of returns what is recorded of the cards of some tasks, in their order,
+// leaving out the tasks that have none.
+func (s started) of(tasks []db.Task) []status.CardFacts {
+	var cards []status.CardFacts
 	for _, task := range tasks {
-		card := s[task.ID]
-		if card == nil || slices.ContainsFunc(packs, func(p status.PackRoles) bool { return p.Name == card.Pack }) {
-			continue
+		if card := s[task.ID]; card != nil {
+			cards = append(cards, *card)
 		}
-		pack := status.PackRoles{Name: card.Pack}
-		for _, role := range card.Roles {
-			pack.Roles = append(pack.Roles, role.Name)
-		}
-		packs = append(packs, pack)
 	}
-	slices.SortFunc(packs, func(a, b status.PackRoles) int { return strings.Compare(a.Name, b.Name) })
-	return packs
+	return cards
 }
 
 // attention lists what waits on the person in the bands of a board: for

@@ -328,9 +328,8 @@ func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 }
 
 // band builds the lanes of one project: its open tasks, and the last of its
-// done ones. A project whose cards go down several packs has the lanes of
-// each, one pack after the other: a role is of its pack, so two packs never
-// share a lane, even for roles of one name.
+// done ones. Which lanes there are, and their order, status.Lanes says from
+// the open cards of the project.
 func (c *Core) band(ctx context.Context, project db.Project, cards started) (ProjectBoard, error) {
 	open, err := c.db.OpenTasks(ctx, project.ID)
 	if err != nil {
@@ -351,7 +350,7 @@ func (c *Core) band(ctx context.Context, project db.Project, cards started) (Pro
 
 	band := ProjectBoard{Name: project.Name, Repo: project.Repo, Cards: []Task{}}
 	at := map[status.Lane]int{}
-	for i, lane := range status.Lanes(cards.packsOf(open)...) {
+	for i, lane := range status.Lanes(cards.of(open)...) {
 		band.Lanes = append(band.Lanes, Lane{ID: lane.ID, Label: lane.Label, Pack: lane.Pack, Tasks: []Task{}})
 		at[lane.ID] = i
 	}
