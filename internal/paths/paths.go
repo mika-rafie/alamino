@@ -54,6 +54,14 @@ func (p *Paths) CloneDir(projectID string) string {
 	return filepath.Join(p.root, "clones", projectID+".git")
 }
 
+// ExcludeLock is the file held while the list of files git passes over in
+// the clone of one project is read and written, so two programs, or two
+// cards made ready at once, never write it both and never lose a file the
+// other added.
+func (p *Paths) ExcludeLock(projectID string) string {
+	return filepath.Join(p.root, "clones", projectID+".exclude.lock")
+}
+
 // CardsDir holds one worktree per card.
 func (p *Paths) CardsDir() string { return filepath.Join(p.root, "cards") }
 

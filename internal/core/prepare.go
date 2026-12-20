@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/git"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/recipe"
@@ -170,7 +171,19 @@ func removeCopies(ctx context.Context, tree string, files []string) error {
 // clone, the files a recipe copies and the files earlier setups copied into
 // the worktrees of the project's open cards, which stay there after the
 // recipe changed.
-func (c *Core) exclude(ctx context.Context, project db.Project, files []string) error {
+//
+// It holds the lock of the list while it reads and writes it: the cards of
+// a project are made ready side by side, and each list written holds what
+// every one of them copied.
+func (c *Core) exclude(ctx context.Context, project db.Project, files []string) (err error) {
+	if err := os.MkdirAll(c.home.ClonesDir(), 0o700); err != nil {
+		return fmt.Errorf("make the folder of the clones: %w", err)
+	}
+	lock, err := filelock.Wait(ctx, c.home.ExcludeLock(strconv.FormatInt(project.ID, 10)))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	lists, err := c.db.CopiedIntoCards(ctx, project.ID)
 	if err != nil {
 		return err
