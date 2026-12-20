@@ -263,12 +263,16 @@ func SweepRunWorktrees(worktreesRoot string, wts []Worktree) ([]Victim, error) {
 	})
 }
 
-// protectedPIDs is this process plus its ancestor chain. Signalling any of
-// them would take down this program (or whatever launched it) while trying
-// to clean up after it.
+// protectedPIDs is this process, its ancestor chain and its descendants.
+// Signalling an ancestor would take down this program (or whatever launched
+// it) while trying to clean up after it. A descendant is a process this
+// program runs now, for a job of its own that may stand in the worktree
+// swept (a git command that reads it, say), and never a leftover: a process
+// whose parent ended is taken up by init, and this program is no subreaper.
 func protectedPIDs(byPID map[int]Process) map[int]bool {
-	protected := map[int]bool{os.Getpid(): true}
-	pid := os.Getpid()
+	self := os.Getpid()
+	protected := map[int]bool{self: true}
+	pid := self
 	for range len(byPID) + 1 {
 		p, ok := byPID[pid]
 		if !ok || p.PPID <= 1 || protected[p.PPID] {
@@ -277,7 +281,29 @@ func protectedPIDs(byPID map[int]Process) map[int]bool {
 		protected[p.PPID] = true
 		pid = p.PPID
 	}
+	for _, p := range byPID {
+		if descendsFrom(byPID, p, self) {
+			protected[p.PID] = true
+		}
+	}
 	return protected
+}
+
+// descendsFrom says the parent chain of p reaches root.
+func descendsFrom(byPID map[int]Process, p Process, root int) bool {
+	seen := map[int]bool{p.PID: true}
+	for parent := p.PPID; parent > 1 && !seen[parent]; {
+		if parent == root {
+			return true
+		}
+		seen[parent] = true
+		next, ok := byPID[parent]
+		if !ok {
+			return false
+		}
+		parent = next.PPID
+	}
+	return false
 }
 
 // pathPrefixes returns the comparable forms of dir: the cleaned path and, when

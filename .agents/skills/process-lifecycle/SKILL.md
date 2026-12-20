@@ -48,7 +48,9 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 
 - A descendant that calls `setsid(2)` or `setpgid(2)` leaves its process group, and after its parent exits no signal aimed at the group can reach it.
 - `procreap.Sweep` matches a process by the directory its cwd resolves under, never by argv, because a path also appears in the argv of legitimate commands such as `git worktree remove`.
-- It never signals pid 0 or 1, its own process, or its ancestors (`protectedPIDs`), and it sends SIGKILL only after SIGTERM and `Options.Grace` (`DefaultGrace`, 3s).
+- It never signals pid 0 or 1, its own process, its ancestors, or its descendants (`protectedPIDs`), and it sends SIGKILL only after SIGTERM and `Options.Grace` (`DefaultGrace`, 3s).
+  A descendant is a process the program runs now, such as a `git status` that reads a card's worktree for a view of its pull request while a turn of another card ends, and a leftover never is one, since init takes up a process whose parent ended (`TestSweepNeverSignalsWhatThisProgramRuns`).
+  A test that stands in for a leftover starts it from a shell that ends at once (`stays` in `internal/core/cardend_test.go`).
 - It spares a directory that `Options.RunActive` reports as active, and an unscoped sweep also requires `Options.MinAge` (`DefaultMinAge`, 10 minutes).
 - Its reach is `Options.WorktreesRoot`, matched by the path shape `<root>/<repoID>/<runID>`, plus exactly the directories named in `Options.Worktrees`.
   That shape is the old layout: a folder of card worktrees one level deep does not match it, so a card's worktree must be named in `Options.Worktrees` until the sweep follows the new layout.
