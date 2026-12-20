@@ -319,8 +319,9 @@ func (c *Core) updating(card db.Card) (bool, error) {
 // pull request, from the records alone and without asking GitHub, since the
 // board is read on every change (status.CardEndFacts.Summary says what that
 // leaves out). It reads the record of the pull request, and the sample of
-// the app's own test run when there is one; for a fully run card with none,
-// it looks at the commits of its branch for a file the stored recipe copies.
+// the app's own test run when there is one; for a fully run card whose pull
+// request is not merged or closed, it looks at the commits of its branch for
+// a file the stored recipe copies, as cardEnd does.
 func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.PullRequestFacts, error) {
 	card, work := read.card, read.facts
 	f := status.CardEndFacts{
@@ -367,6 +368,14 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		f.RecipeUnreadable = unreadable
 		f.RecipeConfirmed = stored != nil && stored.Status.State == status.RecipeConfirmed
 		f.Tools, _ = c.toolsUse()
+		// A card that went down its pack again can have added a copied file,
+		// which holds its pull request back from being brought up to date or
+		// updated from its base, as cardEnd says.
+		if work.FullyRun && stored != nil {
+			if f.Copied, err = copiedIn(ctx, c.cloneOf(project.ID), work.Base(), work.Head, stored.Recipe.Copy); err != nil {
+				return status.PullRequestFacts{}, err
+			}
+		}
 	case work.FullyRun:
 		task, err := c.taskRow(ctx, card.TaskID)
 		if err != nil {

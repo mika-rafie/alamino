@@ -40,6 +40,25 @@ func (en *ending) line(taskID int64) string {
 	return strings.Join(states, " ")
 }
 
+// lineControl is the control of an action on the line of steps of the card
+// of a task, which the board shows, and fails when the line has none.
+func (en *ending) lineControl(taskID int64, action status.Action) status.Control {
+	en.t.Helper()
+	task, err := en.c.Task(ctx, taskID)
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	for _, step := range task.Status.Steps {
+		for _, control := range step.Controls {
+			if control.Action == action {
+				return control
+			}
+		}
+	}
+	en.t.Fatalf("the line of task %d has no control %s", taskID, action)
+	return status.Control{}
+}
+
 // lineAt is the line of a card that stands at the step given, of steps in
 // all.
 func lineAt(steps, at int, mark status.StepState) string {

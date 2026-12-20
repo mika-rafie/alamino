@@ -458,6 +458,7 @@ func everyCard(p PackRoles) map[string]cardCase {
 					{"open", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1"}},
 					{"open and failing", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", CommandsFailed: 1}},
 					{"open at another head", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2"}},
+					{"open at another head with a copied file", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2", Copied: ".env"}},
 					{"open and updating", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c1", Updating: true}},
 					{"open and brought up to date here", CardEndFacts{Number: 3, Shown: "c1", CardHead: "c2", Updating: true, Opening: true}},
 					{"closed", CardEndFacts{Number: 3, Shown: "c1", Closed: true}},

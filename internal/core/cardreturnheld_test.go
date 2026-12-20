@@ -167,8 +167,13 @@ func TestAnUpdateThatWouldPushACopiedFileIsRefusedBeforeItIsRecorded(t *testing.
 	en.origin.Commit("a change on main")
 
 	pr := en.pullRequest(task.ID)
-	if update, _ := pr.Status.Control(status.UpdateFromBase); update.Enabled || !strings.Contains(update.Reason, held) {
+	update, _ := pr.Status.Control(status.UpdateFromBase)
+	if update.Enabled || !strings.Contains(update.Reason, held) {
 		t.Errorf("Update from base is %+v, want it disabled for %s", update, held)
+	}
+	// The line of the card, which the board shows, says the same.
+	if line := en.lineControl(task.ID, status.UpdateFromBase); line != update {
+		t.Errorf("the line has Update from base %+v, and the pull request %+v", line, update)
 	}
 	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
 	refusedFor(t, err, status.UpdateFromBase, held+", a file the recipe copies")
