@@ -323,14 +323,22 @@ func place(c CardFacts) placed {
 		Step{ID: "approve", Kind: ApproveStep, Label: "Approve"})
 
 	// The steps behind the card: every role up to the last one that handed
-	// the card on, every role once the pack is fully run, the pull request
-	// once it was opened, and the approval once it was merged.
+	// the card on or the one that has it, every role once the pack is fully
+	// run, the pull request once it was opened, and the approval once it was
+	// merged.
 	pr := c.PullRequest
 	behind := 0
 	for i, role := range c.Roles {
 		if role.HandedOn {
 			behind = i + 1
 		}
+	}
+	// A role can hand the card on past the role after it. The card is then
+	// at the step of the role that has it, and the steps it went past are
+	// behind it, as they are once that role hands on in turn: the line and
+	// the lane never disagree.
+	if i := c.index(c.holder()); i > behind {
+		behind = i
 	}
 	switch {
 	case pr.State == PullRequestMerged:

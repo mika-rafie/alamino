@@ -572,3 +572,33 @@ func TestTheStepsAndTheWaitsAreNeverWrittenAsNull(t *testing.T) {
 		t.Errorf("a step is written as\n%s\nwant\n%s", text, want)
 	}
 }
+
+// A role can hand the card on past the role after it. The card is then at
+// the step of the role that has it, in that role's lane, and the steps it
+// went past are behind it, so the line and the lane never disagree.
+func TestACardHandedOnPastARoleIsAtTheStepOfTheRoleThatHasIt(t *testing.T) {
+	for _, p := range packs(t) {
+		if len(p.Roles) < 3 {
+			continue
+		}
+		first, third := p.Roles[0], p.Roles[2]
+		// The first role handed on, straight to the third.
+		got := Of(Facts{Card: ptr(card(p, 1, third))})
+		if want := RoleLane(p.Name, third); got.Lane != want {
+			t.Errorf("%s: the lane is %q, want %q", p.Name, got.Lane, want)
+		}
+		if want := lineOf(p, 2, StepCurrent); line(got) != want {
+			t.Errorf("%s: the line is %q, want %q", p.Name, line(got), want)
+		}
+		if want := "No turn of " + third + " is running."; got.Steps[2].Note != want || got.Steps[1].Note != "" {
+			t.Errorf("%s: the steps say %q and %q, want the third to say %q", p.Name, got.Steps[1].Note, got.Steps[2].Note, want)
+		}
+		// Handed back to the first role, the card is at the furthest step.
+		back := Of(Facts{Card: ptr(with(card(p, 1, first), func(c *CardFacts) { c.Roles[2].HandedOn = true }))})
+		if want := lineOf(p, 3, StepCurrent); line(back) != want || back.Lane != RoleLane(p.Name, first) {
+			t.Errorf("%s: handed back the line is %q in %q, want %q in the lane of %s", p.Name, line(back), back.Lane, want, first)
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
