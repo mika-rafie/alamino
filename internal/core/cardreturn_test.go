@@ -132,10 +132,11 @@ func TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain(t *testing.
 	pwned := filepath.Join(t.TempDir(), "pwned")
 	comment := "<b>Keep</b> the old endpoint for a release; $(touch " + pwned + ") `touch " + pwned + "` && echo 'x' | cat\n\n<script>alert(1)</script> as typed."
 
-	sent, err := en.c.SendBack(ctx, task.ID, comment)
-	if err != nil {
-		t.Fatalf("SendBack: %v", err)
+	back, err := en.c.SendBack(ctx, task.ID, comment)
+	if err != nil || back.Undid != "" {
+		t.Fatalf("SendBack = %+v, %v", back, err)
 	}
+	sent := back.PullRequest
 	call, ok := en.fake.Last("pr", "comment")
 	if !ok || call.Stdin != comment || slices.Contains(call.Args, comment) {
 		t.Fatalf("gh pr comment was %+v, want the comment on its standard input as typed", call)

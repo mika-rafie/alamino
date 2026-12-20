@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/status"
 )
@@ -220,5 +221,70 @@ func TestAnUpdateBringsInADefaultBranchThatChangedACopiedFile(t *testing.T) {
 	}
 	if approve, _ := en.show(task.ID).Status.Control(status.Approve); !approve.Enabled {
 		t.Errorf("after the update Approve is %+v", approve)
+	}
+}
+
+// strayMerge leaves a merge of the default branch in progress in the
+// worktree of a card with nothing recorded of it, as a conflicting update
+// stopped between its merge and its record leaves it, and returns the
+// commit it merges.
+func strayMerge(en *ending, card db.Card) string {
+	en.t.Helper()
+	en.origin.Write("api/app/main.py", "# rewritten on main\n")
+	en.origin.Commit("a change on main the card changed too")
+	repo := en.c.cloneOf(1)
+	merged, err := repo.Fetch(ctx, "main")
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	if conflicts, err := repo.MergeInto(ctx, en.c.home.CardDir(itoa(card.ID)), merged, "Merge main"); err != nil || len(conflicts) == 0 {
+		en.t.Fatalf("MergeInto = %q, %v", conflicts, err)
+	}
+	return merged
+}
+
+func TestAnUpdateUndoesAMergeAStoppedUpdateLeftAndSaysSo(t *testing.T) {
+	asPerson(t)
+	en, task, card := relayOpen(t)
+	merged := strayMerge(en, card)
+	for _, action := range []status.Action{status.UpdateFromBase, status.SendBack} {
+		if control, _ := en.show(task.ID).Status.Control(action); !control.Enabled {
+			t.Errorf("with a merge nothing recorded %s is %+v", action, control)
+		}
+	}
+
+	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	if err != nil {
+		t.Fatalf("UpdateFromBase: %v", err)
+	}
+	if !strings.Contains(done.Undid, "merge of "+merged[:12]) || !strings.Contains(done.Undid, "undone") {
+		t.Errorf("the update says it undid %q", done.Undid)
+	}
+	// The update merged again, and recorded the conflict this time.
+	library, _ := en.c.packs()
+	p, _ := library.Pack(card.Pack)
+	if done.Merged != merged || done.Role != p.Author().Name || len(done.Conflicts) == 0 {
+		t.Fatalf("UpdateFromBase = %+v", done)
+	}
+	work, err := en.c.cardEnd(ctx, task.ID)
+	if err != nil || len(work.work.Records.Returns) != 1 || !work.facts.Merging {
+		t.Fatalf("after the update the card is %+v, %v", work.facts, err)
+	}
+}
+
+func TestASendBackUndoesAMergeAStoppedUpdateLeftAndSaysSo(t *testing.T) {
+	asPerson(t)
+	en, task, card := relayOpen(t)
+	merged := strayMerge(en, card)
+
+	sent, err := en.c.SendBack(ctx, task.ID, "Keep the old endpoint.")
+	if err != nil {
+		t.Fatalf("SendBack: %v", err)
+	}
+	if !strings.Contains(sent.Undid, "merge of "+merged[:12]) {
+		t.Errorf("the send back says it undid %q", sent.Undid)
+	}
+	if merging, err := en.c.cloneOf(1).Merging(ctx, en.c.home.CardDir(itoa(card.ID))); err != nil || merging {
+		t.Errorf("the first role is given a worktree with a merge in progress: %v", err)
 	}
 }

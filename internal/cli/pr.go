@@ -167,13 +167,17 @@ func newPRSendBack() *cobra.Command {
 				if asJSON {
 					return printJSON(out, sent)
 				}
-				fmt.Fprintf(out, "Commented on pull request #%d and sent task %d back to its pack. It goes down the pack again where the cards run: in the app, or with alamino card run.\n\n", sent.Number, sent.Task)
-				return printPullRequest(out, sent)
+				if sent.Undid != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(sent.Undid))
+				}
+				pr := sent.PullRequest
+				fmt.Fprintf(out, "Commented on pull request #%d and sent task %d back to its pack. It goes down the pack again where the cards run: in the app, or with alamino card run.\n\n", pr.Number, pr.Task)
+				return printPullRequest(out, pr)
 			})
 		},
 	}
 	send.Flags().StringVar(&file, "file", "", "a file that holds the comment (- reads it from standard input)")
-	send.Flags().BoolVar(&asJSON, "json", false, "print the pull request as JSON once the card was sent back")
+	send.Flags().BoolVar(&asJSON, "json", false, "print what the send back did, with the pull request, as JSON")
 	return send
 }
 
@@ -240,6 +244,9 @@ func newPRUpdate() *cobra.Command {
 					return printJSON(out, done)
 				}
 				pr := done.PullRequest
+				if done.Undid != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(done.Undid))
+				}
 				switch {
 				case done.UpToDate:
 					fmt.Fprintf(out, "The branch of task %d has commit %s of %s already: nothing was merged.\n\n", pr.Task, printable(short(done.Merged)), printable(pr.Base))

@@ -30,6 +30,17 @@ type Update struct {
 	// worktree, and Role the role of the pack it gave the card to.
 	Conflicts []string `json:"conflicts"`
 	Role      string   `json:"role"`
+	// Undid says what the update undid before it merged, or is empty
+	// (undoStray).
+	Undid string `json:"undid"`
+}
+
+// SentBack is what a send back did.
+type SentBack struct {
+	// PullRequest is the pull request of the card once it was sent back.
+	PullRequest PullRequest `json:"pullRequest"`
+	// Undid says what the send back undid first, or is empty (undoStray).
+	Undid string `json:"undid"`
 }
 
 // SendBack gives the card of an open pull request back to its pack with a
@@ -41,15 +52,19 @@ type Update struct {
 //
 // It is refused when the status disables Send back. The comment reaches gh
 // on its standard input and the role as data, never as a command.
-func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (PullRequest, error) {
+func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (SentBack, error) {
 	text, err := checkedBlock("the comment", comment, maxBodyLength)
 	if err != nil {
-		return PullRequest{}, err
+		return SentBack{}, err
 	}
 	if text == "" {
-		return PullRequest{}, errors.New("the comment is empty: say what the roles are to change")
+		return SentBack{}, errors.New("the comment is empty: say what the roles are to change")
 	}
-	if err := c.underLock(ctx, taskID, status.SendBack, func(e cardEnd) error {
+	var sent SentBack
+	if err := c.underLock(ctx, taskID, status.SendBack, func(e cardEnd) (err error) {
+		if sent.Undid, err = c.undoStray(ctx, e); err != nil {
+			return err
+		}
 		host, err := c.hostOf(e.project)
 		if err != nil {
 			return err
@@ -69,9 +84,10 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Pull
 		}
 		return nil
 	}); err != nil {
-		return PullRequest{}, err
+		return SentBack{}, err
 	}
-	return c.PullRequest(ctx, taskID)
+	sent.PullRequest, err = c.PullRequest(ctx, taskID)
+	return sent, err
 }
 
 // UpdateFromBase brings the default branch into the card of an open pull
@@ -116,7 +132,17 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 	if done.UpToDate, err = repo.IsAncestor(ctx, merged, head); err != nil || done.UpToDate {
 		return done, err
 	}
+	if done.Undid, err = c.undoStray(ctx, e); err != nil {
+		return Update{}, err
+	}
 	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
+	// What the stray merge hid is the worktree's own again.
+	if w, err := repo.WorkState(ctx, dir); err != nil {
+		return Update{}, err
+	} else if len(w.Changed) > 0 {
+		e.facts.Changed = w.Changed[0]
+		return Update{}, e.allows(status.UpdateFromBase)
+	}
 	if file, err := overwritten(ctx, repo, dir, head, merged); err != nil || file != "" {
 		if err == nil {
 			err = fmt.Errorf("the default branch at %s has %s, which the worktree of task %d holds as a file no role committed, so it is not merged: send the card back, and a role commits or removes it", short(merged), file, taskID)
@@ -175,6 +201,28 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil
+}
+
+// undoStray aborts a merge in progress in the worktree of a card that no
+// return covers, and says what it undid, or returns empty when there is
+// none. Such a merge was left by a conflicting update that stopped after
+// it merged and before it recorded the return: nothing gave it to a role,
+// so it is undone before the card is updated or sent back.
+//
+// The merge is made before the return is recorded, and undone when the
+// recording fails (conflicted): a return recorded first, with no merge
+// after it, would give a role a conflict its worktree does not hold, and a
+// return is never taken back, while a merge nothing recorded is told from
+// one that was by the records alone (covered), and undone.
+func (c *Core) undoStray(ctx context.Context, e cardEnd) (string, error) {
+	w, err := c.worktreeState(ctx, e.project.ID, *e.work)
+	if err != nil || w.MergeHead == "" || covered(*e.work, w.MergeHead) {
+		return "", err
+	}
+	if err := c.cloneOf(e.project.ID).AbortMerge(ctx, c.home.CardDir(strconv.FormatInt(e.card.ID, 10))); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("An update that stopped had left its merge of %s in progress in the worktree of task %d, which nothing recorded, and it was undone.", short(w.MergeHead), e.task.ID), nil
 }
 
 // trackedCopy returns the first file the recipe copies that git tracks at a

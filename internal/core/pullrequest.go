@@ -235,7 +235,7 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	}
 	if opened {
 		e.facts.CardHead = work.Head
-		if e.facts.Merging, e.facts.Changed, err = c.worktreeHeld(ctx, project.ID, card); err != nil {
+		if e.facts.Merging, e.facts.Changed, err = c.worktreeHeld(ctx, project.ID, work); err != nil {
 			return cardEnd{}, err
 		}
 	}
@@ -258,22 +258,40 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 }
 
 // worktreeHeld reads what the worktree of a card holds that no role
-// committed: a merge in progress, and the first tracked file with a change
-// (status.CardEndFacts.Merging and Changed). A worktree that is gone holds
-// nothing.
-func (c *Core) worktreeHeld(ctx context.Context, projectID int64, card db.Card) (merging bool, changed string, err error) {
-	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return false, "", nil
-	}
-	w, err := c.cloneOf(projectID).WorkState(ctx, dir)
-	if err != nil {
+// committed: a merge in progress that a conflicting update gave a role, and
+// the first tracked file with a change (status.CardEndFacts.Merging and
+// Changed). A merge in progress that no return covers was left by an update
+// that stopped before it recorded it: it holds nothing back, since Update
+// from base and Send back undo it first (strayMerge), and the changes it
+// made are its own. A worktree that is gone holds nothing.
+func (c *Core) worktreeHeld(ctx context.Context, projectID int64, work handoff.Facts) (merging bool, changed string, err error) {
+	w, err := c.worktreeState(ctx, projectID, work)
+	if err != nil || w.MergeHead != "" && !covered(work, w.MergeHead) {
 		return false, "", err
 	}
 	if len(w.Changed) > 0 {
 		changed = w.Changed[0]
 	}
 	return w.MergeHead != "", changed, nil
+}
+
+// worktreeState reads what the worktree of a card holds besides its
+// commit. A worktree that is gone holds nothing.
+func (c *Core) worktreeState(ctx context.Context, projectID int64, work handoff.Facts) (clone.WorkState, error) {
+	dir := c.home.CardDir(strconv.FormatInt(work.Records.Card.ID, 10))
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return clone.WorkState{}, nil
+	}
+	return c.cloneOf(projectID).WorkState(ctx, dir)
+}
+
+// covered says a merge in progress in the worktree of a card, of the commit
+// given, is one a conflicting update recorded and gave a role: a return of
+// the card merged that commit into the head the branch is still at.
+func covered(work handoff.Facts, mergeHead string) bool {
+	return slices.ContainsFunc(work.Records.Returns, func(r db.Return) bool {
+		return r.Kind == db.ReturnUpdate && r.Made == "" && r.Merged == mergeHead && r.Head == work.Head
+	})
 }
 
 // updating says a program opens the pull request of a card, brings it up to
@@ -319,7 +337,7 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		if err != nil {
 			return status.PullRequestFacts{}, err
 		}
-		if f.Merging, f.Changed, err = c.worktreeHeld(ctx, task.ProjectID, card); err != nil {
+		if f.Merging, f.Changed, err = c.worktreeHeld(ctx, task.ProjectID, work); err != nil {
 			return status.PullRequestFacts{}, err
 		}
 		project, err := c.db.Project(ctx, task.ProjectID)
