@@ -277,7 +277,7 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 // the first tracked file with a change (status.CardEndFacts.Merging and
 // Changed). A merge in progress that no return covers was left by an update
 // that stopped before it recorded it: it holds nothing back, since Update
-// from base and Send back undo it first (strayMerge), and the changes it
+// from base and Send back undo it first (undoStray), and the changes it
 // made are its own. A worktree that is gone holds nothing.
 func (c *Core) worktreeHeld(ctx context.Context, projectID int64, work handoff.Facts) (merging bool, changed string, err error) {
 	w, err := c.worktreeState(ctx, projectID, work)
@@ -343,8 +343,10 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 			break
 		}
 		// What Send back and Update from base are derived from, as cardEnd
-		// reads it, but for the recipe, which is confirmed only once it is
-		// stored.
+		// reads it, but for the worktree of the card: the board is read on
+		// every change, often while a role works there, so Update from base
+		// checks what the worktree holds when it is pressed, and pr show
+		// says it (status.CardEndFacts.Summary).
 		f.CardHead = work.Head
 		f.Opening = c.openingHere(card.ID)
 		if f.Updating, err = c.updating(card); err != nil {
@@ -352,9 +354,6 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		}
 		task, err := c.taskRow(ctx, card.TaskID)
 		if err != nil {
-			return status.PullRequestFacts{}, err
-		}
-		if f.Merging, f.Changed, err = c.worktreeHeld(ctx, task.ProjectID, work); err != nil {
 			return status.PullRequestFacts{}, err
 		}
 		project, err := c.db.Project(ctx, task.ProjectID)

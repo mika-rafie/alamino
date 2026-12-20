@@ -76,7 +76,9 @@ type CardEndFacts struct {
 	Updating bool
 	// Merging says a merge is in progress in the worktree of the card, and
 	// Changed names a tracked file of the worktree with a change no role
-	// committed, or is empty. Both are read while the pull request is open.
+	// committed, or is empty. Both are read while the pull request is open,
+	// for an action on it or its show, and never for the line of steps
+	// (Summary).
 	// Files git neither tracks nor ignores, which a role can leave behind,
 	// are not counted: a merge leaves them as they are, and one that would
 	// write over one is refused once it is worked out.
@@ -396,7 +398,11 @@ func copiedReason(file string) string {
 // so an open pull request whose records hold nothing back waits for the
 // person, who looks at it before approving it. SendBackBlocked and
 // UpdateBlocked are the reasons of the controls of the same names, which
-// need nothing from GitHub.
+// need nothing from GitHub. The line does not look in the worktree of the
+// card, where a role may work while the board is read: Merging and Changed
+// are left out, so UpdateBlocked holds every other reason, and what the
+// worktree holds is checked when Update from base is pressed, and said by
+// the show of the pull request.
 func (f CardEndFacts) Summary() PullRequestFacts {
 	status := OfPullRequest(f)
 	s := PullRequestFacts{State: status.State, Number: f.Number, Outdated: f.outdated()}

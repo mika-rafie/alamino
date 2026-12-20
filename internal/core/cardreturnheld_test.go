@@ -90,16 +90,10 @@ func TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason(t *testing.T) {
 		if update.Enabled != enabled || !strings.Contains(update.Reason, reason) {
 			t.Errorf("Update from base is %+v, want enabled %v for %q", update, enabled, reason)
 		}
-		read, err := en.c.Task(ctx, task.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, step := range read.Status.Steps {
-			for _, control := range step.Controls {
-				if control.Action == status.UpdateFromBase && (control.Enabled != update.Enabled || control.Reason != update.Reason) {
-					t.Errorf("the line has %+v, and the pull request %+v", control, update)
-				}
-			}
+		// The line, which the board reads on every change, does not look in
+		// the worktree: its Update from base is checked when it is pressed.
+		if line := en.lineControl(task.ID, status.UpdateFromBase); !line.Enabled {
+			t.Errorf("the line has %+v, from what only the worktree holds", line)
 		}
 	}
 
