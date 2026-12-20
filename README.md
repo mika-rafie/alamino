@@ -688,7 +688,7 @@ Once the merge is done, `alamino pr approve` exits 0 even when what follows it f
 | `alamino pr show <task>` | Shows the pull request as GitHub has it now, and what you can do with it. |
 | `alamino pr approve <task>` | Says what it would merge, and merges it with `--yes`. |
 
-Each prints JSON with `--json`.
+Each prints JSON with `--json`: `alamino pr approve` without `--yes` prints the pull request it would merge.
 
 ## Security notes
 

@@ -294,6 +294,19 @@ func TestThePullRequestIsPrintedAsJSONAndGitHubsTextAsText(t *testing.T) {
 	if asJSON.GitHub == nil || asJSON.GitHub.Title != "api: total\x1b[2J" || asJSON.Subject != "api: total\x1b[2J (#1)" {
 		t.Errorf("the JSON of show is %+v", asJSON)
 	}
+
+	// Without --yes, approve prints what it would merge as JSON too.
+	var wouldMerge core.PullRequest
+	printed := ok(t, "pr", "approve", "1", "--json")
+	if err := json.Unmarshal([]byte(printed), &wouldMerge); err != nil {
+		t.Fatalf("approve --json printed what is not JSON: %v\n%s", err, printed)
+	}
+	if wouldMerge.Subject != "api: total\x1b[2J (#1)" || wouldMerge.Shown == "" || wouldMerge.MergedAt != nil {
+		t.Errorf("the JSON of approve without --yes is %+v", wouldMerge)
+	}
+	if _, merged := fake.Last("pr", "merge"); merged {
+		t.Error("approve --json without --yes merged")
+	}
 }
 
 func TestThePullRequestOfACardIsShownInTheStatus(t *testing.T) {

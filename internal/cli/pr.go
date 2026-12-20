@@ -157,6 +157,11 @@ func newPRApprove() *cobra.Command {
 				}
 				out := cmd.OutOrStdout()
 				if !yes {
+					// What it would merge is the pull request as shown:
+					// its Subject, Shown, Branch and Base.
+					if asJSON {
+						return printJSON(out, shown)
+					}
 					return printApproval(out, shown)
 				}
 				merged, err := c.ApprovePullRequest(ctx, id, core.Approval{Head: shown.Shown, Subject: shown.Subject})
@@ -176,7 +181,7 @@ func newPRApprove() *cobra.Command {
 		},
 	}
 	approve.Flags().BoolVar(&yes, "yes", false, "merge it, as it is shown")
-	approve.Flags().BoolVar(&asJSON, "json", false, "print the merged pull request as JSON")
+	approve.Flags().BoolVar(&asJSON, "json", false, "print the pull request as JSON: the one it would merge, or with --yes the merged one")
 	return approve
 }
 
