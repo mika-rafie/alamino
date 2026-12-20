@@ -2,10 +2,12 @@ package handoff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
 )
 
@@ -107,7 +109,13 @@ func (e *Engine) Facts(ctx context.Context, cardID int64) (Facts, error) {
 		return Facts{}, err
 	}
 	f := Facts{Records: r}
-	if f.Head, err = e.cloneOf(r.Task).BranchHead(ctx, r.Card.Branch); err != nil {
+	// A card is recorded before its branch is made with its worktree, so a
+	// card whose branch is not made yet is at the commit it starts from.
+	f.Head, err = e.cloneOf(r.Task).BranchHead(ctx, r.Card.Branch)
+	switch {
+	case errors.Is(err, clone.ErrNoBranch):
+		f.Head = r.Card.BaseCommit
+	case err != nil:
 		return Facts{}, err
 	}
 	byRole := map[string]*RoleFacts{}
