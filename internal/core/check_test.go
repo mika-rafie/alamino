@@ -119,8 +119,10 @@ func TestACheckTriesTheConfirmedRecipeInAFreshTreeAndLeavesNothing(t *testing.T)
 	if err != nil || !strings.Contains(string(written), "KEY=from-the-checkout") {
 		t.Errorf("the log holds %q (err %v), want what the lint printed", written, err)
 	}
-	if info, err := os.Stat(home.CheckLog("1")); runtime.GOOS != "windows" && (err != nil || info.Mode().Perm() != 0o600) {
-		t.Errorf("the log has the mode %v (err %v), want 0600", info.Mode().Perm(), err)
+	if info, err := os.Stat(home.CheckLog("1")); err != nil {
+		t.Errorf("the log cannot be read: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("the log has the mode %v, want 0600", info.Mode().Perm())
 	}
 	row, err := c.db.ProjectSetup(ctx, 1)
 	if err != nil {
