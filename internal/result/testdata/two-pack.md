@@ -36,7 +36,7 @@ No summary was drafted, so these are the files the final diff changes:
 - Surviving mutants: 3 in 2 functions.
   - `src/cart.py:14` `total`: 2 lived, 5 killed
   - `web/Cart.jsx:7` `Cart`: 1 lived, 2 killed
-- Failed checks: 1.
+- Checks that did not pass: 1.
   - lint `pnpm lint` in `web`: failed with exit code 1 after 3.1s
 
 ## Testing

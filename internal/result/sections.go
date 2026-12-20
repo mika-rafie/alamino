@@ -232,11 +232,11 @@ func failed(after *Measurement) body {
 	}
 	if len(items) == 0 {
 		if len(after.Commands)+len(after.Runs) == 0 {
-			return body{"- Failed checks: none ran on the final commit.\n"}
+			return body{"- Checks that did not pass: none ran on the final commit.\n"}
 		}
-		return body{"- Failed checks: none.\n"}
+		return body{"- Checks that did not pass: none.\n"}
 	}
-	return body{"- Failed checks: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
+	return body{"- Checks that did not pass: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
 }
 
 // command is a command of the recipe on one line: its step, the command,
