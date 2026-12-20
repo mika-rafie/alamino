@@ -16,11 +16,13 @@ import type {
   Quality,
   Removed,
   Sample,
+  SentBack,
   SessionList,
   SetupStep,
   Starting,
   Task,
   Tools,
+  Update,
 } from "../core";
 
 /** A call that never answers, for a screen that is still waiting. */
@@ -38,7 +40,7 @@ export interface StandIn {
   setupStep(step: SetupStep): void;
   /** Sends a step of a measurement this window started, and a change as it starts and ends. */
   measureStep(step: MeasureStep): void;
-  /** Sends a step of an opening of a pull request this window started, and a change as it starts and ends. */
+  /** Sends a step of an opening of a pull request or an update from base this window started, and a change as it starts and ends. */
   openStep(step: OpenStep): void;
   /** How many listeners of that event are there now. */
   listeners(): number;
@@ -95,6 +97,8 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     openPullRequest: () => never<PullRequest>(),
     stopOpening: () => never<PullRequest>(),
     approvePullRequest: () => never<PullRequest>(),
+    sendBack: () => never<SentBack>(),
+    updateFromBase: () => never<Update>(),
     refreshPlans: () => never<PlanReading[]>(),
     plans: () => never<Plan[]>(),
     planItem: () => never<Plan>(),
@@ -140,6 +144,8 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     openPullRequest: written(given.openPullRequest),
     stopOpening: written(given.stopOpening),
     approvePullRequest: written(given.approvePullRequest),
+    sendBack: written(given.sendBack),
+    updateFromBase: written(given.updateFromBase),
     refreshPlans: written(given.refreshPlans),
     addTaskFromPlanItem: written(given.addTaskFromPlanItem),
     captureSessions: written(given.captureSessions),

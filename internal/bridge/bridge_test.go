@@ -24,10 +24,10 @@ func TestTheWindowCanCallOnlyTheListedMethods(t *testing.T) {
 		"CaptureSessions", "CheckRecipe", "ConfirmRecipe", "CopyCandidates", "DropRecipeFolder", "DropTask",
 		"MarkTaskDone", "MeasureQuality", "OpenExternal", "OpenPullRequest", "PlanItem", "Plans", "Project",
 		"Projects", "ProposedRecipe", "Quality", "Recipe", "RecipeNotice", "RefreshPlans", "RefreshProject",
-		"RemoveProject", "ReportViolation", "ResetRecipe", "RetryTask", "Sessions", "SetProjectMission",
+		"RemoveProject", "ReportViolation", "ResetRecipe", "RetryTask", "SendBack", "Sessions", "SetProjectMission",
 		"SetProjectPlanPatterns", "SetProjectTitle", "SetRecipeCopy", "SetRecipeFolder", "SetUpTools",
 		"ShowPullRequest", "StartTask", "Starting", "StopCheck", "StopMeasurement", "StopOpening", "StopSetup",
-		"Task", "Tasks", "Tools", "ToolsNotice",
+		"Task", "Tasks", "Tools", "ToolsNotice", "UpdateFromBase",
 	}
 
 	serviceType := reflect.TypeFor[*Service]()

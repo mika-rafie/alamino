@@ -128,13 +128,47 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 // and when the default branch has a file the worktree holds untracked,
 // which a merge would write over.
 //
-// progress is told how bringing the pull request up to date goes, its
-// measurements and its push, as an opening's is. It is not an opening:
-// Begun is not told, Stop opening does not stop it, and a stop of ctx does.
+// progress is told how it goes, as an opening's is: Begun once the update
+// is noted, then the measurements and the push of bringing the pull request
+// up to date. The update is noted as an opening of this program, so its
+// status says so and StopOpening stops it, as a stop of ctx and closing the
+// core do. A stop is let in only where it leaves nothing half done: before
+// the merge, when nothing was merged, and while the pull request is brought
+// up to date, when the merge is recorded and the branch at it, so Open
+// brings the pull request up to date as it does after a send back. The
+// merge, its record and the move of the worktree, or the conflict and the
+// return that gives it to a role, are never cut in between.
 func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenProgress) (Update, error) {
+	// Close waits for the answer, which is read once the update ended.
+	answered := func() {}
+	defer func() { answered() }()
 	var done Update
 	if err := c.underAskedLock(ctx, taskID, status.UpdateFromBase, func(e cardEnd) (err error) {
-		done, err = c.update(ctx, e, progress)
+		run, end, finished, err := c.startOpening(ctx, e.card.ID, true)
+		if err != nil {
+			return err
+		}
+		answered = finished
+		// The update has ended before its answer is read, so the answer says
+		// so: what the stop left, from what update answered, and the error
+		// of a step that went wrong meanwhile, which is not the stop.
+		defer func() {
+			if err != nil && run.Err() != nil && !errors.As(err, new(*stopped)) {
+				what := fmt.Sprintf("updating task %d from its base was stopped, and nothing was merged", taskID)
+				if done.Made != "" {
+					what = fmt.Sprintf("updating task %d from its base was stopped once the default branch was merged as %s, and the pull request was not brought up to date", taskID, short(done.Made))
+				}
+				if !errors.Is(err, run.Err()) {
+					what += ": " + err.Error()
+				}
+				err = &stopped{what: what, stop: errors.Join(run.Err(), err)}
+			}
+			end()
+		}()
+		if progress.Begun != nil {
+			progress.Begun()
+		}
+		done, err = c.update(run, e, progress)
 		return err
 	}); err != nil {
 		return Update{}, err
@@ -145,7 +179,10 @@ func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenPr
 }
 
 // update brings the default branch into the card of an open pull request,
-// with its lock held (UpdateFromBase).
+// with its lock held, in the context of its opening (UpdateFromBase). An
+// error once the merge is recorded is answered with what was merged, and
+// one before it with no merge made (Made is empty): a merge commit that is
+// not recorded is on no branch.
 func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (done Update, err error) {
 	taskID := e.task.ID
 	project, card, head := e.project, *e.card, e.work.Head
@@ -172,12 +209,16 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	if err != nil {
 		return Update{}, err
 	}
+	// What changes the worktree of the card or what is recorded of it runs
+	// to its end once it began, whatever stops the update: a stop is let in
+	// between those steps only.
+	kept := context.WithoutCancel(ctx)
 	// A worktree that is gone is made again on the card's branch, as a turn
 	// does: no role runs now, and the merge is made in it.
-	if err := engine.EnsureWorktree(ctx, card); err != nil {
+	if err := engine.EnsureWorktree(kept, card); err != nil {
 		return Update{}, err
 	}
-	if done.Undid, err = c.undoStray(ctx, e); err != nil {
+	if done.Undid, err = c.undoStray(kept, e); err != nil {
 		return Update{}, err
 	}
 	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
@@ -206,18 +247,23 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	if err != nil {
 		return Update{}, err
 	}
+	// The last moment a stop leaves nothing merged.
+	if err := ctx.Err(); err != nil {
+		return Update{}, err
+	}
 	message := fmt.Sprintf("Merge %s into %s", project.DefaultBranch, card.Branch)
 	if tree == "" {
-		return c.conflicted(ctx, e, engine, dir, merged, message, done)
+		return c.conflicted(kept, e, engine, dir, merged, message, done)
 	}
-	if done.Made, err = repo.CommitMerge(ctx, tree, head, merged, message); err != nil {
+	made, err := repo.CommitMerge(kept, tree, head, merged, message)
+	if err != nil {
 		return Update{}, err
 	}
 	// The merge is pushed once it is tested, so it is refused as a branch
 	// that adds a copied file is, before it is recorded or the branch moves:
 	// a merge recorded and refused afterwards would leave a card whose pull
 	// request could neither be brought up to date nor approved.
-	if e.facts.Copied, err = copiedIn(ctx, repo, merged, done.Made, e.recipe.Recipe.Copy); err != nil {
+	if e.facts.Copied, err = copiedIn(kept, repo, merged, made, e.recipe.Recipe.Copy); err != nil {
 		return Update{}, err
 	}
 	if err := e.allows(status.UpdateFromBase); err != nil {
@@ -225,32 +271,42 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	}
 	// The merge is recorded before the branch moves: a branch at a commit
 	// no role audited is never taken for a card that went down its pack.
-	if err := engine.Updated(ctx, card.ID, head, merged, done.Made); err != nil {
+	if err := engine.Updated(kept, card.ID, head, merged, made); err != nil {
 		return Update{}, err
 	}
-	if err := repo.FastForward(ctx, dir, done.Made); err != nil {
-		return Update{}, err
+	// From here the merge is the card's, and every answer says it.
+	done.Made = made
+	if c.updated != nil {
+		c.updated(card.ID)
 	}
-	if err := c.upToDate(ctx, e, progress, "the default branch was merged as "+short(done.Made)); err != nil {
-		return Update{}, err
+	if err := repo.FastForward(kept, dir, made); err != nil {
+		return done, err
 	}
-	return done, nil
+	// What was merged is answered with the error too, which says it once
+	// the update was stopped.
+	return done, c.upToDate(ctx, e, progress, "the default branch was merged as "+short(done.Made))
 }
 
 // upToDate brings the pull request of an updated card up to date with the
 // head of its branch, read again, as the status enables Open once the
 // update is no longer counted (bringUpToDate). what says what the update
-// did, for an error.
+// did, for an error, and for a stop, after which Open brings the pull
+// request up to date.
 func (c *Core) upToDate(ctx context.Context, e cardEnd, progress OpenProgress, what string) error {
-	e, err := c.cardEnd(ctx, e.task.ID)
+	e, err := c.cardEnd(context.WithoutCancel(ctx), e.task.ID)
 	if err != nil {
 		return err
 	}
-	e.facts.Updating = false
+	// The update holds the lock of the pull request and is noted as this
+	// program's opening: neither holds back what it does itself.
+	e.facts.Updating, e.facts.Opening, e.facts.FromBase = false, false, false
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return fmt.Errorf("%s, and the pull request was not brought up to date: %w", what, err)
 	}
 	if err := c.bringUpToDate(ctx, e, progress); err != nil {
+		if ctx.Err() != nil && !errors.As(err, new(*stopped)) {
+			err = &stopped{what: fmt.Sprintf("bringing the pull request of task %d up to date was stopped", e.task.ID), stop: ctx.Err()}
+		}
 		return fmt.Errorf("%s, and the pull request was not brought up to date: %w", what, err)
 	}
 	return nil

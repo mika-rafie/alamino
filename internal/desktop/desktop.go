@@ -45,7 +45,8 @@ const (
 )
 
 // OpenEvent is the event the page is sent for each step of an opening of a
-// pull request the window started, carrying a bridge.OpenStep.
+// pull request the window started, or of an update of a card from its base,
+// carrying a bridge.OpenStep.
 // frontend/src/core.ts listens for this name.
 const OpenEvent = "alamino:open"
 
