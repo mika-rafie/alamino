@@ -74,6 +74,57 @@ func TestWithInlineScriptNeedsAPageToChange(t *testing.T) {
 	}
 }
 
+func TestWithCheckPageServesThePageBesideTheInterface(t *testing.T) {
+	built := fstest.MapFS{
+		"index.html":    {Data: []byte("<html><head></head></html>")},
+		"assets/app.js": {Data: []byte("app")},
+	}
+	page := fstest.MapFS{"markdown.js": {Data: []byte("export function drawMarkdown() {}")}}
+
+	served, err := withCheckPage(built, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]string{
+		"index.html":              "<html><head></head></html>",
+		"assets/app.js":           "app",
+		"windowcheck/markdown.js": "export function drawMarkdown() {}",
+	} {
+		got, err := fs.ReadFile(served, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestWithCheckPageNeedsItsPageAndLeavesTheInterfaceAlone(t *testing.T) {
+	page := fstest.MapFS{"markdown.js": {Data: []byte("x")}}
+	for name, tt := range map[string]struct{ built, page fstest.MapFS }{
+		"no markdown.js":               {fstest.MapFS{"index.html": {Data: []byte("x")}}, fstest.MapFS{"other.js": {Data: []byte("x")}}},
+		"the interface has the folder": {fstest.MapFS{"windowcheck/markdown.js": {Data: []byte("x")}}, page},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := withCheckPage(tt.built, tt.page); err == nil {
+				t.Fatal("withCheckPage accepted it")
+			}
+		})
+	}
+}
+
+func TestTheProgramNeedsThePageOfTheCheck(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if got := run(nil, &stdout, &stderr); got != 2 {
+		t.Errorf("run() without -page = %d, want 2", got)
+	}
+	if !strings.Contains(stderr.String(), "make windowcheck") {
+		t.Errorf("the refusal does not say how to build the page: %q", stderr.String())
+	}
+}
+
 func TestReportFailsWhenACheckFails(t *testing.T) {
 	var out bytes.Buffer
 
@@ -157,13 +208,17 @@ func TestTheChecksThatRestOnThePolicy(t *testing.T) {
 		others = append(others, c.name)
 	}
 
-	if resting != 16 {
-		t.Errorf("%d checks rest on the policy, want 16", resting)
+	if resting != 17 {
+		t.Errorf("%d checks rest on the policy, want 17", resting)
 	}
 	want := []string{
 		"the interface is drawn and shows the version read from the Go side",
 		"the interface itself violates nothing",
 		"an https link opens in the system browser, and no other link opens anything",
+		"Markdown from outside is drawn with only the elements and attributes of Markdown.tsx",
+		"Markdown from outside runs nothing and applies no style of its own",
+		"Markdown from outside loads nothing and raises no violation",
+		"Markdown from outside shows its markup as text, and its links ask to open only its https addresses",
 		"the window is still on the app at the end",
 	}
 	if !slices.Equal(others, want) {

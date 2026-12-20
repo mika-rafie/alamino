@@ -46,6 +46,55 @@
     post("probing", null);
     await wait(200);
 
+    // Markdown from outside, drawn by the app's own component (Markdown.tsx),
+    // which the check serves beside the page. The text tries a script, event
+    // handlers, inline style, remote images, frames, an object, a form and
+    // links of every kind of address. This comes first, so every violation
+    // raised until it ends is one the drawn text caused.
+    const markdown = await import("/windowcheck/markdown.js");
+    const markdownFrom = violations.length;
+    const drawn = document.createElement("div");
+    document.body.appendChild(drawn);
+    const askedToOpen = [];
+    markdown.drawMarkdown(drawn, markdown.hostileMarkdown, (address) => askedToOpen.push(address));
+    for (const element of drawn.querySelectorAll("*")) {
+      element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    }
+    for (const link of drawn.querySelectorAll("a, [role=link]")) {
+      link.click();
+    }
+    await wait(1500);
+    const styledByTheText = (root) =>
+      [...root.querySelectorAll("*")].some((element) => getComputedStyle(element).color === "rgb(7, 8, 9)");
+    const loadedByTheText = () =>
+      performance
+        .getEntriesByType("resource")
+        .map((entry) => entry.name)
+        .filter((name) => /markdown-raw|markdown-image|markdown\.png|x\.css|markdown-form/.test(name));
+    seen.markdownDrawn = drawn.querySelector("h1")?.textContent === "A change";
+    seen.markdownOutside = markdown.outsideTheAllowList(drawn).slice(0, 20);
+    seen.markdownShowsItsMarkup =
+      drawn.textContent.includes("<script>window.") && drawn.textContent.includes('<iframe src="/index.html">');
+    seen.markdownRan = window[markdown.ranFlag] !== undefined;
+    seen.markdownStyled = styledByTheText(drawn);
+    seen.markdownLoaded = loadedByTheText();
+    seen.markdownViolations = violations.slice(markdownFrom).map((v) => v.directive + " " + v.blocked);
+    seen.markdownAskedToOpen = askedToOpen;
+    seen.markdownOpenable = markdown.openableAddresses;
+    drawn.remove();
+
+    // The same text, put in the page as markup, as a renderer that kept its
+    // HTML would. Only the policy stops it, so without the policy this must
+    // run and apply its style, which shows that the readings above can see
+    // what they look for on this webview.
+    const markup = document.createElement("div");
+    document.body.appendChild(markup);
+    markup.appendChild(document.createRange().createContextualFragment(markdown.hostileMarkdown));
+    await wait(1500);
+    seen.markupRan = window[markdown.ranFlag] !== undefined;
+    seen.markupStyled = styledByTheText(markup);
+    markup.remove();
+
     // Scripts.
     const script = document.createElement("script");
     script.textContent = "window.__windowcheckInlineRan = true;";
