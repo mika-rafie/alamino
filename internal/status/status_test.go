@@ -3,14 +3,22 @@ package status
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
+// ready is what starting a task with the default pack needs, all there.
+var ready = StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, DefaultBranchKnown: true, RecipeConfirmed: true}
+
 // every is the facts of every kind of task there is.
 var every = map[string]Facts{
-	"open":    {Closed: NotClosed},
-	"done":    {Closed: ClosedDone},
-	"dropped": {Closed: ClosedDropped},
+	"open":            {Closed: NotClosed},
+	"ready to start":  {Start: ready},
+	"started":         {Start: ready, Card: &CardFacts{Pack: "two-pack"}},
+	"started, failed": {Card: &CardFacts{Pack: "two-pack", Failed: true}},
+	"started, asking": {Card: &CardFacts{Pack: "two-pack", Asking: true}},
+	"done":            {Closed: ClosedDone},
+	"dropped":         {Closed: ClosedDropped},
 }
 
 func TestAnOpenTaskIsInTheBacklogAndCanBeClosedEitherWay(t *testing.T) {
@@ -54,7 +62,7 @@ func TestAClosedTaskHasNoEnabledControlAndSaysWhy(t *testing.T) {
 // A screen draws the controls it is given, so the list must be the same for
 // every task: a control that came and went would move the others.
 func TestEveryStatusListsEveryControlInTheSameOrder(t *testing.T) {
-	want := []Action{MarkDone, Drop}
+	want := []Action{Start, Answer, Retry, MarkDone, Drop}
 	for name, facts := range every {
 		var got []Action
 		for _, c := range Of(facts).Controls {
@@ -357,5 +365,62 @@ func TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe(t *testing.T) {
 		`{"use":"","measured":"","controls":[{"action":"measure","label":"Measure","enabled":true,"reason":""},`+
 			`{"action":"stop-measurement","label":"Stop the measurement","enabled":false,"reason":"No measurement of this project is running."}]}` {
 		t.Errorf("a measurement status is written as %s (err %v)", text, err)
+	}
+}
+
+func TestATaskStartsOnceWithWhatAStartNeeds(t *testing.T) {
+	if c, _ := Of(Facts{Start: ready}).Control(Start); !c.Enabled {
+		t.Errorf("a task with everything a start needs cannot start: %s", c.Reason)
+	}
+	for name, tc := range map[string]struct {
+		facts  Facts
+		reason string
+	}{
+		"not surveyed":     {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, DefaultBranchKnown: true, RecipeConfirmed: true}}, "structure of this project was not read"},
+		"no default":       {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, RecipeConfirmed: true}}, "default branch"},
+		"not confirmed":    {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, DefaultBranchKnown: true}}, StartWithoutRecipe},
+		"a pack not there": {Facts{Start: StartFacts{Pack: "nine-pack", Surveyed: true, DefaultBranchKnown: true, RecipeConfirmed: true}}, `"nine-pack"`},
+		"started":          {Facts{Start: ready, Card: &CardFacts{Pack: "two-pack"}}, "started with the two-pack pack"},
+		"closed":           {Facts{Closed: ClosedDone, Start: ready}, "already done"},
+	} {
+		c, _ := Of(tc.facts).Control(Start)
+		if c.Enabled || !strings.Contains(c.Reason, tc.reason) {
+			t.Errorf("%s: Start is %+v, want it disabled because of %q", name, c, tc.reason)
+		}
+	}
+}
+
+func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
+	enabled := func(f Facts, action Action) bool {
+		c, _ := Of(f).Control(action)
+		return c.Enabled
+	}
+	for name, tc := range map[string]struct {
+		facts         Facts
+		answer, retry bool
+	}{
+		"not started": {Facts{Start: ready}, false, false},
+		"running":     {Facts{Card: &CardFacts{Pack: "two-pack"}}, false, false},
+		"asking":      {Facts{Card: &CardFacts{Pack: "two-pack", Asking: true}}, true, false},
+		"failed":      {Facts{Card: &CardFacts{Pack: "two-pack", Failed: true}}, false, true},
+	} {
+		if got := enabled(tc.facts, Answer); got != tc.answer {
+			t.Errorf("%s: Answer is enabled=%v, want %v", name, got, tc.answer)
+		}
+		if got := enabled(tc.facts, Retry); got != tc.retry {
+			t.Errorf("%s: Retry is enabled=%v, want %v", name, got, tc.retry)
+		}
+	}
+}
+
+// Closing a started task would leave its worktree and its turns with no
+// owner, until the cleanup of a card comes.
+func TestAStartedTaskCannotBeClosed(t *testing.T) {
+	for _, card := range []CardFacts{{Pack: "two-pack"}, {Pack: "two-pack", Failed: true}, {Pack: "two-pack", Asking: true}} {
+		for _, action := range []Action{MarkDone, Drop} {
+			if c, _ := Of(Facts{Card: &card}).Control(action); c.Enabled || !strings.Contains(c.Reason, "no owner") {
+				t.Errorf("%+v: %s is %+v, want it refused", card, action, c)
+			}
+		}
 	}
 }
