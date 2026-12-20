@@ -14,7 +14,8 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 
 ## Owners
 
-- `internal/core/card.go`: `StartTask`, `AnswerTask`, `RetryTask`, the facts a task's status is derived from, the `Card` view, and `TurnsOfTask` with its sums per role in the order of the pack.
+- `internal/core/card.go`: `StartTask`, `AnswerTask`, `RetryTask`, the facts a task's status is derived from (`runFacts` gives `status.RunFacts` from `stepOf`), the `Card` view (worktree, runner, preparation, turn), and `TurnsOfTask` with its sums per role in the order of the pack.
+  What failed, what waits on the person and whether the card is fully run are the status's, never the `Card`'s.
 - `internal/core/cardstep.go`: `stepOf`, the one function that decides what a card is at and what runs next, from its records.
 - `internal/core/engine.go`: `RunCards`, `StartCards`, `CardOptions`, `ErrCardsRunElsewhere`, `cardsRunBy` and the loop.
 - `internal/core/prepare.go`: `prepareCard`, the preparation of a worktree, and `exclude`, what the clone ignores.
@@ -35,20 +36,21 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
   Nothing an agent said is stored: a row holds the role, the item, the step, the agent, the session, the moments, the kind, the runner's reason, the tokens and the wall time.
   The live log of the turn is where the agent printed.
 - The item of a turn is given with `Receive` before the agent runs, so the role's own ready_for_next.sh gives the same one.
-- A preparation copies the recipe's files, owner-only and excluded in the clone, and runs its installs with `internal/setup`, whose output goes to `logs/card-<id>-setup.log`.
+- A preparation copies the recipe's files, owner-only and excluded in the clone under the lock of `paths.ExcludeLock`, since the cards of a project are prepared side by side, and runs its installs with `internal/setup`, whose output goes to `logs/card-<id>-setup.log`.
   A failed preparation is a step that failed, with a reason and Retry, and no role runs before one passed.
   Regression: `TestAFailedPreparationWaitsForARetryAndIsRunAgain`.
 - One program runs the cards of a home at a time, by the lock of `paths.EngineLock`.
   The app waits for it, and `alamino card run` is refused with `ErrCardsRunElsewhere`.
   `paths.EngineRunning` is the lock another program looks at, and `Card.Runner` says here, elsewhere or nowhere.
   The loop reads the cards at every `cardCheck`, so a card started, answered or retried in the other program is taken up.
+  It looks at the preparation of a card first (`nextStep`): a card is recorded before its branch is made, and only a prepared card's handoff records are read, each with a reader of its own.
   Regression: `TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted`.
 - A turn left going on by a program that stopped ends as stopped when the cards run again, and is resumed on the same item, which is done once.
   `Core.Close` stops the run and waits for it, and the runner sweeps the worktree, so no process is left.
   Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`.
 - An answer resumes the session of an agent that resumes, and is a new run with the question and the answer for one that cannot.
   Regression: `TestAnAnswerResumesTheSessionOfAnAgentThatResumes`.
-- A turn beyond the cap waits, recorded as queued with the runner's reason.
+- A turn beyond the cap waits, recorded as queued with the runner's reason, a sentence the status shows as the note of the card's step.
   Regression: `TestATurnBeyondTheCapIsQueuedWithItsReason`.
 - No program names a role: the roles and their order come from the pack (`TestNoProgramNamesARoleOfAPack`).
 - The person's checkout is only read, as everywhere: the worktree is under the home, and the copies come from the checkout by their exact paths.

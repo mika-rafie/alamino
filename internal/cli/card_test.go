@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/standin"
+	"github.com/mika-rafie/alamino/internal/status"
 )
 
 // handOn commits a change in the card's worktree and hands it on through
@@ -395,6 +397,114 @@ func TestTheQuestionOfARoleIsPrintedAsTextAndAnswered(t *testing.T) {
 	if !strings.Contains(turns, "2 coder answer claude ended") {
 		t.Errorf("the answer did not resume the role:\n%s", turns)
 	}
+}
+
+// What the program that runs the cards knows of them shows in alamino status
+// as another program prints it: the turn that runs, the turn that waits for a
+// slot, and a turn that failed, whose step holds its Retry.
+func TestTheTurnsThatRunWaitAndFailShowInTheStatus(t *testing.T) {
+	confirmedShop(t)
+	fakeClaude(t, "actions:\n  - env: {SWARMFORGE_ROLE: coder}\n    delay_ms: 120000\n")
+	for _, title := range []string{"First", "Second"} {
+		ok(t, "task", "add", "--project", "shop", title)
+	}
+	ok(t, "task", "start", "1")
+	ok(t, "task", "start", "2")
+
+	ran := make(chan string, 1)
+	go func() {
+		code, stdout, stderr := run(t, "card", "run", "--max-running", "1", "--max-wall-time", "4s")
+		ran <- fmt.Sprintf("code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}()
+	running := " coder: A turn of coder is running in another alamino program.\n"
+	queued := " coder: 1 turn of a role runs at one time, and one is running.\n"
+	var printed string
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		printed = squeezed(ok(t, "status"))
+		if strings.Contains(printed, running) && strings.Contains(printed, queued) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the status never showed one turn running and one queued:\n%s", printed)
+		}
+	}
+	for _, row := range []string{" coder (two-pack) Working - ", " coder (two-pack) Queued - "} {
+		if !strings.Contains(printed, row) {
+			t.Errorf("the status lacks the row %q:\n%s", row, printed)
+		}
+	}
+	t.Log(<-ran)
+
+	printed = squeezed(ok(t, "status"))
+	failed := " coder: The last turn of coder failed: the run passed its maximum wall time of 4s and was stopped\n"
+	if strings.Count(printed, failed) != 2 || strings.Count(printed, " coder (two-pack) Failed card retry ") != 2 {
+		t.Errorf("the status of two turns that ran past their wall time:\n%s", printed)
+	}
+	if !strings.Contains(printed, "Waiting on you\n shop task 1 First\n Failed: The last turn of coder failed.\n the run passed its maximum wall time of 4s and was stopped\n") {
+		t.Errorf("what waits on you lacks the failed turn:\n%s", printed)
+	}
+	shown := squeezed(ok(t, "task", "show", "1"))
+	for _, line := range []string{
+		" [!] coder Failed The last turn of coder failed: the run passed its maximum wall time of 4s and was stopped\n",
+		"You can\n Retry alamino card retry 1\n",
+	} {
+		if !strings.Contains(shown, line) {
+			t.Errorf("task show of a failed turn lacks %q:\n%s", line, shown)
+		}
+	}
+	var board core.Board
+	if err := json.Unmarshal([]byte(ok(t, "status", "--json")), &board); err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range board.Projects[0].Cards {
+		if step := card.Status.Steps[0]; !stepEnables(step, status.Retry) {
+			t.Errorf("the failed step of task %d holds %+v, want an enabled Retry", card.ID, step.Controls)
+		}
+	}
+}
+
+// A worktree that could not be prepared shows in alamino status with why,
+// and its Retry runs the preparation again.
+func TestAFailedPreparationShowsInTheStatusWithItsRetry(t *testing.T) {
+	registered(t)
+	ok(t, "recipe", "set", "--project", "shop", "--folder", "api", "--install", "exit 3", "--drop-folder", "web")
+	found := fingerprint.FindStringSubmatch(ok(t, "recipe", "confirm", "--project", "shop"))
+	if found == nil {
+		t.Fatal("recipe confirm printed no fingerprint")
+	}
+	ok(t, "recipe", "confirm", "--project", "shop", found[1])
+	fakeClaude(t, "actions:\n"+roleHandsOff("coder", "cleaner"))
+	ok(t, "task", "add", "--project", "shop", "Show the total")
+	ok(t, "task", "start", "1")
+	ok(t, "card", "run")
+
+	printed := squeezed(ok(t, "status"))
+	for _, line := range []string{
+		" coder: The worktree of the card could not be prepared: 1 of the 1 installs of the recipe did not pass. The log of the setup holds what they printed.\n",
+		" 1 coder (two-pack) Failed card retry Show the total\n",
+	} {
+		if !strings.Contains(printed, line) {
+			t.Errorf("the status of a failed preparation lacks %q:\n%s", line, printed)
+		}
+	}
+	if shown := squeezed(ok(t, "task", "show", "1")); !strings.Contains(shown, " where The worktree of the card could not be prepared: alamino card retry 1\n") {
+		t.Errorf("task show of a failed preparation:\n%s", shown)
+	}
+	same(t, "card retry", ok(t, "card", "retry", "1"),
+		"Task 1 will run again what failed: Show the total\nIts roles run while the app is open, or while alamino card run runs.\n")
+	if printed := squeezed(ok(t, "status")); !strings.Contains(printed, " coder: No turn of coder is running.\n") {
+		t.Errorf("the status of a preparation to run again:\n%s", printed)
+	}
+}
+
+// stepEnables says a step holds the control of an action, enabled.
+func stepEnables(step status.Step, action status.Action) bool {
+	for _, control := range step.Controls {
+		if control.Action == action {
+			return control.Enabled
+		}
+	}
+	return false
 }
 
 // squeezed writes every run of spaces as one, so a test reads what a table
