@@ -52,7 +52,7 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 - It spares a directory that `Options.RunActive` reports as active, and an unscoped sweep also requires `Options.MinAge` (`DefaultMinAge`, 10 minutes).
 - Its reach is `Options.WorktreesRoot`, matched by the path shape `<root>/<repoID>/<runID>`, plus exactly the directories named in `Options.Worktrees`.
   That shape is the old layout: a folder of card worktrees one level deep does not match it, so a card's worktree must be named in `Options.Worktrees` until the sweep follows the new layout.
-  `internal/roleturn` names it, with the turn's ID as the run.
+  `internal/roleturn` names it, with the turn's ID as the run, and `stopProcesses` in `internal/core/cardend.go` names the worktree of a card that ends, scoped to it.
 - `SweepRunWorktree` and `SweepRunWorktrees` are scoped to named directories, so they apply no age floor and no active check.
 - `pathPrefixes` compares both the cleaned path and `paths.Canonical`, because macOS reports `/private/var` for `/var` and the directory is often already deleted.
 - Off Unix the process table is empty (`proc_other.go`), because Job Objects already contain the whole tree.
@@ -82,4 +82,5 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 ## Not wired today
 
 - No production code calls `ConfigureCooperativeShellCommand`, or `shellenv.Resolve` and `shellenv.ApplyToProcess`, so do not assume a probed environment is in effect.
-- The one caller of `procreap` is `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and `roleturn` is called by the run of the cards in `internal/core` (the `cards` skill); no sweep at start or at an interval is in effect.
+- The callers of `procreap` are `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and `stopProcesses` in `internal/core/cardend.go`, which sweeps the worktree of a card that ends (a merge, a drop, a pull request closed on GitHub, a stopped program's turn ended by a drop) and of each card that ended the sweep of the cards finds, at the start of the run of the cards and at an interval (the `card-end` skill).
+  Each is scoped to the named worktrees, and no unscoped sweep, `WorktreesRoot` or `RunActive` is in effect.
