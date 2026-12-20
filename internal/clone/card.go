@@ -108,14 +108,20 @@ func (c Clone) Between(ctx context.Context, from, to string) ([]string, error) {
 // Touched returns every file that a commit of head's history that is not in
 // base's added, changed or removed, each once. A file a commit added and a
 // later one removed is among them: it is in what a push of head sends,
-// though the diff of the two commits does not show it.
+// though the diff of the two commits does not show it. A merge commit
+// counts for the files it changed against all of its parents, what it
+// wrote itself, and not for what one of its sides brought in.
 func (c Clone) Touched(ctx context.Context, base, head string) ([]string, error) {
 	if err := checkCommits(base, head); err != nil {
 		return nil, err
 	}
-	// -m shows what a merge changed against each of its parents, which
-	// names more files and never fewer.
-	out, err := git.RunRaw(ctx, c.dir, "log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-m", base+".."+head)
+	// -c names, for a merge, the files it changed against every one of its
+	// parents: what the merge wrote itself, such as a resolution. What one
+	// side brought in is that side's, and its own commits name it when they
+	// are in the range: a merge of the default branch brings in commits that
+	// are on origin already, and that base, the commit of the default
+	// branch the card is counted from, leaves out.
+	out, err := git.RunRaw(ctx, c.dir, "log", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c", base+".."+head)
 	if err != nil {
 		return nil, fmt.Errorf("list what the commits from %s to %s changed: %w", base, head, err)
 	}

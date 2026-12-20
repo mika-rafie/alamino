@@ -183,3 +183,42 @@ func TestAnUpdateThatWouldPushACopiedFileIsRefusedBeforeItIsRecorded(t *testing.
 		t.Errorf("after the refused update Approve is %+v", approve)
 	}
 }
+
+// The default branch changing a file the recipe copies is not the card
+// adding it: the pull request does not show it, and the push sends no
+// commit GitHub does not have. A default branch that tracks the file breaks
+// the recipe, which copies only files git does not track, so the update is
+// refused before anything is merged until the recipe no longer copies it,
+// and then it goes through.
+func TestAnUpdateBringsInADefaultBranchThatChangedACopiedFile(t *testing.T) {
+	asPerson(t)
+	en, task, head := approvable(t, checkable(printsEnv()))
+	en.origin.Write("api/.env", "KEY=committed-on-main\n")
+	en.origin.Git("add", "--force", "api/.env")
+	merged := en.origin.Commit("main tracks the file the recipe copies")
+
+	_, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	if err == nil || !strings.Contains(err.Error(), "has api/.env, a file the recipe copies") || !strings.Contains(err.Error(), "nothing was merged") {
+		t.Fatalf("UpdateFromBase onto a tracked copied file = %v", err)
+	}
+	if work, err := en.c.cardEnd(ctx, task.ID); err != nil || work.work.Head != head || len(work.work.Records.Returns) != 0 {
+		t.Fatalf("the refused update moved the card: %v", err)
+	}
+
+	r := checkable(printsEnv())
+	r.Copy = nil
+	set, err := en.c.SetRecipe(ctx, "shop", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	if err != nil || done.Merged != merged || done.Made == "" || done.PullRequest.Shown != done.Made {
+		t.Fatalf("UpdateFromBase = %+v, %v", done, err)
+	}
+	if approve, _ := en.show(task.ID).Status.Control(status.Approve); !approve.Enabled {
+		t.Errorf("after the update Approve is %+v", approve)
+	}
+}

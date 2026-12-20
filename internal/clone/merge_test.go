@@ -123,3 +123,38 @@ func TestAConflictIsLeftInTheWorktreeAndCanBeAborted(t *testing.T) {
 		t.Errorf("with changes WorkState = %+v, %v", w, err)
 	}
 }
+
+// What a merge of the default branch brings in is the default branch's,
+// whose own commits are not in the range: the merge commit counts only for
+// what it wrote that is in neither of its parents, as a resolution is.
+func TestTouchedCountsAMergeForWhatItWroteItself(t *testing.T) {
+	ctx := context.Background()
+	c, dir, card, main := merging(t, "api/main.py")
+	tree, err := c.MergeTree(ctx, card, main)
+	if err != nil || tree == "" {
+		t.Fatalf("MergeTree = %q, %v", tree, err)
+	}
+	made, err := c.CommitMerge(ctx, tree, card, main, "Merge main into alamino/card")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Touched(ctx, main, made); err != nil || !slices.Equal(got, []string{"README.md"}) {
+		t.Errorf("after a clean merge Touched = %q, %v, want only the card's README.md", got, err)
+	}
+
+	// A merge made by hand that writes a file of its own.
+	if conflicts, err := c.MergeInto(ctx, dir, main, "Merge main by hand"); err != nil || len(conflicts) != 0 {
+		t.Fatalf("MergeInto = %q, %v", conflicts, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "resolved.txt"), []byte("written by the merge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, dir, "add", "resolved.txt")
+	gittest.Run(t, dir, "commit", "--quiet", "--no-edit")
+	byHand := gittest.Run(t, dir, "rev-parse", "HEAD")
+	got, err := c.Touched(ctx, main, byHand)
+	slices.Sort(got)
+	if err != nil || !slices.Equal(got, []string{"README.md", "resolved.txt"}) {
+		t.Errorf("after a merge by hand Touched = %q, %v, want the card's README.md and resolved.txt", got, err)
+	}
+}

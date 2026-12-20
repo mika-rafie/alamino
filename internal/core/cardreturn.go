@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 
@@ -122,6 +123,14 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		}
 		return Update{}, err
 	}
+	// The recipe runs on the merge before it is pushed, and copies no file
+	// git tracks there.
+	if file, err := trackedCopy(ctx, repo, merged, e.recipe.Recipe.Copy); err != nil || file != "" {
+		if err == nil {
+			err = fmt.Errorf("the default branch at %s has %s, a file the recipe copies, so the recipe cannot run on the merge and nothing was merged: take the file out of the recipe and confirm it again", short(merged), file)
+		}
+		return Update{}, err
+	}
 	tree, err := repo.MergeTree(ctx, head, merged)
 	if err != nil {
 		return Update{}, err
@@ -166,6 +175,24 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil
+}
+
+// trackedCopy returns the first file the recipe copies that git tracks at a
+// commit, or empty.
+func trackedCopy(ctx context.Context, repo clone.Clone, commit string, copied []string) (string, error) {
+	if len(copied) == 0 {
+		return "", nil
+	}
+	files, err := repo.Files(ctx, commit)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range copied {
+		if _, err := fs.Stat(files, file); err == nil {
+			return file, nil
+		}
+	}
+	return "", nil
 }
 
 // overwritten returns the first file of the worktree of a card that git
