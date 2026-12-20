@@ -327,7 +327,8 @@ func TestATaskIsStartedAndItsCardRunDownThePack(t *testing.T) {
 
 	same(t, "task start", ok(t, "task", "start", "1"),
 		"Started task 1 of shop with the two-pack pack: Show the total\n"+
-			"Its roles run while the app is open, or while alamino card run runs.\n")
+			"Its roles run while the app is open, or while alamino card run runs.\n\n"+
+			strings.Join(core.StartNotice, "\n")+"\n")
 	if got := refused(t, "task", "start", "1"); got != "alamino: Start is not possible for task 1. This task was started with the two-pack pack.\n" {
 		t.Errorf("starting a task again: %q", got)
 	}

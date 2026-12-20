@@ -273,8 +273,12 @@ func newTaskStart() *cobra.Command {
 					return printJSON(out, task)
 				}
 				fmt.Fprintf(out, "Started task %d of %s with the %s pack: %s\n", task.ID, printable(task.Project), printable(task.Card.Pack), printable(task.Title))
-				_, err = fmt.Fprintln(out, runnerHint(task.Card.Runner))
-				return err
+				fmt.Fprintln(out, runnerHint(task.Card.Runner))
+				fmt.Fprintln(out)
+				for _, sentence := range core.StartNotice {
+					fmt.Fprintf(out, "%s\n", printable(sentence))
+				}
+				return nil
 			})
 		},
 	}
