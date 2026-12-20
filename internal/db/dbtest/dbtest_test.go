@@ -23,8 +23,10 @@ func TestAPutDatabaseIsOneDbOpenWouldMake(t *testing.T) {
 	for range 2 {
 		path := filepath.Join(t.TempDir(), "home", "alamino.sqlite")
 		Put(t, path)
-		if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-			t.Fatalf("the database is %v (err %v), want 0600", info.Mode().Perm(), err)
+		if info, err := os.Stat(path); err != nil {
+			t.Fatalf("the database put cannot be read: %v", err)
+		} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Fatalf("the database is %v, want 0600", info.Mode().Perm())
 		}
 		put, err := db.Open(path)
 		if err != nil {
