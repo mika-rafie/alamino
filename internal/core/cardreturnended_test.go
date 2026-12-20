@@ -2,6 +2,7 @@ package core
 
 import (
 	"os"
+	"regexp"
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/fakegh"
@@ -123,5 +124,36 @@ func TestAnUpdateAskedAgainBringsUpToDateWhatAFailedOneLeftBehind(t *testing.T) 
 	}
 	if approve, _ := en.show(task.ID).Status.Control(status.Approve); !approve.Enabled {
 		t.Errorf("after the update asked again Approve is %+v", approve)
+	}
+}
+
+// The merge commit of a clean update is the app's, so the role that hands
+// the card on after it, once it is sent back, is not counted for it.
+func TestTheMergeOfACleanUpdateIsNoRolesCommit(t *testing.T) {
+	asPerson(t)
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.origin.Write("docs/later.md", "# Later\n")
+	en.origin.Commit("a change on main")
+	if done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{}); err != nil || done.Made == "" {
+		t.Fatalf("UpdateFromBase = %+v, %v", done, err)
+	}
+	if _, err := en.c.SendBack(ctx, task.ID, "Name the total."); err != nil {
+		t.Fatal(err)
+	}
+	library, _ := en.c.packs()
+	p, _ := library.Pack(card.Pack)
+	en.downFrom(card, p.Entry().Name, nil)
+	en.open(task.ID)
+
+	// Each role committed once in each run, and the merge is in neither.
+	body := en.fake.Forge().PR(1).Body
+	for _, role := range p.Roles() {
+		if !regexp.MustCompile("`" + regexp.QuoteMeta(role.Name) + "`, with [^:]*: 2 commits,").MatchString(body) {
+			t.Errorf("the pipeline does not count 2 commits for %s:\n%s", role.Name, body)
+		}
 	}
 }

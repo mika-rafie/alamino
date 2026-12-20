@@ -127,32 +127,55 @@ func (c Clone) Touched(ctx context.Context, base, head string, not ...string) ([
 	if err != nil {
 		return nil, fmt.Errorf("list what the commits from %s to %s changed: %w", base, head, err)
 	}
+	return once(names(out)), nil
+}
+
+// once returns the names with each one kept once, in their order.
+func once(list []string) []string {
 	seen := map[string]bool{}
 	files := []string{}
-	for _, name := range names(out) {
+	for _, name := range list {
 		if !seen[name] {
 			seen[name] = true
 			files = append(files, name)
 		}
 	}
-	return files, nil
+	return files
 }
 
-// Commits counts the commits of head's history that are not in base's, nor
-// in the history of a commit of not.
-func (c Clone) Commits(ctx context.Context, base, head string, not ...string) (int, error) {
+// Commits returns the ids of the commits of head's history that are not in
+// base's, nor in the history of a commit of not, the newest first.
+func (c Clone) Commits(ctx context.Context, base, head string, not ...string) ([]string, error) {
 	if err := checkCommits(append([]string{base, head}, not...)...); err != nil {
-		return 0, err
+		return nil, err
 	}
-	out, err := git.RunBare(ctx, c.dir, append([]string{"rev-list", "--count", base + ".." + head}, excluded(not)...)...)
+	out, err := git.RunBare(ctx, c.dir, append([]string{"rev-list", base + ".." + head}, excluded(not)...)...)
 	if err != nil {
-		return 0, fmt.Errorf("count the commits from %s to %s: %w", base, head, err)
+		return nil, fmt.Errorf("list the commits from %s to %s: %w", base, head, err)
 	}
-	n, err := strconv.Atoi(out)
+	ids := strings.Fields(out)
+	if err := checkCommits(ids...); err != nil {
+		return nil, fmt.Errorf("list the commits from %s to %s: %w", base, head, err)
+	}
+	return ids, nil
+}
+
+// TouchedBy returns every file the commits added, changed or removed, each
+// once, as Touched names them: a merge commit counts for what it wrote
+// itself.
+func (c Clone) TouchedBy(ctx context.Context, commits ...string) ([]string, error) {
+	if len(commits) == 0 {
+		return []string{}, nil
+	}
+	if err := checkCommits(commits...); err != nil {
+		return nil, err
+	}
+	args := append([]string{"log", "--no-walk=unsorted", "--format=", "--name-only", "-z", "--no-renames", "--no-ext-diff", "-c"}, commits...)
+	out, err := git.RunRaw(ctx, c.dir, args...)
 	if err != nil {
-		return 0, fmt.Errorf("count the commits from %s to %s: git said %q", base, head, out)
+		return nil, fmt.Errorf("list what %d commits changed: %w", len(commits), err)
 	}
-	return n, nil
+	return once(names(out)), nil
 }
 
 // excluded are the arguments that leave the history of commits out of a

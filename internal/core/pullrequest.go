@@ -1142,7 +1142,7 @@ func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author st
 	if err != nil {
 		return result.PullRequest{}, err
 	}
-	commits, changedBy, err := roleWork(ctx, repo, card, e.work.Base(), e.work.Records.Handoffs)
+	commits, changedBy, err := roleWork(ctx, repo, card, e.work.Base(), e.work.Records)
 	if err != nil {
 		return result.PullRequest{}, err
 	}
@@ -1182,21 +1182,29 @@ func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author st
 // the commits from one handoff to the next are those of the role that
 // handed off. It returns how many commits each role made, and the roles
 // whose commits changed each file. The commits of the default branch up to
-// base, which an update brought in, are no role's, and a merge a role made
-// counts for what it wrote itself.
-func roleWork(ctx context.Context, repo clone.Clone, card db.Card, base string, handoffs []db.Handoff) (map[string]int, map[string][]string, error) {
+// base, which an update brought in, are no role's, nor is the merge commit
+// of a clean update, which the app made, and a merge a role made counts for
+// what it wrote itself.
+func roleWork(ctx context.Context, repo clone.Clone, card db.Card, base string, records db.CardRecords) (map[string]int, map[string][]string, error) {
+	made := map[string]bool{}
+	for _, ret := range records.Returns {
+		if ret.Made != "" {
+			made[ret.Made] = true
+		}
+	}
 	commits, changedBy := map[string]int{}, map[string][]string{}
 	from := card.BaseCommit
-	for _, h := range handoffs {
+	for _, h := range records.Handoffs {
 		if h.Type != db.HandoffGit || h.Commit == from {
 			continue
 		}
-		n, err := repo.Commits(ctx, from, h.Commit, base)
+		listed, err := repo.Commits(ctx, from, h.Commit, base)
 		if err != nil {
 			return nil, nil, err
 		}
-		commits[h.Sender] += n
-		files, err := repo.Touched(ctx, from, h.Commit, base)
+		own := slices.DeleteFunc(listed, func(id string) bool { return made[id] })
+		commits[h.Sender] += len(own)
+		files, err := repo.TouchedBy(ctx, own...)
 		if err != nil {
 			return nil, nil, err
 		}
