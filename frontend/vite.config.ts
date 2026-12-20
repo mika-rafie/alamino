@@ -8,6 +8,9 @@ export default defineConfig(({ mode }) => ({
           // (src/test/windowcheck.tsx). Only the window check step builds it,
           // into a folder of its own under bin/, and it never ships.
           lib: { entry: "src/test/windowcheck.tsx", formats: ["es" as const], fileName: () => "markdown.js" },
+          // The folder the step names (windowCheckPage in build/steps.go), so
+          // that a build by hand empties that folder and never dist.
+          outDir: "../bin/windowcheck-page",
           emptyOutDir: true,
           target: "es2022",
           assetsInlineLimit: 0,
