@@ -13,7 +13,6 @@ import (
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
-	"github.com/mika-rafie/alamino/internal/pack/packtest"
 	"github.com/mika-rafie/alamino/internal/qualitytools/toolstest"
 	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/scm"
@@ -133,7 +132,7 @@ func (en *ending) handOff(card db.Card, role, to string, work func()) {
 // first role commits besides.
 func (en *ending) fullyRun(card db.Card, extra map[string]string, force ...string) string {
 	en.t.Helper()
-	library, err := en.c.library()
+	library, err := en.c.packs()
 	if err != nil {
 		en.t.Fatal(err)
 	}
@@ -233,7 +232,7 @@ func TestAPullRequestIsOpenedWithItsFiveSectionsInTheConventionOfTheProject(t *t
 		t.Run(c.pack, func(t *testing.T) {
 			en := newEnding(t, checkable(printsEnv()))
 			if c.pack == "relay" {
-				en.c.packs = packtest.Library(t)
+				fixturePacks(t, en.c)
 			}
 			before := snapshot(t, en.checkout.Dir)
 			task, card := en.started("Keep the total of the cart", c.pack)
@@ -550,7 +549,7 @@ func TestAMergeGitHubQueuedIsNotTakenForDone(t *testing.T) {
 	if _, err := en.c.cloneOf(1).BranchHead(ctx, card.Branch); err != nil {
 		t.Errorf("the branch of a card whose merge was queued is gone: %v", err)
 	}
-	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.Backlog {
+	if got, _ := en.c.Task(ctx, task.ID); got.Status.State != status.FullyRun {
 		t.Errorf("the task is %s", got.Status.State)
 	}
 }

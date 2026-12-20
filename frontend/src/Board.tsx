@@ -1,10 +1,12 @@
 import { useId } from "react";
 
+import { Attention } from "./Attention";
 import type { Board as BoardData, CapturedWork, Core, Lane, ProjectBoard, Task } from "./core";
 import { counted, Moment } from "./Moment";
 import { NoProject, ProjectChoice } from "./Projects";
 import { useRead } from "./read";
 import { ReadFailed, ScreenFailed, ScreenLoading } from "./States";
+import { StepLine } from "./Steps";
 import { TaskControls } from "./TaskControls";
 
 const readBoard = (core: Core): Promise<BoardData> => core.board();
@@ -25,9 +27,12 @@ interface BoardProps {
 }
 
 /**
- * The board: for each project its lanes of tasks, then the work agents did in
+ * The board: what waits on the person, then for each project the line of
+ * steps of each of its cards, its lanes of tasks, and the work agents did in
  * it outside alamino. It shows what the Go side returns, which is what
- * alamino status prints, and reads it again whenever the data changes.
+ * alamino status prints, and reads it again whenever the data changes. The
+ * lanes of the roles and the steps come from the packs of the cards, so no
+ * role is named here.
  */
 export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProject, onSessions }: BoardProps) {
   const { value: board, error, again } = useRead(readBoard);
@@ -58,6 +63,7 @@ export function Board({ project, onProject, opened, onOpen, onAddTask, onAddProj
       {error !== null && (
         <ReadFailed what="The board could not be read again, so it may be out of date" error={error} again={again} />
       )}
+      <Attention list={board.attention} opened={opened} onOpen={onOpen} />
       {bands.map((band) => (
         <Band
           key={band.name}
@@ -95,6 +101,7 @@ function Band({ band, opened, onOpen, onAddTask, onSessions }: BandProps) {
         </h3>
         <span className="band-repo">{band.repo}</span>
       </header>
+      {band.cards.length > 0 && <CardLines cards={band.cards} opened={opened} onOpen={onOpen} />}
       {listed === 0 ? (
         <p className="band-empty">
           No task yet.{" "}
@@ -121,13 +128,56 @@ function Band({ band, opened, onOpen, onAddTask, onSessions }: BandProps) {
   );
 }
 
+/** The started cards of a project, each with its line of steps, above the lanes. */
+function CardLines({ cards, opened, onOpen }: { cards: Task[] } & TaskOpening) {
+  const titleId = useId();
+
+  return (
+    <section className="card-lines" aria-labelledby={titleId}>
+      <h4 id={titleId} className="card-lines-title">
+        Cards
+      </h4>
+      <ol className="card-lines-list">
+        {cards.map((task) => (
+          <li key={task.id} className={task.id === opened ? "card-line card-line-open" : "card-line"}>
+            <p className="card-line-head">
+              <button
+                type="button"
+                className="card-title"
+                aria-current={task.id === opened ? true : undefined}
+                onClick={() => {
+                  onOpen(task.id);
+                }}
+              >
+                {task.title}
+              </button>
+              <span className="number">#{task.id}</span>
+              <span className="card-line-status">{task.status.label}</span>
+            </p>
+            <StepLine steps={task.status.steps} label={`Steps of task ${String(task.id)}`} />
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function LaneColumn({ lane, opened, onOpen }: { lane: Lane } & TaskOpening) {
   const titleId = useId();
 
   return (
     <section className="lane" aria-labelledby={titleId}>
       <h4 className="lane-header">
-        <span id={titleId}>{lane.label}</span>
+        <span id={titleId} className="lane-name">
+          {lane.label}
+          {/* Two packs can give a role one name, so the lane of a role says its pack. */}
+          {lane.pack !== "" && (
+            <span className="lane-pack">
+              <span className="visually-hidden">, </span>
+              {lane.pack}
+            </span>
+          )}
+        </span>
         <span className="lane-count">
           <span className="visually-hidden">: </span>
           {lane.tasks.length + lane.more}

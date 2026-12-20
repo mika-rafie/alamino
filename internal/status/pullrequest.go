@@ -12,26 +12,11 @@ const (
 	Approve Action = "approve"
 )
 
-// PullRequestState is where the pull request of a card stands.
-type PullRequestState string
-
-const (
-	// NoPullRequest is a card the app opened no pull request for.
-	NoPullRequest PullRequestState = "none"
-	// PullRequestOpen is a pull request that is neither merged nor closed.
-	PullRequestOpen PullRequestState = "open"
-	// PullRequestMerged is a pull request that was merged, by the app or on
-	// GitHub.
-	PullRequestMerged PullRequestState = "merged"
-	// PullRequestClosed is a pull request that was last seen closed on
-	// GitHub without a merge.
-	PullRequestClosed PullRequestState = "closed"
-)
-
-// PullRequestFacts is what the app has recorded about a card and its pull
+// CardEndFacts is what the app has recorded about a card and its pull
 // request, and what GitHub said of it when it was asked. Nothing else
-// decides what can be done with it.
-type PullRequestFacts struct {
+// decides what can be done with it. Where the pull request stands is a
+// PullRequestState (card.go).
+type CardEndFacts struct {
 	// Started says the task was started with a pack, so it has a card, and
 	// TaskClosed that the task is closed.
 	Started    bool
@@ -116,7 +101,7 @@ type PullRequestStatus struct {
 // runs again, when the app's own run of the recipe did not pass, and while
 // a check on GitHub fails or has not finished. A pull request on which no
 // check runs is not held back by checks.
-func OfPullRequest(f PullRequestFacts) PullRequestStatus {
+func OfPullRequest(f CardEndFacts) PullRequestStatus {
 	s := PullRequestStatus{State: NoPullRequest, Label: "No pull request"}
 	switch {
 	case f.Number == 0:
@@ -132,7 +117,7 @@ func OfPullRequest(f PullRequestFacts) PullRequestStatus {
 	return s
 }
 
-func openControl(f PullRequestFacts) Control {
+func openControl(f CardEndFacts) Control {
 	open := Control{Action: OpenPullRequest, Label: "Open the pull request", Enabled: true}
 	reason := ""
 	switch {
@@ -167,7 +152,7 @@ func openControl(f PullRequestFacts) Control {
 	return open
 }
 
-func approveControl(f PullRequestFacts) Control {
+func approveControl(f CardEndFacts) Control {
 	approve := Control{Action: Approve, Label: "Approve", Enabled: true}
 	reason := ""
 	switch {

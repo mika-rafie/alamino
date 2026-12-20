@@ -12,13 +12,13 @@ const (
 )
 
 // openable is a card that went down its whole pack and can be opened.
-func openable() PullRequestFacts {
-	return PullRequestFacts{Started: true, FullyRun: true, HandedOff: true, RecipeConfirmed: true}
+func openable() CardEndFacts {
+	return CardEndFacts{Started: true, FullyRun: true, HandedOff: true, RecipeConfirmed: true}
 }
 
 // approvable is an open pull request GitHub was asked about, with nothing
 // that holds it back.
-func approvable() PullRequestFacts {
+func approvable() CardEndFacts {
 	f := openable()
 	f.Number, f.Asked, f.Shown, f.Head = 7, true, shownHead, shownHead
 	return f
@@ -27,23 +27,23 @@ func approvable() PullRequestFacts {
 func TestAPullRequestIsOpenedOnceForACardThatWentDownItsWholePack(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		change func(*PullRequestFacts)
+		change func(*CardEndFacts)
 		reason string // empty for enabled
 	}{
-		{"fully run", func(*PullRequestFacts) {}, ""},
-		{"a setup of the tools elsewhere is idle here", func(f *PullRequestFacts) { f.Tools = ToolsIdle }, ""},
-		{"not started", func(f *PullRequestFacts) { *f = PullRequestFacts{} }, "not started with a pack"},
-		{"opened already", func(f *PullRequestFacts) { f.Number = 7 }, "its pull request already: #7"},
-		{"task closed", func(f *PullRequestFacts) { f.TaskClosed = true }, "This task is closed."},
-		{"running", func(f *PullRequestFacts) { f.Running = true }, "A role of this card is running."},
-		{"last role not handed off", func(f *PullRequestFacts) { f.FullyRun, f.HandedOff = false, false }, "its last role has not handed off yet"},
-		{"work waiting", func(f *PullRequestFacts) { f.FullyRun, f.Busy = false, true }, "a role has work waiting or in process"},
-		{"commit after the last handoff", func(f *PullRequestFacts) { f.FullyRun = false }, "a commit after its last role handed off"},
-		{"a copied file", func(f *PullRequestFacts) { f.Copied = "api/.env" }, "adds api/.env, a file the recipe copies"},
-		{"recipe not confirmed", func(f *PullRequestFacts) { f.RecipeConfirmed = false }, "recipe of this project is not confirmed"},
-		{"setting up here", func(f *PullRequestFacts) { f.Tools = SettingUpHere }, "A setup of the quality tools is running."},
-		{"measuring here", func(f *PullRequestFacts) { f.Tools = MeasuringHere }, "A measurement is running."},
-		{"tools used elsewhere", func(f *PullRequestFacts) { f.Tools = ToolsUsedElsewhere }, "another alamino program"},
+		{"fully run", func(*CardEndFacts) {}, ""},
+		{"a setup of the tools elsewhere is idle here", func(f *CardEndFacts) { f.Tools = ToolsIdle }, ""},
+		{"not started", func(f *CardEndFacts) { *f = CardEndFacts{} }, "not started with a pack"},
+		{"opened already", func(f *CardEndFacts) { f.Number = 7 }, "its pull request already: #7"},
+		{"task closed", func(f *CardEndFacts) { f.TaskClosed = true }, "This task is closed."},
+		{"running", func(f *CardEndFacts) { f.Running = true }, "A role of this card is running."},
+		{"last role not handed off", func(f *CardEndFacts) { f.FullyRun, f.HandedOff = false, false }, "its last role has not handed off yet"},
+		{"work waiting", func(f *CardEndFacts) { f.FullyRun, f.Busy = false, true }, "a role has work waiting or in process"},
+		{"commit after the last handoff", func(f *CardEndFacts) { f.FullyRun = false }, "a commit after its last role handed off"},
+		{"a copied file", func(f *CardEndFacts) { f.Copied = "api/.env" }, "adds api/.env, a file the recipe copies"},
+		{"recipe not confirmed", func(f *CardEndFacts) { f.RecipeConfirmed = false }, "recipe of this project is not confirmed"},
+		{"setting up here", func(f *CardEndFacts) { f.Tools = SettingUpHere }, "A setup of the quality tools is running."},
+		{"measuring here", func(f *CardEndFacts) { f.Tools = MeasuringHere }, "A measurement is running."},
+		{"tools used elsewhere", func(f *CardEndFacts) { f.Tools = ToolsUsedElsewhere }, "another alamino program"},
 	} {
 		f := openable()
 		c.change(&f)
@@ -63,26 +63,26 @@ func TestAPullRequestIsOpenedOnceForACardThatWentDownItsWholePack(t *testing.T) 
 func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		change func(*PullRequestFacts)
+		change func(*CardEndFacts)
 		reason string // empty for enabled
 	}{
-		{"clean", func(*PullRequestFacts) {}, ""},
+		{"clean", func(*CardEndFacts) {}, ""},
 		// No check at all holds nothing back, and a check that passed or
 		// was skipped is not counted.
-		{"no check", func(f *PullRequestFacts) { f.ChecksFailing, f.ChecksPending = 0, 0 }, ""},
-		{"no pull request", func(f *PullRequestFacts) { f.Number = 0 }, "has no pull request"},
-		{"merged", func(f *PullRequestFacts) { f.Merged = true }, "is merged"},
-		{"closed", func(f *PullRequestFacts) { f.Closed = true }, "closed on GitHub without a merge"},
-		{"running again", func(f *PullRequestFacts) { f.Running = true }, "running again"},
-		{"own run failed", func(f *PullRequestFacts) { f.CommandsFailed = 2 }, "did not pass: 2 test or lint commands failed"},
-		{"GitHub not asked", func(f *PullRequestFacts) { f.Asked = false }, "show it first"},
-		{"head moved", func(f *PullRequestFacts) { f.Head = movedHead }, "moved to fedcba987654, and the commit the app showed and tested is 0123456789ab"},
-		{"conflict", func(f *PullRequestFacts) { f.Conflict = true }, "conflicts with its base"},
-		{"unsettled", func(f *PullRequestFacts) { f.Unsettled = true }, "has not worked out yet"},
-		{"behind", func(f *PullRequestFacts) { f.Behind = true }, "up to date with its base"},
-		{"a check failing", func(f *PullRequestFacts) { f.ChecksFailing = 1 }, "On GitHub 1 check did not pass."},
-		{"checks pending", func(f *PullRequestFacts) { f.ChecksPending = 3 }, "On GitHub 3 checks have not finished yet."},
-		{"a check pending", func(f *PullRequestFacts) { f.ChecksPending = 1 }, "On GitHub 1 check has not finished yet."},
+		{"no check", func(f *CardEndFacts) { f.ChecksFailing, f.ChecksPending = 0, 0 }, ""},
+		{"no pull request", func(f *CardEndFacts) { f.Number = 0 }, "has no pull request"},
+		{"merged", func(f *CardEndFacts) { f.Merged = true }, "is merged"},
+		{"closed", func(f *CardEndFacts) { f.Closed = true }, "closed on GitHub without a merge"},
+		{"running again", func(f *CardEndFacts) { f.Running = true }, "running again"},
+		{"own run failed", func(f *CardEndFacts) { f.CommandsFailed = 2 }, "did not pass: 2 test or lint commands failed"},
+		{"GitHub not asked", func(f *CardEndFacts) { f.Asked = false }, "show it first"},
+		{"head moved", func(f *CardEndFacts) { f.Head = movedHead }, "moved to fedcba987654, and the commit the app showed and tested is 0123456789ab"},
+		{"conflict", func(f *CardEndFacts) { f.Conflict = true }, "conflicts with its base"},
+		{"unsettled", func(f *CardEndFacts) { f.Unsettled = true }, "has not worked out yet"},
+		{"behind", func(f *CardEndFacts) { f.Behind = true }, "up to date with its base"},
+		{"a check failing", func(f *CardEndFacts) { f.ChecksFailing = 1 }, "On GitHub 1 check did not pass."},
+		{"checks pending", func(f *CardEndFacts) { f.ChecksPending = 3 }, "On GitHub 3 checks have not finished yet."},
+		{"a check pending", func(f *CardEndFacts) { f.ChecksPending = 1 }, "On GitHub 1 check has not finished yet."},
 	} {
 		f := approvable()
 		c.change(&f)
@@ -101,7 +101,7 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 
 func TestThePullRequestOfACardIsNoneOpenMergedOrClosed(t *testing.T) {
 	for _, c := range []struct {
-		facts    PullRequestFacts
+		facts    CardEndFacts
 		state    PullRequestState
 		awaiting bool
 	}{
@@ -109,9 +109,9 @@ func TestThePullRequestOfACardIsNoneOpenMergedOrClosed(t *testing.T) {
 		{approvable(), PullRequestOpen, true},
 		// Open on GitHub while Approve waits for checks: it still waits for
 		// the person.
-		{func() PullRequestFacts { f := approvable(); f.ChecksPending = 1; return f }(), PullRequestOpen, true},
-		{func() PullRequestFacts { f := approvable(); f.Merged = true; return f }(), PullRequestMerged, false},
-		{func() PullRequestFacts { f := approvable(); f.Closed = true; return f }(), PullRequestClosed, false},
+		{func() CardEndFacts { f := approvable(); f.ChecksPending = 1; return f }(), PullRequestOpen, true},
+		{func() CardEndFacts { f := approvable(); f.Merged = true; return f }(), PullRequestMerged, false},
+		{func() CardEndFacts { f := approvable(); f.Closed = true; return f }(), PullRequestClosed, false},
 	} {
 		got := OfPullRequest(c.facts)
 		if got.State != c.state || got.AwaitsApproval != c.awaiting || got.Label == "" {

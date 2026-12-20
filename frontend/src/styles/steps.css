@@ -1,0 +1,343 @@
+/*
+ * The line of steps of a card, and what waits on the person. A done step is
+ * checked, the step the card is at is marked by its state, and a step not
+ * reached is dimmed.
+ */
+
+.step-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.step-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.step-done {
+  color: var(--color-text-muted);
+}
+
+.step-done .step-ring {
+  fill: var(--color-text-muted);
+  stroke: var(--color-text-muted);
+}
+
+.step-done .step-mark path {
+  stroke: var(--color-surface);
+}
+
+.step-current {
+  color: var(--color-accent);
+}
+
+.step-waiting {
+  color: var(--color-waiting);
+}
+
+.step-failed {
+  color: var(--color-danger);
+}
+
+.step-not-reached {
+  color: var(--color-text-muted);
+  opacity: 0.6;
+}
+
+.step-not-reached .step-ring {
+  stroke-dasharray: 2 2.1;
+}
+
+/* The steps of a card on one line, on the board. */
+.step-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-size-small);
+  line-height: 20px;
+}
+
+/* The link to the next step follows a step, so a line that wraps ends with it and never starts with it. */
+.step:not(:last-child)::after {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 1px;
+  margin: 0 var(--space-2);
+  background: var(--color-border-strong);
+}
+
+.step-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.step[aria-current="step"] .step-label {
+  font-weight: 600;
+}
+
+.step-note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.step-note-label {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.step-note-failed {
+  color: var(--color-danger);
+}
+
+/* The steps of a card a step per row, in the panel of its task. */
+.step-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+/* The thread that ties a step to the next one. */
+.step-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 20px;
+  bottom: 2px;
+  left: 7.5px;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+
+.step-row:last-child {
+  padding-bottom: 0;
+}
+
+.step-row .step-mark {
+  margin-top: 2px;
+}
+
+.step-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--color-text);
+}
+
+.step-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+.step-row-head .step-label {
+  font-weight: 500;
+}
+
+.step-not-reached .step-row-head .step-label {
+  font-weight: 400;
+}
+
+.step-state {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.step-current .step-state {
+  color: var(--color-accent);
+}
+
+.step-waiting .step-state {
+  color: var(--color-waiting);
+}
+
+.step-failed .step-state,
+.step-failed .step-row-note {
+  color: var(--color-danger);
+}
+
+.step-row-note {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.step-row-text .controls {
+  margin-top: var(--space-1);
+}
+
+/* What waits on the person: what it is, then the text from outside, as typed. */
+.wait-what {
+  overflow-wrap: anywhere;
+}
+
+.wait-kind {
+  margin-right: var(--space-1);
+  color: var(--color-waiting);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wait-kind-failed {
+  color: var(--color-danger);
+}
+
+.wait-text {
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border-strong);
+  background: var(--color-background);
+  font-size: 13px;
+  white-space: pre-wrap;
+  tab-size: 4;
+  overflow-wrap: anywhere;
+}
+
+.waits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* What waits on the person across the projects, at the top of the board. */
+.attention {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+/* The thicker rule keeps the text where it is when nothing waits. */
+.attention-waiting {
+  padding-left: calc(var(--space-4) - 2px);
+  border-left: 3px solid var(--color-waiting);
+  background: var(--color-waiting-surface);
+}
+
+.attention-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.attention-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.attention-empty {
+  color: var(--color-text-muted);
+}
+
+.attention-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attention-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) 0;
+}
+
+.attention-entry + .attention-entry {
+  border-top: 1px solid var(--color-border);
+}
+
+/* On the tint of what waits, the text from outside keeps only its rule. */
+.attention .wait-text {
+  background: none;
+}
+
+.attention-entry:last-child {
+  padding-bottom: 0;
+}
+
+.attention-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+
+.attention-project {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.attention-where .number {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.attention-task {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.attention-task:hover,
+.attention-task[aria-current="true"] {
+  color: var(--color-accent);
+}

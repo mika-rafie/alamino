@@ -22,6 +22,9 @@
   --color-selected: #eff6ff;
   --color-danger: #b91c1c;
   --color-focus: #2563eb;
+  /* What waits on the person: a question, a pull request to approve. */
+  --color-waiting: #b45309;
+  --color-waiting-surface: #fffbeb;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -58,5 +61,7 @@
     --color-selected: #1f2a3d;
     --color-danger: #fca5a5;
     --color-focus: #60a5fa;
+    --color-waiting: #fbbf24;
+    --color-waiting-surface: #2a2416;
   }
 }

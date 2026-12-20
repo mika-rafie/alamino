@@ -133,7 +133,7 @@ type cardEnd struct {
 	// request and an open task, the one that can be opened.
 	work   *handoff.Facts
 	recipe ProjectRecipe
-	facts  status.PullRequestFacts
+	facts  status.CardEndFacts
 }
 
 // subject names the card in a refusal.
@@ -473,7 +473,7 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	if err != nil {
 		return PullRequest{}, err
 	}
-	library, err := c.library()
+	library, err := c.packs()
 	if err != nil {
 		return PullRequest{}, err
 	}

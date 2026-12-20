@@ -20,7 +20,9 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - `internal/handoff/send.go`: `Send` (swarm_handoff.sh), the reading of a draft (`parseDraft`), its validation, the audit gate and `deliveries`, which says who a handoff reaches and which items are merge-only.
 - `internal/handoff/text.go`: `Received.Text` and `Completed.Text`, the shapes ready_for_next.sh and done_with_current.sh print.
 - `internal/handoff/start.go`: `Start`, `BranchName` and `EnsureWorktree`.
-- `internal/handoff/facts.go`: `Next` and `Turns` (which role runs next, and what a program that starts again resumes), `Facts` (what the status of a card will be derived from, with `FullyRun`), `Ask` and `Answer`.
+- `internal/handoff/facts.go`: `Next` and `Turns` (which role runs next, and what a program that starts again resumes), `Facts` (what the status of a card is derived from, with `FullyRun`), `Ask` and `Answer`.
+  `internal/handoff/progress.go` reads more from one `Facts`: `Next` (the role that runs next, from the same reading), `HandedOn` (a role's handoff moved the card on down the pack) and `Unanswered` (the questions with no answer yet).
+  `Engine.Reader` reads the facts of many cards with one look at the branches of each project's clone (`clone.BranchHeads`), which a board needs: a git program per project, not two per card (`TestTheBoardLooksAtTheBranchesOfEachProjectOnce`).
 - `internal/handoff/shims.go`: `Helpers` and `WriteShims`, the helper commands as POSIX shell scripts under `paths.HelpersDir()`.
 - `internal/handoff/tool.go`: `Tool` (swarm_tool.sh).
 - `internal/db/card.go`: the tables `card`, `handoff`, `inbox_item`, `handoff_audit` and `card_question` (migration step 8), and `ChangeCard`, the one way they change.
@@ -56,7 +58,7 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - What a draft says reaches git as an argument only, and the prose after its headers is never stored.
   Regression: `TestTheHeadersEndAtTheFirstLineThatIsNotOne`.
 - A card is fully run when the last role's terminal broadcast is recorded, its commit is the head of the card's branch, and nothing waits or is in process.
-  `Facts` says so, and the status of a card is to be derived from `Facts`, never stored.
+  `Facts` says so, and the status of a card is derived from `Facts` (`cardFacts` in `internal/core/card.go`), never stored.
   Regression: `TestACardIsFullyRunWhenTheLastRolesAuditedCommitIsTheHeadOfItsBranch`.
 - A card is recorded before its worktree is made, so a program that stops in between leaves a card whose worktree `EnsureWorktree` makes, never a worktree no card owns.
 - The helper commands print outside text (a task's title and body, a draft's name) through `printable` and `printableLines`, and their failures without the `alamino:` prefix, with swarm-forge's exit codes: 2 for a state the helper will not guess about and for an invalid draft, 1 for the rest.
