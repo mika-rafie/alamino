@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -148,6 +149,12 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 
 	// This program alone runs turns now, so a turn recorded as going on was
 	// left by a program that stopped. It ends as stopped, and is resumed.
+	// A program that was killed could not stop the agent of such a turn, or
+	// the installs of such a preparation, which work on in the card's
+	// worktree: they are stopped first, so nothing runs there twice at once.
+	if err := c.stopWhatWasLeft(ctx); err != nil {
+		return err
+	}
 	if _, err := c.db.EndGoingRoleTurns(ctx, string(roleturn.Stopped), "alamino stopped while the turn was going on", c.now()); err != nil {
 		return err
 	}
@@ -158,6 +165,23 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 	r.sweep(ctx, c)
 	defer r.keep(ctx, c)()
 	return r.loop(ctx, c)
+}
+
+// stopWhatWasLeft stops the processes that stand in the worktree of each
+// card with a turn or a preparation recorded as going on, which a program
+// that stopped left. Only the program that runs the cards calls it, once it
+// holds the lock of the run, so nothing of its own runs there yet.
+func (c *Core) stopWhatWasLeft(ctx context.Context) error {
+	cards, err := c.db.CardsGoingOn(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range cards {
+		if _, err := stopProcesses(c.home.CardDir(strconv.FormatInt(id, 10))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // StartCards runs the cards in the background, as RunCards with Wait, until
