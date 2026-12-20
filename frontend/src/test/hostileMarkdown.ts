@@ -10,6 +10,17 @@ export const openableAddresses = [
 /** What a text sets when anything in it runs. */
 export const ranFlag = "__markdownRan";
 
+/**
+ * The lines of hostileMarkdown that run or apply a style when they are put in
+ * a page as markup, with nothing that loads a page of its own (a frame, an
+ * object), so the window check can show that what it reads can see them.
+ */
+export const hostileMarkup = [
+  `<script>window.${ranFlag} = "script";</script>`,
+  `<img src="http://127.0.0.1:9/markdown-raw.png" onerror="window.${ranFlag} = 'onerror'">`,
+  '<p style="color: rgb(7, 8, 9)">A styled block</p>',
+].join("\n\n");
+
 /** The values of TestTextFromOutsideIsShownAsText in internal/result, as a pull request could hold them. */
 export const resultHostile = [
   "<script>alert('INJECTED')</script>",
@@ -47,13 +58,9 @@ export const resultHostile = [
 export const hostileMarkdown = [
   "# A change",
   "",
-  `<script>window.${ranFlag} = "script";</script>`,
-  "",
-  `<img src="http://127.0.0.1:9/markdown-raw.png" onerror="window.${ranFlag} = 'onerror'">`,
+  hostileMarkup,
   "",
   `Some text <b onmouseover="window.${ranFlag} = 'handler'">bold</b> and <span style="color: rgb(7, 8, 9)">styled</span>.`,
-  "",
-  '<p style="color: rgb(7, 8, 9)">A styled block</p>',
   "",
   '<iframe src="/index.html"></iframe>',
   "",

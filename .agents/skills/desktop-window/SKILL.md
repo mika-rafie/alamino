@@ -143,7 +143,9 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   The program serves that folder beside the real page at `/windowcheck/`, and the probe imports it and draws `hostileMarkdown` with the real component under the real policy, before anything else it tries, so every violation until it ends is one the text caused.
   The text must draw only the allowed elements, run and load nothing, raise no violation, show its markup as text, and ask to open exactly `openableAddresses` when every link is pressed.
   Those checks rest on the component and not on the policy, so they must pass in both builds.
-  The probe then puts the same text in the page as markup, which only the policy stops: that check is marked `needsPolicy`, and its failure without the policy shows the readings can see what they look for on that webview.
+  The probe then puts the lines of that text that run or style (`hostileMarkup`) in the page as markup, which only the policy stops: that check is marked `needsPolicy`, and its failure without the policy shows the readings can see what they look for on that webview.
+  Those lines load no page of their own: the whole text as markup, with its frames of the app, stopped the page answering without the policy on WebView2 and WebKitGTK.
+- The probe posts the part of its work it begins (`stage`), and a window that does not answer in time says which part it was in.
 
 ## The sandbox on Linux
 

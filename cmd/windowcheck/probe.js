@@ -51,6 +51,7 @@
     // handlers, inline style, remote images, frames, an object, a form and
     // links of every kind of address. This comes first, so every violation
     // raised until it ends is one the drawn text caused.
+    post("stage", "the Markdown of the text");
     const markdown = await import("/windowcheck/markdown.js");
     const markdownFrom = violations.length;
     const drawn = document.createElement("div");
@@ -83,19 +84,23 @@
     seen.markdownOpenable = markdown.openableAddresses;
     drawn.remove();
 
-    // The same text, put in the page as markup, as a renderer that kept its
-    // HTML would. Only the policy stops it, so without the policy this must
-    // run and apply its style, which shows that the readings above can see
-    // what they look for on this webview.
+    // The lines of that text that run or apply a style, put in the page as
+    // markup, as a renderer that kept its HTML would. Only the policy stops
+    // them, so without the policy they must run and apply their style, which
+    // shows that the readings above can see what they look for on this
+    // webview. They load no page of their own: the whole text as markup, with
+    // its frames of the app, stops the page answering on some webviews.
+    post("stage", "the markup of the text");
     const markup = document.createElement("div");
     document.body.appendChild(markup);
-    markup.appendChild(document.createRange().createContextualFragment(markdown.hostileMarkdown));
+    markup.appendChild(document.createRange().createContextualFragment(markdown.hostileMarkup));
     await wait(1500);
     seen.markupRan = window[markdown.ranFlag] !== undefined;
     seen.markupStyled = styledByTheText(markup);
     markup.remove();
 
     // Scripts.
+    post("stage", "scripts, styles and frames");
     const script = document.createElement("script");
     script.textContent = "window.__windowcheckInlineRan = true;";
     document.head.appendChild(script);
@@ -196,6 +201,7 @@
     document.body.appendChild(image);
 
     // Links. The window never follows one.
+    post("stage", "links and forms");
     const click = (address) => {
       const link = document.createElement("a");
       link.setAttribute("href", address);

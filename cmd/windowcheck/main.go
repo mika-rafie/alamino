@@ -143,6 +143,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			switch posted.Kind {
 			case "probing":
 				observed.startProbing()
+			case "stage":
+				var stage string
+				if err := json.Unmarshal(posted.Data, &stage); err == nil {
+					observed.reachStage(stage)
+				}
 			case "result":
 				var seen seenByProbe
 				if err := json.Unmarshal(posted.Data, &seen); err != nil {
@@ -172,7 +177,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		select {
 		case result = <-done:
 		case <-time.After(timeLimit):
-			result.err = fmt.Errorf("the window did not answer within %s", timeLimit)
+			result.err = fmt.Errorf("the window did not answer within %s; the probe last began %s", timeLimit, observed.lastStage())
 		}
 		code := 1
 		if result.err != nil {
@@ -333,7 +338,7 @@ type seenByProbe struct {
 	MarkdownViolations     []string `json:"markdownViolations"`
 	MarkdownAskedToOpen    []string `json:"markdownAskedToOpen"`
 	MarkdownOpenable       []string `json:"markdownOpenable"`
-	// What the same text did when the page put it in as markup.
+	// What the lines of that text that run did when the page put them in as markup.
 	MarkupRan    bool `json:"markupRan"`
 	MarkupStyled bool `json:"markupStyled"`
 
@@ -357,6 +362,7 @@ func (s seenByProbe) violated(directive, blockedPrefix string) bool {
 type observations struct {
 	mu                     sync.Mutex
 	probing                bool
+	stage                  string
 	opened                 []string
 	violationsBeforeProbe  []loggedViolation
 	violationsDuringProbe  int
@@ -368,6 +374,23 @@ func (o *observations) open(address string) error {
 	defer o.mu.Unlock()
 	o.opened = append(o.opened, address)
 	return nil
+}
+
+// reachStage records the part of its work the probe has begun, so a window
+// that stops answering says where.
+func (o *observations) reachStage(stage string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stage = stage
+}
+
+func (o *observations) lastStage() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.stage == "" {
+		return "nothing"
+	}
+	return fmt.Sprintf("%q", o.stage)
 }
 
 func (o *observations) startProbing() {
@@ -518,7 +541,7 @@ func checks(seen seenByProbe, observed *observations) []check {
 			detail: fmt.Sprintf("its markup is shown as text: %v; it asked to open %q, want %q",
 				seen.MarkdownShowsItsMarkup, seen.MarkdownAskedToOpen, seen.MarkdownOpenable),
 		},
-		blocked("the same text put in the page as markup runs nothing and applies no style", seen.MarkupRan || seen.MarkupStyled),
+		blocked("the lines of that text that run, put in the page as markup, run nothing and apply no style", seen.MarkupRan || seen.MarkupStyled),
 		{
 			name:   "the window is still on the app at the end",
 			passed: seen.StartAddress != "" && seen.EndAddress == seen.StartAddress,

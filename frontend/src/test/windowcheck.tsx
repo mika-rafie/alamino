@@ -12,7 +12,7 @@ import { CoreProvider } from "../CoreContext";
 import { Markdown } from "../Markdown";
 import { standIn } from "./core";
 
-export { hostileMarkdown, openableAddresses, ranFlag } from "./hostileMarkdown";
+export { hostileMarkdown, hostileMarkup, openableAddresses, ranFlag } from "./hostileMarkdown";
 export { outsideTheAllowList } from "./markdownAllowed";
 
 /**
