@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agentsession"
+	"github.com/mika-rafie/alamino/internal/db/dbtest"
 	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
@@ -30,8 +31,21 @@ var clock = time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 // gh settings out of the question of which hosts are GitHub.
 func newCore(t *testing.T) (*Core, *paths.Paths) {
 	t.Helper()
-	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
+	dbtest.Put(t, home.DB())
+	return openCore(t, home)
+}
+
+// newFreshCore opens a core on a home with no database yet, so Open creates
+// it and runs the whole migration chain, as on a person's first run.
+func newFreshCore(t *testing.T) (*Core, *paths.Paths) {
+	t.Helper()
+	return openCore(t, paths.WithRoot(filepath.Join(t.TempDir(), "home")))
+}
+
+func openCore(t *testing.T, home *paths.Paths) (*Core, *paths.Paths) {
+	t.Helper()
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	c, err := Open(home)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -45,10 +59,14 @@ func newCore(t *testing.T) (*Core, *paths.Paths) {
 }
 
 // shop is a repository in two parts, a Python service and a React interface,
-// whose history uses the project's own areas as title prefixes.
+// whose history uses the project's own areas as title prefixes. It is made
+// once for the tests and copied for each.
 func shop(t *testing.T) *gittest.Repo {
 	t.Helper()
-	repo := gittest.NewRepo(t)
+	return gittest.Template(t, "shop", makeShop)
+}
+
+func makeShop(repo *gittest.Repo) {
 	repo.Write("README.md", "# shop\n")
 	repo.Commit("all: start the shop")
 	repo.Write("api/pyproject.toml", "[project]\nname = \"api\"\ndependencies = [\"fastapi\"]\n")
@@ -63,7 +81,6 @@ func shop(t *testing.T) *gittest.Repo {
 	repo.Commit("web: draw the cart")
 	repo.Write(".github/workflows/tests.yml", "name: Tests\non: [push]\njobs: {}\n")
 	repo.Commit("all: run the tests on every push")
-	return repo
 }
 
 // snapshot describes every file and folder under a folder: its kind, size and

@@ -176,9 +176,10 @@ func TestTheLogOfASetupIsReadableByItsOwnerOnly(t *testing.T) {
 	if _, err := c.SetUpTools(ctx, SetupProgress{}); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(home.ToolsLog())
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("the log is %v (err %v), want 0600", info.Mode().Perm(), err)
+	if info, err := os.Stat(home.ToolsLog()); err != nil {
+		t.Errorf("the log cannot be read: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("the log is %v, want 0600", info.Mode().Perm())
 	}
 	text, _ := os.ReadFile(home.ToolsLog())
 	if strings.HasPrefix(string(text), "old") || !strings.Contains(string(text), "pip") {
