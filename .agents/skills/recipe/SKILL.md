@@ -11,6 +11,8 @@ metadata:
 A recipe says how a fresh working tree of a project is made ready: the commands that install, test and lint each folder, and the files git does not track that are copied in from the person's checkout.
 It is proposed from the lockfiles and the CI workflows of the repository, and it is the person's from the moment they change a part or confirm it.
 A person confirms it as it was shown, and only then can it be checked: tried in a fresh working tree of the default branch, which is removed when the check ends.
+Only a confirmed recipe runs anywhere: in a check, in a measurement (the `quality` skill), and in the preparation of the worktree of a card (`prepareCard`, the `cards` skill).
+A check's and a measurement's working tree goes when they end; a card's worktree under `cards/<id>` lasts until the card ends (`endCard`, the `card-end` skill), and its preparation runs the installs there, copies the files and logs to `paths.CardSetupLog`.
 
 ## Owners
 
