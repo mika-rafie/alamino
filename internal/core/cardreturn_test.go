@@ -204,8 +204,9 @@ func TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain(t *testing.
 		t.Fatal("the card went down its pack again with no commit")
 	}
 	// The card went down its pack again, and its pull request does not show
-	// its head yet: Approve waits, and Open brings it up to date.
-	if got, want := en.line(task.ID), lineAt(steps, steps-2, status.StepCurrent); got != want {
+	// its head yet: it waits for Open to bring it up to date, and Approve
+	// waits for that.
+	if got, want := en.line(task.ID), lineAt(steps, steps-2, status.StepWaiting); got != want {
 		t.Errorf("once fully run again the line is %q, want %q", got, want)
 	}
 	pending := en.show(task.ID)
@@ -366,7 +367,7 @@ func TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt(t
 	if parents := gittest.Run(t, worktree, "rev-list", "--parents", "-n", "1", "HEAD~"+itoa(int64(len(p.Roles())-at-1))); !strings.Contains(parents, merged) {
 		t.Errorf("the author's commit is not the merge of %s: %s", merged, parents)
 	}
-	if got, want := en.line(task.ID), lineAt(steps, steps-2, status.StepCurrent); got != want {
+	if got, want := en.line(task.ID), lineAt(steps, steps-2, status.StepWaiting); got != want {
 		t.Errorf("once fully run again the line is %q, want %q", got, want)
 	}
 	updated := en.open(task.ID)
