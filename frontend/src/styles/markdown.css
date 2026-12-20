@@ -1,0 +1,231 @@
+/*
+ * A Markdown text from outside, drawn by Markdown.tsx. Nothing in it may make
+ * the page wider than its column: a long line of code scrolls inside its
+ * block, a long word wraps, and a wide table scrolls inside its frame.
+ */
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The blocks start with no margin of their own, at no weight, so the one space between two blocks below always wins. */
+:where(.markdown) :where(h1, h2, h3, h4, h5, h6, p, ul, ol, pre, blockquote, hr) {
+  margin: 0;
+}
+
+.markdown > * + *,
+.markdown blockquote > * + * {
+  margin-top: var(--space-3);
+}
+
+/*
+ * In a list item, only two blocks are parted by that space. The text of an
+ * item of a tight list is not a block, so a list under it sits close.
+ */
+.markdown :is(li, .markdown-task-text) > :is(ul, ol) {
+  margin-top: var(--space-1);
+}
+
+.markdown :is(li, .markdown-task-text) > :is(p, ul, ol, pre, blockquote, hr, div, h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, pre, blockquote, hr, div, h1, h2, h3, h4, h5, h6) {
+  margin-top: var(--space-3);
+}
+
+.markdown-heading {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.markdown > .markdown-heading:not(:first-child) {
+  margin-top: var(--space-6);
+}
+
+.markdown-heading-1 {
+  font-size: var(--font-size-title);
+}
+
+.markdown-heading-2 {
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 16px;
+}
+
+.markdown-heading-3 {
+  font-size: 15px;
+}
+
+.markdown-heading-4,
+.markdown-heading-5,
+.markdown-heading-6 {
+  font-size: var(--font-size-body);
+}
+
+.markdown-heading-6 {
+  color: var(--color-text-muted);
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: var(--space-6);
+}
+
+.markdown li + li {
+  margin-top: var(--space-1);
+}
+
+.markdown blockquote {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+}
+
+.markdown hr {
+  height: 0;
+  margin-block: var(--space-4) var(--space-1);
+  border: 0;
+  border-top: 1px solid var(--color-border-strong);
+}
+
+.markdown-code {
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-background);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height);
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+
+.markdown-code > code {
+  font: inherit;
+}
+
+.markdown-code-span {
+  padding: 1px var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-background);
+  font-family: var(--font-family-mono);
+  font-size: 0.92em;
+  white-space: break-spaces;
+}
+
+/* Raw HTML, shown as the text it is: muted, and framed with a dashed line, so it reads as what was written and not as what it would draw. */
+.markdown-html {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+.markdown-link {
+  color: var(--color-accent);
+  cursor: pointer;
+}
+
+/* Only the text of a link is underlined, so the host beside it reads as where the link goes and not as part of its text. */
+.markdown-link-text {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.markdown-link:hover {
+  color: var(--color-accent-hover);
+  text-decoration: none;
+}
+
+.markdown-link:hover .markdown-link-text {
+  text-decoration-color: currentcolor;
+}
+
+.markdown-address {
+  color: var(--color-text-muted);
+  font-size: 0.92em;
+}
+
+.markdown-image {
+  padding: 0 var(--space-1);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 4px;
+  font-size: 0.92em;
+}
+
+.markdown-image::before {
+  content: "Image: ";
+  color: var(--color-text-muted);
+}
+
+.markdown-task {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  list-style: none;
+  margin-left: calc(-1 * var(--space-4));
+}
+
+.markdown-task-box {
+  flex: none;
+  position: relative;
+  top: 2px;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 3px;
+  background: var(--color-surface);
+}
+
+.markdown-task-done {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.markdown-task-done::after {
+  content: "";
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--color-on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.markdown-task-text {
+  min-width: 0;
+}
+
+.markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-table table {
+  border-collapse: collapse;
+}
+
+.markdown-table th,
+.markdown-table td {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.markdown-table th {
+  white-space: nowrap;
+  background: var(--color-background);
+  font-weight: 600;
+}
+
+.markdown-table .markdown-align-center {
+  text-align: center;
+}
+
+.markdown-table .markdown-align-right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
