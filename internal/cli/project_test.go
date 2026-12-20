@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/db/dbtest"
 	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
+	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 // asProgram makes this test binary the alamino command when it is started
@@ -39,6 +41,7 @@ func TestMain(m *testing.M) {
 func useHome(t *testing.T) string {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
+	dbtest.Put(t, paths.WithRoot(home).DB())
 	t.Setenv("ALAMINO_HOME", home)
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	agents := t.TempDir()

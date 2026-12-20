@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agentsession"
+	"github.com/mika-rafie/alamino/internal/db/dbtest"
 	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
@@ -32,6 +33,7 @@ func newCore(t *testing.T) (*Core, *paths.Paths) {
 	t.Helper()
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 	home := paths.WithRoot(filepath.Join(t.TempDir(), "home"))
+	dbtest.Put(t, home.DB())
 	c, err := Open(home)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
