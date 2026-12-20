@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/clone"
@@ -191,7 +192,6 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	}
 	e.card = &card
 	e.facts.Started = true
-	e.facts.Running = c.cardRunning(card)
 	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
 	if err != nil {
 		return cardEnd{}, err
@@ -214,11 +214,13 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	if err != nil {
 		return cardEnd{}, err
 	}
-	work, err := engine.Facts(ctx, card.ID)
+	read, err := c.readCard(ctx, engine.Reader(), card)
 	if err != nil {
 		return cardEnd{}, err
 	}
+	work := read.facts
 	e.work = &work
+	e.facts.Running = read.running()
 	e.facts.FullyRun = work.FullyRun
 	e.facts.HandedOff = work.Terminal != nil
 	e.facts.Busy = busy(work)
@@ -244,9 +246,10 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 // leaves out). It reads the record of the pull request, and the sample of
 // the app's own test run when there is one; for a fully run card with none,
 // it looks at the commits of its branch for a file the stored recipe copies.
-func (c *Core) pullRequestSummary(ctx context.Context, card db.Card, work handoff.Facts) (status.PullRequestFacts, error) {
+func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.PullRequestFacts, error) {
+	card, work := read.card, read.facts
 	f := status.CardEndFacts{
-		Started: true, FullyRun: work.FullyRun, HandedOff: work.Terminal != nil, Busy: busy(work), Running: c.cardRunning(card),
+		Started: true, FullyRun: work.FullyRun, HandedOff: work.Terminal != nil, Busy: busy(work), Running: read.running(),
 	}
 	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
 	if err != nil {
@@ -336,10 +339,41 @@ func commandsFailed(s Sample) int {
 	return n
 }
 
-// cardRunning says a role of a card runs now. Nothing in this program runs
-// the roles of a card yet, so none does: a card that went down its whole
-// pack does not run again.
-func (c *Core) cardRunning(db.Card) bool { return false }
+// cardRunning says a turn or the preparation of a card is recorded as going
+// on, or the card waits to run again (cardRead.running), from a fresh
+// reading of its records. A card whose branch is gone from the app's clone
+// was cleaned up already, and only what is recorded going on is looked at:
+// what the roles recorded of it cannot be read any more, and nothing runs a
+// card with no branch.
+func (c *Core) cardRunning(ctx context.Context, projectID int64, card db.Card) (bool, error) {
+	turns, err := c.db.RoleTurns(ctx, card.ID)
+	if err != nil {
+		return false, err
+	}
+	setup, err := c.cardSetup(ctx, card.ID)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(turns, db.RoleTurn.Going) || setup != nil && setup.Going() {
+		return true, nil
+	}
+	heads, err := c.cloneOf(projectID).BranchHeads(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, kept := heads[card.Branch]; !kept {
+		return false, nil
+	}
+	engine, err := c.Handoffs()
+	if err != nil {
+		return false, err
+	}
+	read, err := c.readCard(ctx, engine.Reader(), card)
+	if err != nil {
+		return false, err
+	}
+	return read.running(), nil
+}
 
 // roleRun is what was recorded of the runs of one role of a card: the agent
 // it ran with, as resolved for the run, the tokens they spent and the time
@@ -351,11 +385,42 @@ type roleRun struct {
 }
 
 // roleRuns returns what was recorded of the runs of each role of a card, by
-// the name of the role. Nothing in this program runs the roles of a card
-// yet, so nothing is recorded of their runs, and the text of the pull
-// request says so.
-func (c *Core) roleRuns(context.Context, db.Card) (map[string]roleRun, error) {
-	return map[string]roleRun{}, nil
+// the name of the role, from its turns: the agent of its last turn as it was
+// resolved, the tokens of the turns that ended, reported only when every one
+// of them reported its tokens, and the time their agents ran. A role with no
+// turn that ended has its agent alone, or nothing, and the text of the pull
+// request says what is not recorded.
+func (c *Core) roleRuns(ctx context.Context, card db.Card) (map[string]roleRun, error) {
+	turns, err := c.db.RoleTurns(ctx, card.ID)
+	if err != nil {
+		return nil, err
+	}
+	runs := map[string]roleRun{}
+	for _, sum := range db.SumByRole(turns) {
+		runs[sum.Role] = roleRun{
+			agent: resolvedAgent(sum),
+			tokens: result.Tokens{
+				Input: sum.Tokens.Input, Output: sum.Tokens.Output, Reported: sum.Calls > 0 && sum.Unreported == 0,
+			},
+			wall: sum.Wall,
+		}
+	}
+	return runs, nil
+}
+
+// resolvedAgent names the agent of a role's last turn with the model and the
+// effort it was resolved to, when they were: "claude (opus, high)".
+func resolvedAgent(sum db.RoleSum) string {
+	var with []string
+	for _, part := range []string{sum.Model, sum.Effort} {
+		if part != "" {
+			with = append(with, part)
+		}
+	}
+	if len(with) == 0 {
+		return sum.Agent
+	}
+	return fmt.Sprintf("%s (%s)", sum.Agent, strings.Join(with, ", "))
 }
 
 // hostOf is the repository of a project on GitHub. gh runs in the home of
@@ -922,11 +987,16 @@ func (c *Core) finishMerge(ctx context.Context, e cardEnd) error {
 //
 // It touches only the worktree and the branch recorded with the card. It
 // can be run again, after a crash too: what is gone already is left gone. It
-// is refused while a role of the card runs. Only a merge calls it for now
+// is refused while a turn or the preparation of the card runs or the card
+// waits to run again (cardRunning). Only a merge calls it for now
 // (finishMerge).
 func (c *Core) endCard(ctx context.Context, projectID int64, card db.Card) error {
-	if c.cardRunning(card) {
-		return fmt.Errorf("a role of card %d is running, so its worktree and its branch are left", card.ID)
+	running, err := c.cardRunning(ctx, projectID, card)
+	if err != nil {
+		return err
+	}
+	if running {
+		return fmt.Errorf("a role of card %d is running or waits to run, so its worktree and its branch are left", card.ID)
 	}
 	repo := c.cloneOf(projectID)
 	if err := repo.RemoveWorktree(ctx, c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {

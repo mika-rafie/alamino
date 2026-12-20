@@ -103,6 +103,28 @@ type cardRead struct {
 	setup *db.CardSetup
 }
 
+// running says a turn of a card is recorded as going on, or the card waits
+// to run again: what it is at is its preparation or a turn of a role. A
+// card that went down its whole pack, waits on the person, failed or has
+// nothing left to run does not, unless a turn is still recorded as going
+// on, such as the last turn of a card that went down its whole pack while
+// it ran.
+func (r cardRead) running() bool {
+	for _, t := range r.turns {
+		if t.Going() {
+			return true
+		}
+	}
+	if r.facts.FullyRun {
+		return false
+	}
+	switch stepOf(r, false).kind {
+	case atPrepare, atTurn, atGoing:
+		return true
+	}
+	return false
+}
+
 // stepOf derives what a card is at from its records.
 //
 // The program that runs the cards asks with stale set: it runs every turn

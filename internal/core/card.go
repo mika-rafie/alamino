@@ -502,7 +502,7 @@ func (r cardReader) facts(ctx context.Context, card db.Card) *taskCard {
 	step := stepOf(read, false)
 	facts.Run = runFacts(step, r.runner)
 	view := r.core.cardView(read, step, r.runner)
-	pr, err := r.core.pullRequestSummary(ctx, card, recorded)
+	pr, err := r.core.pullRequestSummary(ctx, read)
 	if err != nil {
 		facts.Unreadable = err.Error()
 		return &taskCard{facts: facts, view: view}

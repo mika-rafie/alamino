@@ -61,6 +61,12 @@ func (en *ending) started(title, packName string) (Task, db.Card) {
 	if err != nil {
 		en.t.Fatalf("Start: %v", err)
 	}
+	// The worktree was prepared, as the runner of cards does before a role
+	// runs, so a card no role runs does not wait to run.
+	at := en.c.now()
+	if err := en.c.db.SetCardSetup(ctx, db.CardSetup{CardID: card.ID, StartedAt: at, EndedAt: at, Passed: true}); err != nil {
+		en.t.Fatal(err)
+	}
 	return task, card
 }
 
@@ -315,6 +321,83 @@ func TestAPullRequestIsOpenedWithItsFiveSectionsInTheConventionOfTheProject(t *t
 			sameSnapshot(t, "the checkout", before, snapshot(t, en.checkout.Dir))
 		})
 	}
+}
+
+func TestThePipelineOfACardItsRolesRanNamesTheAgentTokensAndTimeOfEachRole(t *testing.T) {
+	f := newCardRunWith(t, nil, checkable(printsEnv()), "actions:\n"+handsOff("coder", "cleaner", "feature.txt")+handsOff("cleaner", "coder", "feature.txt"))
+	fake := fakegh.Install(t, "github.com", "acme/shop")
+	fake.Over(f.origin.Dir)
+	task := f.start("Show the total", "")
+	f.run()
+	if task = f.task(task.ID); !fullyRun(task) {
+		t.Fatalf("the card ends as %+v:\n%s", task.Status, f.ran())
+	}
+
+	if _, err := f.c.OpenPullRequest(ctx, task.ID, MeasureOptions{}); err != nil {
+		t.Fatalf("OpenPullRequest: %v", err)
+	}
+	call, ok := fake.Last("pr", "create")
+	if !ok {
+		t.Fatal("no pull request was created")
+	}
+	_, pipeline, found := strings.Cut(call.Stdin, "## Pipeline\n")
+	if !found {
+		t.Fatalf("the body has no Pipeline:\n%s", call.Stdin)
+	}
+	// Each role, in the order of the pack, with the agent its turns ran
+	// with, what they spent and how long they took.
+	at := -1
+	for _, role := range []string{"coder", "cleaner"} {
+		line := "- `" + role + "`, with `claude`: 1 commit, 1 audit, 200 tokens in and 100 out, "
+		i := strings.Index(pipeline, line)
+		if i <= at {
+			t.Fatalf("%q is not where it belongs in:\n%s", line, pipeline)
+		}
+		at = i
+		rest, _, _ := strings.Cut(pipeline[i+len(line):], "\n")
+		if !strings.HasSuffix(rest, "s.") || strings.Contains(rest, "not recorded") {
+			t.Errorf("the time of %s reads %q", role, rest)
+		}
+	}
+	if strings.Contains(pipeline, "not recorded") {
+		t.Errorf("the pipeline says something is not recorded:\n%s", pipeline)
+	}
+}
+
+// TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns has the last
+// turn of a card still run after its handoff made the card fully run.
+func TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns(t *testing.T) {
+	f := newCardRunWith(t, nil, checkable(printsEnv()),
+		"actions:\n"+handsOff("coder", "cleaner", "feature.txt")+handsOff("cleaner", "coder", "feature.txt")+"    delay_after_ms: 3000\n")
+	task := f.start("Show the total", "")
+	stop := f.background()
+	defer stop()
+	eventually(t, "the card is fully run while its last turn runs", func() bool {
+		turns := f.turns(task.ID)
+		return fullyRun(f.task(task.ID)) && len(turns) == 4 && turns[3] == "cleaner audit "
+	})
+	pr, err := f.c.PullRequest(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open, _ := pr.Status.Control(status.OpenPullRequest); open.Enabled || open.Reason != "A role of this card is running." {
+		t.Errorf("Open is %+v while a turn runs", open)
+	}
+	card, err := f.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.endCard(ctx, 1, card); err == nil || !strings.Contains(err.Error(), "is running") {
+		t.Errorf("endCard while a turn runs: %v", err)
+	}
+	if _, err := os.Stat(f.c.home.CardDir(itoa(card.ID))); err != nil {
+		t.Errorf("the worktree of the card is gone: %v", err)
+	}
+	eventually(t, "Open is enabled once the turn ended", func() bool {
+		pr, err := f.c.PullRequest(ctx, task.ID)
+		open, _ := pr.Status.Control(status.OpenPullRequest)
+		return err == nil && open.Enabled
+	})
 }
 
 func TestACardThatDidNotGoDownItsWholePackIsNotOpened(t *testing.T) {

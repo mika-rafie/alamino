@@ -102,7 +102,9 @@ type cardRun struct {
 	c        *Core
 	home     *paths.Paths
 	checkout *gittest.Repo
-	bin      string
+	// origin is the repository that stands in for the shop's on GitHub.
+	origin *gittest.Repo
+	bin    string
 	// log is where the fake agent writes each call, and runs where it writes
 	// each command a call ran.
 	log, runs string
@@ -134,7 +136,7 @@ func newCardRunWith(t *testing.T, lib *pack.Library, r recipe.Recipe, scenario s
 		types.AgentClaude:  filepath.Join(bin, exe("claude")),
 		types.AgentCopilot: filepath.Join(bin, exe("copilot")),
 	}
-	checkout, _ := confirmed(t, c, r)
+	checkout, origin := confirmed(t, c, r)
 	// The helper commands of a role call a program that carries the packs
 	// the core carries.
 	program := "alamino"
@@ -142,7 +144,7 @@ func newCardRunWith(t *testing.T, lib *pack.Library, r recipe.Recipe, scenario s
 		program = "fixturealamino"
 	}
 	f := &cardRun{
-		t: t, c: c, home: home, checkout: checkout, bin: bin,
+		t: t, c: c, home: home, checkout: checkout, origin: origin, bin: bin,
 		log: filepath.Join(t.TempDir(), "calls.jsonl"), runs: filepath.Join(t.TempDir(), "runs.jsonl"),
 		opts: CardOptions{Program: filepath.Join(bin, exe(program)), UntilIdle: true},
 	}

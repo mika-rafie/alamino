@@ -10,7 +10,7 @@ metadata:
 
 A started task has a card (the `handoff` skill).
 The run of the cards makes the card's worktree ready with the confirmed recipe, then runs the roles of its pack one turn at a time, until the card went down the whole pack, a role waits for the person, or a step failed.
-It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it.
+It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it, though Open and Approve wait while a turn of the card is recorded as going on or the card waits to run (`cardRead.running`).
 
 ## Owners
 
@@ -20,7 +20,8 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 - `internal/core/engine.go`: `RunCards`, `StartCards`, `CardOptions`, `ErrCardsRunElsewhere`, `cardsRunBy` and the loop.
 - `internal/core/prepare.go`: `prepareCard`, the preparation of a worktree, and `exclude`, what the clone ignores.
 - `internal/core/turn.go`: `runTurn` and `promptOf`, one turn and the text it sends.
-- `internal/db/turn.go`: the tables `role_turn` (one row per call of a role's agent) and `card_setup` (the last preparation of a card's worktree).
+- `internal/db/turn.go` and step 10 of `internal/db/migrate.go`: the tables `role_turn` (one row per call of a role's agent) and `card_setup` (the last preparation of a card's worktree).
+  The end of a card reads them through `cardRunning` and `roleRuns` in `internal/core/pullrequest.go` (the `card-end` skill).
 - `internal/cli/card.go`: `alamino card run|turns|answer|retry`, and `alamino task start` in `internal/cli/task.go`.
 - `cmd/alamino-app/main.go`: `startCards`, which runs the cards once the app is the only one running, with the `alamino` program beside it.
 - `cmd/fixturealamino`: the command with the fixture packs, which the tests give the helper commands of a fixture card.

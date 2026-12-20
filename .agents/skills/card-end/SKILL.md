@@ -24,9 +24,9 @@ The person approves it, the app merges the commit it showed and tested, and the 
 
 ## Invariants
 
-- Open is enabled only for a fully run card (`handoff.Facts.FullyRun`) with no pull request, an open task, a confirmed recipe and the tools free, and no commit from the base to the head that adds, changes or removes a path the recipe copies.
+- Open is enabled only for a fully run card (`handoff.Facts.FullyRun`) with no pull request, an open task, no turn of it recorded as going on, a confirmed recipe and the tools free, and no commit from the base to the head that adds, changes or removes a path the recipe copies.
   Every commit counts and not only the final diff, since a push sends each of them.
-  Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`.
+  Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`, `TestAPullRequestIsNotOpenedNorACardCleanedUpWhileATurnRuns`.
 - One measurement takes the scores: the final commit is measured with the tools when they are ready, and without them otherwise, so the recipe still runs.
   A run without the tools stores an empty tools digest, so it is never taken for a measurement by them, and the text compares no score with it.
   The base is the sample of the card's base commit by the same tools, whoever took it, as long as its mutation ran on exactly the card's files there (`mutatedAt`, read from the commit with nothing checked out), since those are the files whose mutation the final commit has.
@@ -46,7 +46,8 @@ The person approves it, the app merges the commit it showed and tested, and the 
 - Approve is disabled while there is no open pull request, once the task is closed, while a role of the card runs again, when the app's own test or lint commands on the commit shown did not pass, before GitHub was asked, while the head is not the commit shown, on a conflict, while GitHub has not settled mergeability, while the branch is behind and GitHub requires it up to date, and while a check failed, was cancelled or has not finished.
   No check at all does not hold it back.
   Regression: `TestApproveIsRefusedWhileSomethingHoldsItBack`, `TestApproveIsAllowedOnceEveryCheckPassed`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestThePullRequestOfAClosedTaskIsNotMerged`.
-- A task whose pull request is open is not closed: Done and Drop are disabled with the reason (`CardFacts.closingHeld` in `internal/status/card.go`), until the pull request is merged or closed on GitHub, since nothing yet cleans up after a dropped card.
+- A task whose pull request is open is not closed: Done and Drop are disabled with the reason, one of the ordered `closingHolds` that `CardFacts.closingHeld` in `internal/status/card.go` reads (the `tasks` skill).
+  A pull request closed on GitHub lifts that reason but not the last one, that a started task owns its worktree and its turns, since nothing yet cleans up after a dropped card: only a merge closes a started task for now.
   `closeTask` reads the card, so the core refuses what the status disables.
   Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`.
 - Approve merges the exact commit shown, under the subject shown: the caller passes the `Shown` head and `Subject` of the pull request it showed, the core asks GitHub again and refuses anything else, and `Merge` gets `--match-head-commit`.
@@ -58,10 +59,13 @@ The person approves it, the app merges the commit it showed and tested, and the 
 - After a merge, `finishMerge` runs `endCard` and closes the task as done, and `ShowPullRequest` runs it again for a merge it finds recorded, so a merge made on GitHub or a cleanup cut short is finished by the next show.
   Regression: `TestACleanupCutShortIsFinishedByTheNextShow`.
 - `endCard` removes the card's worktree under the home, keeps the branch's last commit under the tag `archive/<branch>` and deletes the branch in the clone, touching only the paths and refs recorded with the card.
-  It can run twice and after a crash, and refuses while a role of the card runs.
+  It can run twice and after a crash, and refuses while a turn or the preparation of the card is recorded as going on or the card waits to run again (`cardRunning`).
   Only a merge calls it for now (`finishMerge`, from `ApprovePullRequest` and `ShowPullRequest`): no cleanup of a dropped card or sweep exists yet, which is why Done and Drop wait while the pull request is open.
-- `cardRunning` and `roleRuns` are the two inputs the role runner fills: whether a role of the card runs now, and the agent, tokens and wall time of each role's runs.
-  Until then a card never runs again and the text says each of those is not recorded.
+- `cardRunning` and `roleRuns` are what the end of a card reads of the turns the runner of cards recorded (the `cards` skill).
+  The card runs while a turn or its preparation is recorded as going on, or while what it is at is its preparation or a turn (`cardRead.running`), which disables Open and Approve and holds `endCard` back; a fully run card waits for nothing, but its last turn can still be going on.
+  A card whose branch was cleaned up already is looked at only for what is recorded going on, since what its roles recorded cannot be read any more.
+  `roleRuns` gives per role the agent of its last turn as resolved (`claude (opus, high)` when a model or an effort was), the tokens of its ended turns, reported only when every one reported them, and the wall time of its agents.
+  Regression: `TestThePipelineOfACardItsRolesRanNamesTheAgentTokensAndTimeOfEachRole`.
 - The board is read on every change, so what it shows of a pull request comes from the records alone: the state, the number, a copied file that keeps the branch from being pushed (`NotOpened`), and the reasons Approve is disabled that the app recorded (a role has the card again, its own test run did not pass).
   What only GitHub knows is read by `ShowPullRequest` and `ApprovePullRequest`, and an open pull request that nothing recorded holds back waits for the person's approval.
   Regression: `TestTheLineOfACardShowsItsPullRequestFromTheRecordsAlone`, `TestTheApproveStepHoldsTheApproveControl`, `TestThePullRequestOfACardIsShownInTheStatus`.
