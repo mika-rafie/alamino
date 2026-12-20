@@ -5,6 +5,11 @@
 // makes repositories with NewRepo, and stands one in for a repository on
 // GitHub with GitHub.Host, so the code under test fetches a github.com
 // address and reaches a folder on this machine.
+//
+// The helpers start as few git processes as they can. On Windows a process
+// takes many times longer to start than on Linux, and the tests of a package
+// that makes repositories for every test spend most of their time starting
+// git.
 package gittest
 
 import (
@@ -64,22 +69,65 @@ type Repo struct {
 	Dir string
 }
 
+// repoConfig is the configuration of every repository a test makes: who
+// commits, and no conversion of line ends nor signing, which would make a
+// commit depend on the machine.
+var repoConfig = [][2]string{
+	{"user.name", "Test"},
+	{"user.email", "test@example.invalid"},
+	{"core.autocrlf", "false"},
+	{"commit.gpgsign", "false"},
+}
+
 // NewRepo makes an empty repository whose first branch is main.
 func NewRepo(t testing.TB) *Repo {
 	t.Helper()
-	// The resolved path, because git prints resolved paths and on macOS the
-	// temp folder is reached through a link.
+	return initRepo(t, tempDir(t))
+}
+
+// initRepo makes an empty repository in the folder dir, whose first branch is
+// main.
+func initRepo(t testing.TB, dir string) *Repo {
+	t.Helper()
+	r := &Repo{t: t, Dir: dir}
+	r.Git("init", "--quiet", "--initial-branch=main")
+	// Added to the config file git init wrote, which is what a call of git
+	// config for each setting would do, with one process in the place of
+	// five.
+	var text strings.Builder
+	for _, setting := range repoConfig {
+		section, key, _ := strings.Cut(setting[0], ".")
+		fmt.Fprintf(&text, "[%s]\n\t%s = %s\n", section, key, setting[1])
+	}
+	if err := appendTo(filepath.Join(dir, ".git", "config"), text.String()); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// appendTo adds text at the end of a file that exists.
+func appendTo(file, text string) error {
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+// tempDir is a new temp folder of the test, by its resolved path, because git
+// prints resolved paths and on macOS the temp folder is reached through a
+// link.
+func tempDir(t testing.TB) string {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Repo{t: t, Dir: dir}
-	r.Git("init", "--quiet", "--initial-branch=main")
-	r.Git("config", "user.name", "Test")
-	r.Git("config", "user.email", "test@example.invalid")
-	r.Git("config", "core.autocrlf", "false")
-	r.Git("config", "commit.gpgsign", "false")
-	return r
+	return dir
 }
 
 // Git runs git in the repository and returns what it printed, trimmed. A
@@ -125,7 +173,39 @@ func (r *Repo) Commit(message string) string {
 	r.t.Helper()
 	r.Git("add", "--all")
 	r.Git("commit", "--quiet", "--allow-empty", "-m", message)
+	return r.head()
+}
+
+// head returns the commit HEAD is on. It reads the files git keeps it in,
+// which a commit writes, and asks git only when they do not hold it, as in a
+// worktree or after git packed the refs.
+func (r *Repo) head() string {
+	r.t.Helper()
+	gitDir := filepath.Join(r.Dir, ".git")
+	if text, err := os.ReadFile(filepath.Join(gitDir, "HEAD")); err == nil {
+		if ref, ok := strings.CutPrefix(strings.TrimSpace(string(text)), "ref: refs/heads/"); ok {
+			if text, err := os.ReadFile(filepath.Join(gitDir, "refs", "heads", filepath.FromSlash(ref))); err == nil {
+				if id := strings.TrimSpace(string(text)); isObjectID(id) {
+					return id
+				}
+			}
+		}
+	}
 	return r.Git("rev-parse", "HEAD")
+}
+
+// isObjectID says whether text is the full ID of a git object, of SHA-1 or
+// of SHA-256.
+func isObjectID(text string) bool {
+	if len(text) != 40 && len(text) != 64 {
+		return false
+	}
+	for _, c := range text {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // GitHub stands local repositories in for repositories on github.com, for one
@@ -153,9 +233,12 @@ func NewGitHub(t testing.TB) *GitHub {
 func (g *GitHub) Host(slug string, repo *Repo) string {
 	g.t.Helper()
 	address := fmt.Sprintf("https://github.com/%s.git", slug)
-	cmd := exec.Command("git", "config", "--file", g.config, "--add", "url."+filepath.ToSlash(repo.Dir)+".insteadOf", address)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		g.t.Fatalf("redirect %s: %v\n%s", address, err, out)
+	// What git config --add would write, with no process: a section of its
+	// own for the rule, whose name quotes the folder as git quotes it.
+	folder := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(filepath.ToSlash(repo.Dir))
+	rule := fmt.Sprintf("[url \"%s\"]\n\tinsteadOf = %s\n", folder, address)
+	if err := appendTo(g.config, rule); err != nil {
+		g.t.Fatalf("redirect %s: %v", address, err)
 	}
 	return address
 }
@@ -169,14 +252,25 @@ func (g *GitHub) Missing(slug string) string {
 }
 
 // Checkout makes a second repository that stands for the person's own
-// checkout of a repository on GitHub: it holds the same commits and its
-// origin is the github.com address.
+// checkout of a repository on GitHub: it holds the same commits, its origin
+// is the github.com address, and its branch main is on the branch the
+// repository is on.
 func (g *GitHub) Checkout(slug string, repo *Repo) *Repo {
 	g.t.Helper()
 	address := g.Host(slug, repo)
-	checkout := NewRepo(g.t)
-	checkout.Git("remote", "add", "origin", address)
-	checkout.Git("fetch", "--quiet", "origin")
-	checkout.Git("checkout", "--quiet", "-B", "main", "origin/"+repo.Git("branch", "--show-current"))
+	checkout := &Repo{t: g.t, Dir: tempDir(g.t)}
+	// A clone, configured as NewRepo configures a repository before it
+	// fetches, in the place of a git init, the config, a fetch and a
+	// checkout. Git would link the files of the objects to those of the
+	// repository, which the app's clone of it links to as well, so a git
+	// command there that touches an object would change the checkout.
+	args := []string{"clone", "--quiet", "--no-hardlinks"}
+	for _, setting := range repoConfig {
+		args = append(args, "--config", setting[0]+"="+setting[1])
+	}
+	checkout.Git(append(args, address, ".")...)
+	if head, err := os.ReadFile(filepath.Join(checkout.Dir, ".git", "HEAD")); err != nil || strings.TrimSpace(string(head)) != "ref: refs/heads/main" {
+		checkout.Git("branch", "--move", "--force", "main")
+	}
 	return checkout
 }
