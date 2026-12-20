@@ -1,5 +1,6 @@
 import { useId } from "react";
 
+import { useActs } from "./acts";
 import type { Attention as Entry } from "./core";
 import { WaitText } from "./Steps";
 
@@ -14,11 +15,14 @@ interface AttentionProps {
 /**
  * What waits on the person, across every project, at the top of the board:
  * a question a role asked, a card that cannot go on by itself, a pull request
- * that can be approved. Each entry opens its task. The list is the board's,
- * so a project chosen on the board does not hide what waits in another one.
+ * that can be approved. Each entry opens its task, a question leads to the
+ * box that answers it in the panel of the task, and an approval to the pull
+ * request. The list is the board's, so a project chosen on the board does not
+ * hide what waits in another one.
  */
 export function Attention({ list, opened, onOpen }: AttentionProps) {
   const titleId = useId();
+  const acts = useActs();
 
   return (
     <section className={list.length === 0 ? "attention" : "attention attention-waiting"} aria-labelledby={titleId}>
@@ -55,6 +59,34 @@ export function Attention({ list, opened, onOpen }: AttentionProps) {
                 </button>
               </p>
               <WaitText wait={entry.wait} />
+              {acts !== null && entry.wait.kind === "question" && (
+                <p className="attention-act">
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      acts.ask(entry.task, "answer");
+                    }}
+                  >
+                    Answer it
+                    <span className="visually-hidden"> (task {entry.task})</span>
+                  </button>
+                </p>
+              )}
+              {acts !== null && entry.wait.kind === "approval" && (
+                <p className="attention-act">
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      acts.pullRequest(entry.task);
+                    }}
+                  >
+                    See the pull request
+                    <span className="visually-hidden"> (task {entry.task})</span>
+                  </button>
+                </p>
+              )}
             </li>
           ))}
         </ul>

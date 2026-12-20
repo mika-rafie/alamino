@@ -218,6 +218,13 @@ const screens: ScreenCase[] = [
     shows: () => screen.findByRole("button", { name: "Fix the login redirect" }),
   },
   {
+    name: "Pull requests",
+    reading: "Reading the pull requests…",
+    failed: "The pull requests could not be read",
+    first: "projects",
+    shows: () => screen.findByRole("button", { name: "Count to three" }),
+  },
+  {
     name: "Plans",
     reading: "Reading the plans…",
     failed: "The plans could not be read",

@@ -129,6 +129,20 @@ type Approval struct {
 	Subject string
 }
 
+// OpenProgress is told how an opening of a pull request goes. Begun is
+// told first, once the opening is noted, so the status says it opens, and
+// before any measurement: a retry that takes the run of its first try
+// measures nothing. Measure is told each measurement as it goes, the commit the card started from when
+// it is measured, then the final commit, each from its Started, and
+// Pushing once the measurements ended, before the branch is pushed. Any of
+// them can be nil, and the options of a measurement other than what it is
+// told are not read.
+type OpenProgress struct {
+	Begun   func()
+	Measure MeasureOptions
+	Pushing func(branch string)
+}
+
 // cardEnd is what is read of the card of a task to say where its pull
 // request stands.
 type cardEnd struct {
@@ -194,6 +208,7 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	}
 	e.card = &card
 	e.facts.Started = true
+	e.facts.Opening = c.openingHere(card.ID)
 	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
 	if err != nil {
 		return cardEnd{}, err
@@ -575,7 +590,10 @@ func runsView(runs []scm.WorkflowRun) []WorkflowRun {
 //
 // It is refused when the status disables it, and so for a branch one of
 // whose commits adds a file the recipe copies: then nothing is pushed.
-func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOptions) (opened PullRequest, err error) {
+// progress is told how it goes. StopOpening stops it, and so does closing
+// the core: the working tree of a measurement goes, and what was pushed or
+// opened before the stop is taken up by the next opening.
+func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenProgress) (opened PullRequest, err error) {
 	e, err := c.cardEnd(ctx, taskID)
 	if err != nil {
 		return PullRequest{}, err
@@ -599,6 +617,25 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return PullRequest{}, err
 	}
+	opening, end, answered, err := c.startOpening(ctx, e.card.ID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	// Close waits for the answer, which is read once the opening ended.
+	defer answered()
+	ended := false
+	defer func() {
+		if ended {
+			return
+		}
+		if err != nil && opening.Err() != nil && !errors.As(err, new(*stopped)) {
+			err = &stopped{what: fmt.Sprintf("opening the pull request of task %d was stopped", taskID), stop: opening.Err()}
+		}
+		end()
+	}()
+	if progress.Begun != nil {
+		progress.Begun()
+	}
 	project, card, head := e.project, *e.card, e.work.Head
 	surveyed, _, err := survey.Stored(project.Survey)
 	if err != nil {
@@ -612,12 +649,12 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	if !ok {
 		return PullRequest{}, fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
 	}
-	facts, err := c.tools().Inspect(ctx)
+	facts, err := c.tools().Inspect(opening)
 	if err != nil {
 		return PullRequest{}, err
 	}
 
-	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
+	run, release, err := c.lockTools(opening, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
 	if errors.Is(err, errToolsTaken) {
 		// One started between the look of the status and the lock, so the
 		// refusal is the one the status gives now.
@@ -647,7 +684,10 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		return c.measure(run, project, e.recipe.Recipe, surveyed, target{
 			commit: commit, cardID: card.ID, tools: tools, log: c.home.CardMeasureLog(strconv.FormatInt(card.ID, 10), which),
 			changed: func(context.Context) ([]string, error) { return changed, nil },
-		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
+		}, MeasureOptions{
+			Started: progress.Measure.Started, Running: progress.Measure.Running, Ran: progress.Measure.Ran,
+			ToolRunning: progress.Measure.ToolRunning, Tool: progress.Measure.Tool,
+		})
 	}
 	// The scores before are those of the commit the card started from,
 	// whoever measured it with the same tools, as long as its mutation ran
@@ -690,27 +730,102 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		return PullRequest{}, err
 	}
 
-	composed, err := c.compose(ctx, e, p.RoleNames(), p.Author().Name, before, &after)
+	composed, err := c.compose(opening, e, p.RoleNames(), p.Author().Name, before, &after)
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if err := repo.Push(ctx, card.Branch, head); err != nil {
+	if progress.Pushing != nil {
+		progress.Pushing(card.Branch)
+	}
+	if err := repo.Push(opening, card.Branch, head); err != nil {
 		return PullRequest{}, err
 	}
 	host, err := c.hostOf(project)
 	if err != nil {
 		return PullRequest{}, err
 	}
-	number, err := c.createPR(ctx, host, scm.NewPR{Title: composed.Title, Body: composed.Body, Base: project.DefaultBranch, Head: card.Branch}, head)
+	number, err := c.createPR(opening, host, scm.NewPR{Title: composed.Title, Body: composed.Body, Base: project.DefaultBranch, Head: card.Branch}, head)
 	if err != nil {
 		return PullRequest{}, err
 	}
 	now := c.now()
-	if err := c.db.RecordPullRequest(ctx, db.PullRequest{
+	// The pull request is open on GitHub, so it is recorded whatever stops
+	// the opening now: a record missed would leave it to the next opening.
+	if err := c.db.RecordPullRequest(context.WithoutCancel(opening), db.PullRequest{
 		CardID: card.ID, Number: number, Base: project.DefaultBranch,
 		OpenedAt: now, OpenedCommit: head, ShownCommit: head, ShownAt: now, SampleID: after.ID,
 	}); err != nil {
 		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
+	}
+	// The opening has ended, and the answer says so: it is read before Close
+	// can go on.
+	ended = true
+	end()
+	return c.PullRequest(ctx, taskID)
+}
+
+// startOpening notes that this program opens the pull request of a card.
+// It returns the context the opening runs in, which StopOpening and Close
+// cancel, the function to call once it has ended, after which the status
+// says no opening runs, and the one to call once its answer was read, which
+// Close waits for, so the database is not closed under that read. No
+// opening starts once the core is closing.
+func (c *Core) startOpening(ctx context.Context, cardID int64) (context.Context, func(), func(), error) {
+	c.runs.Lock()
+	defer c.runs.Unlock()
+	if c.closing {
+		return nil, nil, nil, errors.New("alamino is closing, so the pull request is not opened")
+	}
+	ctx, stop := context.WithCancel(ctx)
+	running := &runningCheck{stop: stop, ended: make(chan struct{})}
+	c.openings[cardID] = running
+	c.running.Add(1)
+	return ctx, func() {
+		c.runs.Lock()
+		delete(c.openings, cardID)
+		c.runs.Unlock()
+		stop()
+		close(running.ended)
+	}, c.running.Done, nil
+}
+
+// openingHere says this program opens the pull request of a card now.
+func (c *Core) openingHere(cardID int64) bool {
+	c.runs.Lock()
+	defer c.runs.Unlock()
+	_, here := c.openings[cardID]
+	return here
+}
+
+// StopOpening stops the opening of the pull request of the card of a task
+// that this program runs, and returns once it has ended and the working
+// tree of its measurement is gone. It is refused when this program opens no
+// pull request of the card, as the status says: an opening is stopped by
+// the program that runs it.
+//
+// A stop during the measurements pushes nothing. A stop after the push
+// leaves the branch on GitHub, and one after GitHub opened the pull request
+// leaves it open there: the next opening takes it up.
+func (c *Core) StopOpening(ctx context.Context, taskID int64) (PullRequest, error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if err := e.allows(status.StopOpening); err != nil {
+		return PullRequest{}, err
+	}
+	c.runs.Lock()
+	running := c.openings[e.card.ID]
+	c.runs.Unlock()
+	// An opening that ended since the status was read has nothing left to
+	// stop.
+	if running != nil {
+		running.stop()
+		select {
+		case <-running.ended:
+		case <-ctx.Done():
+			return PullRequest{}, ctx.Err()
+		}
 	}
 	return c.PullRequest(ctx, taskID)
 }

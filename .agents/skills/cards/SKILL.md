@@ -14,7 +14,7 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 
 ## Owners
 
-- `internal/core/card.go`: `StartTask`, `AnswerTask`, `RetryTask`, the facts a task's status is derived from (`runFacts` gives `status.RunFacts` from `stepOf`), the `Card` view (worktree, runner, preparation, turn), and `TurnsOfTask` with its sums per role in the order of the pack.
+- `internal/core/card.go`: `StartTask`, `AnswerTask`, `RetryTask`, `Starting` and `StartNotice` (what starting a task exposes, printed by `alamino task start` and shown by the window's start form), the facts a task's status is derived from (`runFacts` gives `status.RunFacts` from `stepOf`), the `Card` view (worktree, runner, preparation, turn), and `TurnsOfTask` with its sums per role in the order of the pack.
   What failed, what waits on the person and whether the card is fully run are the status's, never the `Card`'s.
 - `internal/core/cardstep.go`: `stepOf`, the one function that decides what a card is at and what runs next, from its records.
 - `internal/core/engine.go`: `RunCards`, `StartCards`, `CardOptions`, `ErrCardsRunElsewhere`, `cardsRunBy` and the loop.
@@ -23,6 +23,7 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 - `internal/db/turn.go` and step 10 of `internal/db/migrate.go`: the tables `role_turn` (one row per call of a role's agent) and `card_setup` (the last preparation of a card's worktree).
   The end of a card reads them through `cardRunning` and `roleRuns` in `internal/core/pullrequest.go` (the `card-end` skill).
 - `internal/cli/card.go`: `alamino card run|turns|answer|retry`, and `alamino task start` in `internal/cli/task.go`.
+- `internal/bridge/card.go`: `Starting`, `StartTask`, `AnswerTask` and `RetryTask` for the window, which pass on what the core returns; `useTaskCalls` in `frontend/src/TaskControls.tsx` and the forms of `frontend/src/TaskForms.tsx` draw them (the `desktop-window` skill).
 - `cmd/alamino-app/main.go`: `startCards`, which runs the cards once the app is the only one running, with the `alamino` program beside it.
 - `cmd/fixturealamino`: the command with the fixture packs, which the tests give the helper commands of a fixture card.
 
@@ -58,5 +59,8 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
   Regression: `TestAnAnswerResumesTheSessionOfAnAgentThatResumes`.
 - A turn beyond the cap waits, recorded as queued with the runner's reason, a sentence the status shows as the note of the card's step.
   Regression: `TestATurnBeyondTheCapIsQueuedWithItsReason`.
+- Both programs start a card the same way: the pack defaults to `DefaultPack`, and the person is shown `StartNotice` before the card starts, by `alamino task start`, which prints it before it starts the task (on the standard error with `--json`) and not for a start the status disables, and by the window's start form, which reads it from `Starting` and sends nothing while Start is disabled.
+  An answer and a retry from the window go through the same core calls, and the window refuses nothing itself: a disabled control sends nothing, and the core refuses what the status disables.
+  Regression: `TestTheWindowStartsAnswersAndRetriesATaskAsTheCommandDoes`, `TestATaskIsStartedAndItsCardRunDownThePack`, `TestATaskStartedForJSONIsToldTheNoticeOnTheStandardError`.
 - No program names a role: the roles and their order come from the pack (`TestNoProgramNamesARoleOfAPack`).
 - The person's checkout is only read, as everywhere: the worktree is under the home, and the copies come from the checkout by their exact paths.

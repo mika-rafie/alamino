@@ -317,6 +317,21 @@ func confirmedShop(t *testing.T) {
 	ok(t, "recipe", "confirm", "--project", "shop", found[1])
 }
 
+// With --json the notice goes to the standard error, still before the task
+// starts, and the standard output holds the started task alone.
+func TestATaskStartedForJSONIsToldTheNoticeOnTheStandardError(t *testing.T) {
+	confirmedShop(t)
+	ok(t, "task", "add", "--project", "shop", "Show the total")
+	code, stdout, stderr := run(t, "task", "start", "1", "--json")
+	if code != 0 || stderr != strings.Join(core.StartNotice, "\n")+"\n\n" {
+		t.Fatalf("task start --json: code %d, stderr %q, want the notice", code, stderr)
+	}
+	var started core.Task
+	if err := json.Unmarshal([]byte(stdout), &started); err != nil || started.Card == nil {
+		t.Errorf("task start --json printed %q (%v), want the started task", stdout, err)
+	}
+}
+
 func TestATaskIsStartedAndItsCardRunDownThePack(t *testing.T) {
 	confirmedShop(t)
 	fakeClaude(t, "actions:\n"+roleHandsOff("coder", "cleaner")+roleHandsOff("cleaner", "coder"))
@@ -325,8 +340,11 @@ func TestATaskIsStartedAndItsCardRunDownThePack(t *testing.T) {
 		t.Errorf("the turns of a task not started: %q", got)
 	}
 
+	// The notice is printed before the task starts, since the app, when it
+	// is open, runs its first role at once.
 	same(t, "task start", ok(t, "task", "start", "1"),
-		"Started task 1 of shop with the two-pack pack: Show the total\n"+
+		strings.Join(core.StartNotice, "\n")+"\n\n"+
+			"Started task 1 of shop with the two-pack pack: Show the total\n"+
 			"Its roles run while the app is open, or while alamino card run runs.\n")
 	if got := refused(t, "task", "start", "1"); got != "alamino: Start is not possible for task 1. This task was started with the two-pack pack.\n" {
 		t.Errorf("starting a task again: %q", got)

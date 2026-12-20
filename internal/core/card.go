@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,32 @@ import (
 
 // DefaultPack is the pack a task starts with when none is named.
 const DefaultPack = "two-pack"
+
+// StartNotice is what a person is told when they start a task. Both programs
+// show it, word for word, where a task is started.
+var StartNotice = []string{
+	"The agents of the roles of this card run as you, with their permission checks bypassed, in a worktree alamino makes under its own folder.",
+	"They can read the files the recipe copies there from your checkout, which can hold secrets: the same exposure as an agent working in your own checkout.",
+	"alamino pushes the card's branch and opens its pull request only when you ask it to, and merges it only when you approve it.",
+}
+
+// Starting is what a person is shown before they start a task: the packs
+// this program carries, by name, the one a task starts with when none is
+// chosen, and the notice.
+type Starting struct {
+	Packs       []string `json:"packs"`
+	DefaultPack string   `json:"defaultPack"`
+	Notice      []string `json:"notice"`
+}
+
+// Starting returns what a person is shown before they start a task.
+func (c *Core) Starting() (Starting, error) {
+	library, err := c.packs()
+	if err != nil {
+		return Starting{}, err
+	}
+	return Starting{Packs: library.Names(), DefaultPack: DefaultPack, Notice: slices.Clone(StartNotice)}, nil
+}
 
 // Card is the card of a started task as the runner of cards knows it: where
 // its worktree is, which program runs it, its preparation, and its turn.

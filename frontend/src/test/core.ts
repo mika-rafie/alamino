@@ -7,15 +7,18 @@ import type {
   CopyCandidates,
   Core,
   MeasureStep,
+  OpenStep,
   Plan,
   PlanReading,
   Project,
   ProjectRecipe,
+  PullRequest,
   Quality,
   Removed,
   Sample,
   SessionList,
   SetupStep,
+  Starting,
   Task,
   Tools,
 } from "../core";
@@ -35,6 +38,8 @@ export interface StandIn {
   setupStep(step: SetupStep): void;
   /** Sends a step of a measurement this window started, and a change as it starts and ends. */
   measureStep(step: MeasureStep): void;
+  /** Sends a step of an opening of a pull request this window started, and a change as it starts and ends. */
+  openStep(step: OpenStep): void;
   /** How many listeners of that event are there now. */
   listeners(): number;
 }
@@ -46,13 +51,14 @@ export interface StandIn {
  * As the real one does, a write that succeeds tells the listeners of a change
  * at once.
  */
-type Following = "onChange" | "onCheck" | "onSetup" | "onMeasure";
+type Following = "onChange" | "onCheck" | "onSetup" | "onMeasure" | "onOpen";
 
 export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
   const listening = new Set<() => void>();
   const following = new Set<(step: CheckStep) => void>();
   const settingUp = new Set<(step: SetupStep) => void>();
   const measuring = new Set<(step: MeasureStep) => void>();
+  const opening = new Set<(step: OpenStep) => void>();
   const change = () => {
     for (const listener of listening) {
       listener();
@@ -81,6 +87,14 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     addTask: () => never<Task>(),
     markTaskDone: () => never<Task>(),
     dropTask: () => never<Task>(),
+    starting: () => never<Starting>(),
+    startTask: () => never<Task>(),
+    answerTask: () => never<Task>(),
+    retryTask: () => never<Task>(),
+    showPullRequest: () => never<PullRequest>(),
+    openPullRequest: () => never<PullRequest>(),
+    stopOpening: () => never<PullRequest>(),
+    approvePullRequest: () => never<PullRequest>(),
     refreshPlans: () => never<PlanReading[]>(),
     plans: () => never<Plan[]>(),
     planItem: () => never<Plan>(),
@@ -120,6 +134,12 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     addTask: written(given.addTask),
     markTaskDone: written(given.markTaskDone),
     dropTask: written(given.dropTask),
+    startTask: written(given.startTask),
+    answerTask: written(given.answerTask),
+    retryTask: written(given.retryTask),
+    openPullRequest: written(given.openPullRequest),
+    stopOpening: written(given.stopOpening),
+    approvePullRequest: written(given.approvePullRequest),
     refreshPlans: written(given.refreshPlans),
     addTaskFromPlanItem: written(given.addTaskFromPlanItem),
     captureSessions: written(given.captureSessions),
@@ -145,6 +165,10 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
     onMeasure: (listener) => {
       measuring.add(listener);
       return () => measuring.delete(listener);
+    },
+    onOpen: (listener) => {
+      opening.add(listener);
+      return () => opening.delete(listener);
     },
     onChange: (listener) => {
       const own = () => {
@@ -179,7 +203,15 @@ export function standIn(parts: Partial<Omit<Core, Following>> = {}): StandIn {
       change();
     }
   };
-  return { core, change, step, setupStep, measureStep, listeners: () => listening.size };
+  const openStep = (told: OpenStep) => {
+    for (const listener of opening) {
+      listener(told);
+    }
+    if (told.kind === "begun" || told.kind === "started" || told.kind === "ended") {
+      change();
+    }
+  };
+  return { core, change, step, setupStep, measureStep, openStep, listeners: () => listening.size };
 }
 
 /**

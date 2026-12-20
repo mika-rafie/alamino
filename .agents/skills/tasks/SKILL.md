@@ -83,7 +83,7 @@ A task is started when it has a card, which goes down the roles of a pack.
   `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) is set by `cardReader.facts` from what the runner of cards recorded (`runFacts`, from `stepOf`).
   Regression: `TestTheTurnsThatRunWaitAndFailShowInTheStatus`, `TestAFailedPreparationShowsInTheStatusWithItsRetry`.
   `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) is `status.CardEndFacts.Summary` of the records, read by `pullRequestSummary` without asking GitHub (the `card-end` skill).
-- A closed task whose pull request was merged gets `CardFacts` of its pack and its merged pull request only, from one query of every such card (`db.MergedCards`), so it says merged and no closed task costs a read of its own.
+- A closed task whose pull request was merged or closed gets `CardFacts` of its pack and its pull request only, from one query of every such card (`db.EndedCards`), so it says merged or "Pull request closed" and no closed task costs a read of its own.
   Its card ended and its worktree is gone, so nothing of its turns or its worktree is read, and the task has no `Card`.
 - A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
   `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.

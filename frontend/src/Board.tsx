@@ -154,7 +154,7 @@ function CardLines({ cards, opened, onOpen }: { cards: Task[] } & TaskOpening) {
               <span className="number">#{task.id}</span>
               <span className="card-line-status">{task.status.label}</span>
             </p>
-            <StepLine steps={task.status.steps} label={`Steps of task ${String(task.id)}`} />
+            <StepLine task={task.id} steps={task.status.steps} label={`Steps of task ${String(task.id)}`} />
           </li>
         ))}
       </ol>

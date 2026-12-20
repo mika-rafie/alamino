@@ -59,6 +59,9 @@ type Core struct {
 	// runs, and nil when it runs none. One runs at a time, in either
 	// program.
 	tooling *runningTools
+	// openings is the openings of a pull request this program runs, by the
+	// id of the card.
+	openings map[int64]*runningCheck
 	// cards is the run of the cards in this program, and nil when it runs
 	// none, and cardsHere says it holds the lock of the run, so the cards
 	// are run here.
@@ -89,6 +92,7 @@ func Open(home *paths.Paths) (*Core, error) {
 		// the environment the program was started in.
 		sessions: agentsession.Options{Homes: runenv.CaptureTranscriptHomes()},
 		checks:   map[int64]*runningCheck{},
+		openings: map[int64]*runningCheck{},
 	}, nil
 }
 
@@ -166,8 +170,8 @@ func (c *Core) watchRuns(ctx context.Context, every time.Duration, changed func(
 	}
 }
 
-// Close stops the checks, the setup of the tools, the measurement and the
-// run of the cards this program runs, waits until each has ended, its
+// Close stops the checks, the setup of the tools, the measurement, the
+// openings of a pull request and the run of the cards this program runs, waits until each has ended, its
 // working tree is gone and no process of a turn is left, and closes the
 // database.
 func (c *Core) Close() error {
