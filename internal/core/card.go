@@ -82,7 +82,8 @@ type CardTurn struct {
 	// "continue", "resume" or "retry".
 	Step string `json:"step"`
 	// Queued says the turn waits for a slot, because the cap of turns at
-	// one time is reached, and Reason says so with the cap.
+	// one time is reached, and Reason says so with the cap. A turn neither
+	// queued nor started is being given its item.
 	Queued bool      `json:"queued"`
 	Reason string    `json:"reason"`
 	Since  time.Time `json:"since"`
@@ -371,11 +372,14 @@ func (c *Core) cardView(r cardRead, step cardStep) *Card {
 	switch step.kind {
 	case atGoing:
 		if t := step.going; t != nil {
-			turn := &CardTurn{Role: t.Role, Step: t.Step, Queued: t.StartedAt.IsZero(), Since: t.QueuedAt}
-			if turn.Queued {
-				turn.Reason = t.Reason
-			} else {
+			// A turn whose agent has not started is queued once the runner
+			// said why it waits, and is being given its item until then.
+			turn := &CardTurn{Role: t.Role, Step: t.Step, Since: t.QueuedAt}
+			switch {
+			case !t.StartedAt.IsZero():
 				turn.Since = t.StartedAt
+			case t.Reason != "":
+				turn.Queued, turn.Reason = true, t.Reason
 			}
 			view.Turn = turn
 		}
