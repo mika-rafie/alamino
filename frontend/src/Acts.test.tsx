@@ -578,6 +578,23 @@ describe("The way to the pull request", () => {
     expect(screen.queryByText(reason)).toBeNull();
   });
 
+  it("leaves the form of Send back asked at the step behind once the person leaves the pull request", async () => {
+    renderApp({ showPullRequest: () => Promise.resolve(returnablePullRequest), sendBack: () => never<SentBack>() }, [
+      inReviewReturnable(enabled("send-back", "Send back"), enabled("update-from-base", "Update from base")),
+    ]);
+    const step = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    fireEvent.click(within(step).getByRole("button", { name: "Send back" }));
+    expect(await screen.findByRole("form", { name: "Send task 5 back to its pack" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "All the cards" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add the cart" }));
+    expect(await screen.findByRole("article")).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("form", { name: "Send task 5 back to its pack" })).toBeNull();
+  });
+
   it("draws Send back and Update from base disabled at the step with their reasons, which send nothing and lead nowhere", async () => {
     const held = "A role of this card has it now: it goes back to its pack only once that role is through.";
     const showPullRequest = vi.fn(() => never<PullRequest>());

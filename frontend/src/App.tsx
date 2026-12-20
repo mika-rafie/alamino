@@ -111,7 +111,7 @@ export function App() {
         setAsked(null);
         opener.current = null;
         setPullTask(task);
-        setPullAsked((before) => (act === "send-back" ? { task, count: (before?.count ?? 0) + 1 } : null));
+        setPullAsked(act === "send-back" ? { task } : null);
         setPullRefused(null);
         setScreen("pulls");
         // The update runs from here, and its screen follows it from the steps it tells.
@@ -185,7 +185,12 @@ export function App() {
               onProject={setProject}
               onAddProject={toProjects}
               task={pullTask}
-              onTask={setPullTask}
+              onTask={(task) => {
+                // What the line of a card asked of its pull request is done once the person leaves it.
+                setPullTask(task);
+                setPullAsked(null);
+                setPullRefused(null);
+              }}
               openings={openings}
               asked={pullAsked}
               onTaken={() => {

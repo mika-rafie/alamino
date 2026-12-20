@@ -24,10 +24,9 @@ import { written } from "./written";
 const readProjects = (core: Core): Promise<Project[]> => core.projects();
 const readBoard = (core: Core): Promise<Board> => core.board();
 
-/** The form of a send back asked for by the control of the line of a card, counted so each press brings the person to it. */
+/** The form of a send back asked for by the control of the line of a card, until it is closed or the person leaves its pull request. */
 export interface PullAsked {
   task: number;
-  count: number;
 }
 
 interface PullRequestsProps {
