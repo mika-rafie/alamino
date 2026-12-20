@@ -1,5 +1,5 @@
-// Package atomicfile moves and removes files that another handle may hold
-// open for a moment, which Windows refuses while it does.
+// Package atomicfile moves and removes files, and folders, that another
+// handle may hold open for a moment, which Windows refuses while it does.
 package atomicfile
 
 import (
@@ -39,6 +39,13 @@ func Rename(from, to string) error {
 // a few seconds while another handle holds it.
 func Remove(path string) error {
 	return patiently(func() error { return os.Remove(path) })
+}
+
+// RemoveAll removes a folder with everything in it, as os.RemoveAll does,
+// and on Windows tries again for a few seconds while another handle holds
+// a file in it, as a process killed in it can for a moment.
+func RemoveAll(path string) error {
+	return patiently(func() error { return os.RemoveAll(path) })
 }
 
 // patiently runs do until it succeeds, fails for a reason other than a file

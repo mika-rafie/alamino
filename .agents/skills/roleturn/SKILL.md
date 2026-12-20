@@ -69,14 +69,16 @@ The run of the cards in `internal/core` calls it, one runner per program, with t
   Regression: `TestTwoTurnsInOneWorktreeAreRefused`.
 - When the agent returns, `procreap.SweepRunWorktree` stops every process that still stands in the worktree, which reaches one that left the agent's process group.
   On Windows the agent's job object already took the whole tree.
+  Each process it stopped, and a sweep that failed, is said in the live log of the turn, never in the default logger.
   The slot is given back only after the sweep, and nothing else of the program may run in the worktree until `Run` returns.
   Regression: `TestStoppingATurnLeavesNoProcess`, `TestATurnThatEndsLeavesNoProcess`, which fail without the sweep.
+  `TestAProcessATurnLeftIsSaidInTheLogOfTheTurnAndNowhereElse` keeps the default logger empty.
 
 ## The live log
 
 - One file per turn ID, under `logs/turns/`, readable by its owner only (`logstore`, 8 MiB and one older file).
   A second call of the same ID writes on after the first.
-- It holds what the adapter passes to `OnChunk`, which is the agent's prose, between lines of the runner's own that start with `[alamino]`: what the call runs, the start and exit of the agent's process, and how the call ended.
+- It holds what the adapter passes to `OnChunk`, which is the agent's prose, between lines of the runner's own that start with `[alamino]`: what the call runs, the start and exit of the agent's process, the processes the sweep stopped, and how the call ended.
 - The activity of the agent is not written, and sets `Turn.LastActivity`, which tells an agent at work from one that hangs.
 
 ## Tests

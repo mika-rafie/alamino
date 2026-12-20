@@ -176,8 +176,9 @@ const StartWithoutRecipe = "A project without a confirmed recipe cannot be measu
 // A task starts once, with a pack this program carries, in a project whose
 // structure was read, whose default branch is known and whose recipe a
 // person confirmed, since the worktree of its card is made ready with the
-// recipe's commands. A started task is closed only when nothing of its card
-// holds it open (closingHeld).
+// recipe's commands. A started task is dropped only when nothing of its card
+// holds it open, and is done only by the merge of its pull request
+// (closingHeld).
 func openControls(f Facts) []Control {
 	list := controls("")
 	disable := func(action Action, reason string) {
@@ -198,9 +199,10 @@ func openControls(f Facts) []Control {
 		case card.Run.Running != NotRunning:
 			disable(Retry, "A turn of this task is running.")
 		}
-		if why := card.closingHeld(); why != "" {
-			disable(MarkDone, why)
-			disable(Drop, why)
+		for _, action := range []Action{MarkDone, Drop} {
+			if why := card.closingHeld(action); why != "" {
+				disable(action, why)
+			}
 		}
 		return list
 	}

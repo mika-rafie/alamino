@@ -205,6 +205,7 @@ const thePullRequest: PullRequest = {
   github: null,
   status: { state: "open", label: "In review", awaitsApproval: true, opening: false, controls: [] },
   unfinished: "",
+  waits: "",
 };
 
 function renderPanel(core: Core, task: Task) {

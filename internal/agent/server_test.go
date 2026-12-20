@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -167,9 +168,8 @@ func TestManagedServerOutputIsSeparatedFromLifecycleFailureSummary(t *testing.T)
 	SetManagedServerOutput(&managedOutput)
 	t.Cleanup(func() { SetManagedServerOutput(nil) })
 	var lifecycle bytes.Buffer
-	previousLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&lifecycle, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	SetLogger(slog.New(slog.NewTextHandler(&lifecycle, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { SetLogger(nil) })
 
 	_, err = startServerWithPort(
 		context.Background(),
@@ -206,8 +206,8 @@ func TestManagedServerOutputIsSeparatedFromLifecycleFailureSummary(t *testing.T)
 func TestSetManagedServerOutput_NilResetsToDefault(t *testing.T) {
 	SetManagedServerOutput(&bytes.Buffer{})
 	SetManagedServerOutput(nil)
-	if currentManagedServerOutput() != os.Stderr {
-		t.Fatal("nil should reset to os.Stderr")
+	if currentManagedServerOutput() != io.Discard {
+		t.Fatal("nil should reset to io.Discard: what a server prints never reaches a terminal unasked")
 	}
 }
 

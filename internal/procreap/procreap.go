@@ -46,7 +46,6 @@
 package procreap
 
 import (
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -215,25 +214,6 @@ func Sweep(opts Options) ([]Victim, error) {
 	return victims, nil
 }
 
-// SweepAndLog runs Sweep and reports the outcome through log/slog. A sweep is
-// best effort, and a failure to read the process table must never fail a run
-// or block startup, so the error is logged and not returned.
-func SweepAndLog(opts Options, reason string) {
-	victims, err := Sweep(opts)
-	if err != nil {
-		slog.Warn("orphan process sweep failed", "reason", reason, "error", err)
-		return
-	}
-	for _, v := range victims {
-		slog.Info("reaped orphaned run process",
-			"reason", reason,
-			"pid", v.PID,
-			"worktree", v.Worktree,
-			"command", v.Command,
-			"sigkill", v.Killed)
-	}
-}
-
 // SweepRunWorktree terminates whatever is still standing in one run's worktree,
 // which every caller that is about to REMOVE that directory must do first.
 //
@@ -245,8 +225,12 @@ func SweepAndLog(opts Options, reason string) {
 //
 // The sweep is scoped to dir, so no age floor and no run-active check apply: the
 // caller owns this run and is about to delete its worktree.
-func SweepRunWorktree(worktreesRoot, repoID, runID, dir string, reason string) {
-	SweepRunWorktrees(worktreesRoot, []Worktree{{Dir: dir, RepoID: repoID, RunID: runID}}, reason)
+//
+// It returns the processes it signalled, and logs nothing: the caller says
+// what came of it where it keeps what a run did, since a command line is
+// text from outside the program.
+func SweepRunWorktree(worktreesRoot, repoID, runID, dir string) ([]Victim, error) {
+	return SweepRunWorktrees(worktreesRoot, []Worktree{{Dir: dir, RepoID: repoID, RunID: runID}})
 }
 
 // SweepRunWorktrees is SweepRunWorktree for a caller that is about to remove
@@ -261,7 +245,7 @@ func SweepRunWorktree(worktreesRoot, repoID, runID, dir string, reason string) {
 // scope set would turn the sweep into an unscoped one over the whole
 // worktreesRoot tree, with neither the age floor nor the run-active check an
 // unscoped caller must supply.
-func SweepRunWorktrees(worktreesRoot string, wts []Worktree, reason string) {
+func SweepRunWorktrees(worktreesRoot string, wts []Worktree) ([]Victim, error) {
 	scopes := make([]string, 0, len(wts))
 	for _, wt := range wts {
 		if strings.TrimSpace(wt.Dir) == "" {
@@ -270,13 +254,13 @@ func SweepRunWorktrees(worktreesRoot string, wts []Worktree, reason string) {
 		scopes = append(scopes, wt.Dir)
 	}
 	if len(scopes) == 0 {
-		return
+		return nil, nil
 	}
-	SweepAndLog(Options{
+	return Sweep(Options{
 		WorktreesRoot: worktreesRoot,
 		Worktrees:     wts,
 		Scopes:        scopes,
-	}, reason)
+	})
 }
 
 // protectedPIDs is this process plus its ancestor chain. Signalling any of

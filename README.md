@@ -15,7 +15,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
-| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, and the pull request of a card is opened, shown and approved from the command and from the Pull requests screen of the app |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open, and the pull request of a card is opened, shown and approved from the command and from the Pull requests screen of the app, and a card ends by a merge, a drop or a pull request closed on GitHub |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
@@ -50,6 +50,7 @@ What works today:
 - `alamino task start` starts a card of a task, and its roles run down their pack, one turn after the other, while the app is open or while `alamino card run` runs.
   `alamino task show` says where the card stands, `alamino card turns` lists each turn of its roles, and `alamino card answer` and `alamino card retry` answer a role that asked a question and run again what failed.
 - `alamino pr open` opens the pull request of a card that went down its whole pack, `alamino pr show` shows it as GitHub has it, and `alamino pr approve` merges it.
+- `alamino task drop` ends the card of a started task, a pull request closed on GitHub ends its card too, and `alamino card sweep` removes what an end that was cut short left.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -430,12 +431,12 @@ shop  acme/shop
 | `alamino task add <title>` | Adds a task to the project whose checkout you are in, or to the one named with `--project`. `--body "..."` takes the rest of what there is to say, and `--body -` reads it from standard input. `--plan-item <number>` makes the task from an item of a plan instead. |
 | `alamino task list` | Lists the open tasks of every project, the oldest first. `--project` keeps one project, and `--all` adds the tasks that are done or dropped. |
 | `alamino task show <number>` | Shows a task: its text, its status, the item of a plan it was made from, and for each thing you could do with it either the command to type or the reason it is not possible. |
-| `alamino task done <number>` | Closes a task as done. It moves to the Done lane of the board. |
-| `alamino task drop <number>` | Closes a task that will not be done. It leaves the board, and `alamino task list --all` still lists it. |
+| `alamino task done <number>` | Closes a task as done. It moves to the Done lane of the board. A started task is done when its pull request is merged instead. |
+| `alamino task drop <number>` | Closes a task that will not be done. It leaves the board, and `alamino task list --all` still lists it. The card of a started task ends with it. |
 | `alamino status` | Prints the board. `--project` keeps one project. The Done lane lists the last twenty tasks and counts the older ones. |
 
 A closed task stays closed.
-A task whose pull request is open is not closed: approve the pull request, or close it on GitHub and run `alamino pr show`, first.
+A task whose pull request is open is not closed: approve the pull request, or close it on GitHub, which drops the task once alamino sees it closed.
 `add`, `list`, `show` and `status` print JSON with `--json`, which is the form for a program or an agent to read.
 
 The status of a task is never stored.
@@ -447,7 +448,7 @@ A task that has a card is shown with its line of steps: one step per role of its
 `alamino task show` and the task panel of the app show the steps of the task's card.
 Once its pull request is open, the card is in review: it waits for your approval, and is listed with what waits on you, unless something alamino recorded holds Approve back, such as its own test run that did not pass, which the approval step then says.
 What only GitHub knows, such as the checks, is read by `alamino pr show` and `alamino pr approve`, and not on every look at the board.
-A task done by a merge says merged.
+A task done by a merge says merged, and a task dropped because its pull request was closed on GitHub says so.
 
 ### Run a task down its roles
 
@@ -466,6 +467,7 @@ alamino reads what the role recorded after each turn: the next role runs, or the
 A card stops when it went down the whole pack, when a role asks you a question, or when a step failed.
 
 The app runs the cards while it is open, and `alamino card run` runs them in a terminal until none has anything to run, or until Ctrl-C with `--watch`.
+While they run, alamino asks GitHub every 5 minutes how the pull requests of the cards in review stand, in the app and with `--watch`, so a pull request merged or closed there ends its card.
 One program runs them at a time: `alamino card run` is refused while the app is open, and the app takes up a card you started with the command.
 A turn runs for an hour at most, and two run at one time across the cards; `--max-wall-time` and `--max-running` change that for `alamino card run`.
 A turn that alamino stopped when it quit is resumed when the cards run again.
@@ -478,10 +480,16 @@ A role that ends its turns without handing its work on, finishing it or asking a
 | `alamino card turns <number>` | Lists each turn of the roles of a started task: its role, why it ran, how it ended, how long it ran and the tokens its agent reported, then the sums of each role. |
 | `alamino card answer <number> <answer>` | Answers the question a role asked. The role is resumed with it, or starts again with the question and the answer on an agent that cannot resume. |
 | `alamino card retry <number>` | Runs again the preparation of the worktree or the turn that failed. |
+| `alamino card sweep` | Removes what the cards that ended left, when their end was cut short, and lists what stands under `cards/` with no card recorded for it, which it leaves. `--json` prints it as JSON. |
 
 `alamino task show` prints where the card stands: its worktree, what runs, the steps of its line with why a turn is queued or failed, and the question waited on.
 The control that moves a card, Answer or Retry, is on the step it is at.
-A started task cannot be closed yet, since its worktree and its turns would be left with no owner.
+A card ends when its pull request is merged, when its task is dropped, or when its pull request is closed on GitHub without a merge, which drops its task.
+Its worktree, with the files the recipe copied into it, and its branch in alamino's clone are removed then, the processes still running in the worktree are stopped, and its last commit is kept under the tag `archive/<branch>`.
+A started task is done only by the merge of its pull request, and is not dropped while a turn of its roles runs or waits for a slot, or while its pull request is being opened or is open.
+A turn that alamino left running when it was killed does not hold the drop back: the drop stops what is left of it.
+The program that runs the cards removes what an end cut short left when it starts and every 10 minutes, and `alamino card sweep` does it at once.
+It touches only the worktrees and branches alamino recorded for cards, and a folder under `cards/` that no card is recorded for is listed and left.
 `task start`, `card turns`, `card answer` and `card retry` print JSON with `--json`.
 
 In the window, Start on a task of the backlog opens a form in the panel of the task with the notice `alamino task start` prints and the packs, `two-pack` chosen.
@@ -721,7 +729,8 @@ Approve merges the head commit alamino showed and tested, as one squashed commit
 It is disabled while a role of the card has it again, while the head is not that commit, while the pull request conflicts with its base, when alamino's own run of the recipe did not pass, and while a check on GitHub failed or has not finished.
 A pull request with no check is not held back by checks.
 Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
-A merge made on GitHub is found the same way by the next `alamino pr show`.
+A merge made on GitHub is found the same way by the next `alamino pr show`, or by the program that runs the cards, which asks every 5 minutes.
+A pull request closed on GitHub without a merge ends the card the same way and drops its task, and one reopened, or reopened and merged, after that is not taken up again.
 Once the merge is done, `alamino pr approve` exits 0 even when what follows it failed: it says what was left, and the next `alamino pr show` finishes it.
 
 | Command | What it does |
@@ -844,6 +853,7 @@ What is true today:
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
 - **alamino acts on GitHub with your login.**
   `alamino pr open`, `alamino pr show` and `alamino pr approve`, and Open, the Pull requests screen and Approve in the app, run the `gh` command you are signed in with, from the data folder, on the project's own repository only, to open, read and merge the pull request of a card.
+  While the cards run, in the app or with `alamino card run --watch`, alamino also reads the pull request of each card in review that way every 5 minutes, and changes nothing on GitHub.
   The text of a pull request is written from what alamino recorded of the card, and never holds a file the recipe copies: a branch with a commit that adds one is not pushed.
   A merge can start a deploy, so `alamino pr approve` merges only with `--yes`, and the app only after a confirmation that names the branch and the subject, only the head commit it showed and tested, and only while the status of the pull request allows it.
   An error from `gh` or `git` is shown with your home folder and any password in an address taken out.
@@ -856,6 +866,10 @@ What is true today:
   When a card's worktree is made ready, the files the confirmed recipe names, such as an `.env`, are copied into it, readable by your user only, and its install commands run there with a shell, as a check runs them.
   The clone is told to ignore those paths, and their contents never enter the database or the window, but the agent working there can read them.
   What the install commands print goes to `logs/card-<number>-setup.log`, readable by your user only.
+- **The worktree of a card that ended and its copied files are removed with it.**
+  A merge, a drop, or a pull request closed on GitHub ends a card, and its worktree under `cards/` goes then, with the files the recipe copied into it, and the processes still running in it are stopped.
+  When that is cut short, the program that runs the cards finishes it when it starts and every 10 minutes, and `alamino card sweep` does it at once.
+  Only the worktrees and branches alamino recorded for cards are removed, and only the processes running in those worktrees are stopped: a folder under `cards/` that no card is recorded for is listed and left.
 - **A role hands its work on through alamino.**
   Each card is a branch of the app's clone with one working tree under `cards/` in the data folder, and its roles take turns there.
   The commands a role runs to take, finish and hand on work (`ready_for_next.sh` and the others) are scripts under `helpers/` in the data folder, readable by your user only, that run `alamino handoff`.
@@ -867,11 +881,6 @@ What is true today:
   A question a role asks you and your answer are kept, since the role is given them.
 - **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
   Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
-
-What the role pipeline adds when the rest of it lands, in phase 3:
-
-- **The worktree of a dropped card and its copied files are removed with it.**
-  Today a started task cannot be closed, so its worktree, with the copies, stays under `cards/` until its pull request is merged, which removes it.
 
 ## Development
 

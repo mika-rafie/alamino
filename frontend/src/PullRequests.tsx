@@ -305,9 +305,14 @@ function PullRequestView({ task, run, openings, onBack }: PullRequestViewProps) 
           />
         )}
         <Head pr={pr} titleId={titleId} readAt={readAt} reading={reading} again={again} />
+        {pr.waits !== "" && (
+          <div className="notice" role="status">
+            <p>{pr.waits}</p>
+          </div>
+        )}
         {pr.unfinished !== "" && (
           <div className="notice notice-error" role="status">
-            <p>{pr.unfinished} Reading it again finishes it.</p>
+            <p>{pr.unfinished}</p>
             <button type="button" className="button" onClick={again}>
               Read it again
             </button>

@@ -46,6 +46,13 @@ type Core struct {
 	// card has a step running. It is nil for the programs: a test sets it
 	// to end a step at a moment of its choosing.
 	scanned func(started bool, busy func(cardID int64) bool)
+	// reading is called by the run of the cards with each card it read from
+	// the list of the cards, before it reads that card. Only tests set it.
+	reading func(card db.Card)
+	// releasing is called when the lock of the run of the cards that
+	// endLeftGoing took is let go, and what it returns is joined to the
+	// answer. Only tests set it, to make letting go fail.
+	releasing func() error
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex

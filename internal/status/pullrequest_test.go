@@ -101,9 +101,9 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 	}
 }
 
-// owned is why a task with a card cannot be closed when nothing else holds
-// it.
-const owned = "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
+// byMerge is why Done is disabled for a started task when nothing else
+// holds it.
+const byMerge = "A started task is done when its pull request is merged: approve it, or drop the task."
 
 // Only the program that opens a pull request stops the opening, and only
 // while it runs.
@@ -130,28 +130,56 @@ func TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt(t *testing.
 }
 
 func TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed(t *testing.T) {
+	const (
+		open   = "Pull request #7 of this card is open: approve it, or close it on GitHub, and the card ends once the app sees it closed."
+		merged = "Pull request #7 of this card was merged, so the task is done: show the pull request to finish what follows the merge."
+	)
 	for _, p := range packs(t) {
 		for _, c := range []struct {
-			state  PullRequestState
-			reason string
+			state      PullRequestState
+			done, drop string
 		}{
-			// Every card owns its worktree until the cleanup of a card
-			// exists, and an open pull request is said first.
-			{NoPullRequest, owned},
-			{PullRequestOpen, "Pull request #7 of this card is open: approve it, or close it on GitHub and show it, before the task is closed."},
-			{PullRequestClosed, owned},
+			// A card with no pull request, or whose pull request was closed
+			// on GitHub, is dropped, and its worktree with it.
+			{NoPullRequest, byMerge, ""},
+			{PullRequestOpen, open, open},
+			{PullRequestClosed, byMerge, ""},
+			// A merge whose cleanup was cut short is finished by the next
+			// look at the pull request, as done.
+			{PullRequestMerged, merged, merged},
 		} {
 			fully := with(card(p, len(p.Roles), ""), func(f *CardFacts) {
 				f.FullyRun = true
 				f.PullRequest = PullRequestFacts{State: c.state, Number: 7}
 			})
 			s := Of(Facts{Card: &fully})
-			for _, action := range []Action{MarkDone, Drop} {
+			for action, want := range map[Action]string{MarkDone: c.done, Drop: c.drop} {
 				got, _ := s.Control(action)
-				if got.Enabled || got.Reason != c.reason {
-					t.Errorf("%s, pull request %q: %s is %+v, want the reason %q", p.Name, c.state, action, got, c.reason)
+				if got.Enabled != (want == "") || got.Reason != want {
+					t.Errorf("%s, pull request %q: %s is %+v, want the reason %q", p.Name, c.state, action, got, want)
 				}
 			}
+		}
+	}
+}
+
+// A closed task says what became of its pull request: merged when it was
+// done by the merge, and closed when it was dropped as its pull request was
+// closed on GitHub. A task dropped with no pull request says dropped.
+func TestAClosedTaskSaysWhatBecameOfItsPullRequest(t *testing.T) {
+	for _, c := range []struct {
+		closing Closing
+		pr      PullRequestState
+		state   State
+		label   string
+	}{
+		{ClosedDone, PullRequestMerged, Merged, "Merged"},
+		{ClosedDropped, PullRequestClosed, NotMerged, "Pull request closed"},
+		{ClosedDropped, NoPullRequest, Dropped, "Dropped"},
+	} {
+		s := Of(Facts{Closed: c.closing, Card: &CardFacts{Pack: "two-pack", PullRequest: PullRequestFacts{State: c.pr, Number: 3}}})
+		if s.State != c.state || s.Label != c.label || len(s.Steps) != 0 || len(s.Enabled()) != 0 {
+			t.Errorf("%s with a pull request %q: %+v, want %s labelled %q with no line and nothing enabled", c.closing, c.pr, s, c.state, c.label)
 		}
 	}
 }

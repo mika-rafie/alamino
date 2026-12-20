@@ -50,6 +50,11 @@ It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it
 - A turn left going on by a program that stopped ends as stopped when the cards run again, and is resumed on the same item, which is done once.
   `Core.Close` stops the run and waits for it, and the runner sweeps the worktree, so no process is left.
   Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`.
+- A card whose task is closed runs nothing: the database records no turn and no preparation for it, and a turn or a preparation that finds it closed ends without one.
+  A card that ends between the read of the list of the cards and the read of the card, whose branch can then be gone, is passed over with no problem told (`tellUnlessEnded`).
+  Regression: `TestACardThatEndsWhileTheRunReadsItIsPassedOverQuietly`, which ends the card from the `reading` hook.
+  Before the first turn, and at `CardOptions.SweepEvery`, the run sweeps the cards that ended, and at `CardOptions.ReviewEvery` it asks GitHub how the pull requests of the cards in review stand; `StartCards` sets both, and `alamino card run` sets them with `--watch` only (the `card-end` skill).
+  A turn waiting for a slot reads as queued only while a program runs the cards: one left by a program that stopped runs nowhere, as a turn left going on does.
 - An answer resumes the session of an agent that resumes, and is a new run with the question and the answer for one that cannot.
   Regression: `TestAnAnswerResumesTheSessionOfAnAgentThatResumes`.
 - A turn beyond the cap waits, recorded as queued with the runner's reason, a sentence the status shows as the note of the card's step.

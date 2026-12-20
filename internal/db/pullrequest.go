@@ -130,35 +130,53 @@ func (d *DB) changePullRequest(ctx context.Context, cardID int64, statement stri
 	return nil
 }
 
-// MergedCard is a card of a closed task whose pull request was merged.
-type MergedCard struct {
+// EndedCard is a card of a closed task whose pull request was merged, or
+// closed on GitHub without a merge.
+type EndedCard struct {
 	TaskID int64
 	Pack   string
 	Number int
+	// Merged says the pull request was merged, and Closed that it was closed
+	// without a merge.
+	Merged bool
+	Closed bool
 }
 
-// MergedCards returns the cards of the closed tasks of one project, or of
-// every project for 0, whose pull request was merged, by the number of the
-// task. It is one query, whatever the number of closed tasks.
-func (d *DB) MergedCards(ctx context.Context, projectID int64) (map[int64]MergedCard, error) {
+// EndedCards returns the cards of the closed tasks of one project, or of
+// every project for 0, whose pull request was merged or closed, by the
+// number of the task. It is one query, whatever the number of closed tasks.
+func (d *DB) EndedCards(ctx context.Context, projectID int64) (map[int64]EndedCard, error) {
 	rows, err := d.sql.QueryContext(ctx,
-		`SELECT card.task_id, card.pack, card_pull_request.number
+		`SELECT card.task_id, card.pack, card_pull_request.number,
+			card_pull_request.merged_at != '', card_pull_request.closed_at != ''
 		 FROM card_pull_request JOIN card ON card.id = card_pull_request.card_id JOIN task ON task.id = card.task_id
-		 WHERE card_pull_request.merged_at != '' AND task.closed_as != '' AND (?1 = 0 OR task.project_id = ?1)`, projectID)
+		 WHERE (card_pull_request.merged_at != '' OR card_pull_request.closed_at != '')
+		   AND task.closed_as != '' AND (?1 = 0 OR task.project_id = ?1)`, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("read the merged cards: %w", err)
+		return nil, fmt.Errorf("read the ended cards: %w", err)
 	}
 	defer rows.Close()
-	merged := map[int64]MergedCard{}
+	ended := map[int64]EndedCard{}
 	for rows.Next() {
-		var m MergedCard
-		if err := rows.Scan(&m.TaskID, &m.Pack, &m.Number); err != nil {
-			return nil, fmt.Errorf("read the merged cards: %w", err)
+		var e EndedCard
+		if err := rows.Scan(&e.TaskID, &e.Pack, &e.Number, &e.Merged, &e.Closed); err != nil {
+			return nil, fmt.Errorf("read the ended cards: %w", err)
 		}
-		merged[m.TaskID] = m
+		ended[e.TaskID] = e
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the merged cards: %w", err)
+		return nil, fmt.Errorf("read the ended cards: %w", err)
 	}
-	return merged, nil
+	return ended, nil
+}
+
+// CardsInReview returns the cards of the open tasks whose pull request was
+// opened, the oldest first: the cards whose pull request GitHub is read for
+// at an interval, and those whose merge or closing was recorded and whose
+// end was cut short.
+func (d *DB) CardsInReview(ctx context.Context) ([]Card, error) {
+	return readRows(ctx, d.sql, scanCard,
+		`SELECT `+prefixed("card", cardColumns)+` FROM card
+		 JOIN task ON task.id = card.task_id JOIN card_pull_request ON card_pull_request.card_id = card.id
+		 WHERE task.closed_as = '' ORDER BY card.id`)
 }

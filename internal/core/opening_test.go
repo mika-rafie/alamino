@@ -180,3 +180,36 @@ func TestAnOpeningTellsItsMeasurementAndItsPush(t *testing.T) {
 		t.Errorf("the opened pull request is %+v, want a number and no opening", opened)
 	}
 }
+
+// A drop while this program opens the pull request of the card would end
+// the card under the opening. The status holds Drop with the reason while
+// the opening runs, and the core refuses it for that reason, so the two
+// agree; once the opening is stopped, the task is dropped.
+func TestATaskIsNotDroppedWhileThisProgramOpensThePullRequestOfItsCard(t *testing.T) {
+	en := newEnding(t, waitedRecipe())
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, nil)
+	ended := openingHere(t, en, task.ID)
+
+	const reason = "The pull request of this card is being opened"
+	got, err := en.c.Task(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if control, _ := got.Status.Control(status.Drop); control.Enabled || !strings.HasPrefix(control.Reason, reason) {
+		t.Errorf("Drop while the pull request is opened is %+v, want it disabled because %q", control, reason)
+	}
+	_, err = en.c.DropTask(ctx, task.ID)
+	refusedFor(t, err, status.Drop, reason)
+
+	if _, err := en.c.StopOpening(ctx, task.ID); err != nil {
+		t.Fatalf("StopOpening: %v", err)
+	}
+	<-ended
+	if _, err := en.c.DropTask(ctx, task.ID); err != nil {
+		t.Fatalf("DropTask once the opening was stopped: %v", err)
+	}
+	if _, err := os.Stat(en.c.home.CardDir(itoa(card.ID))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the worktree of the dropped card is still there: %v", err)
+	}
+}

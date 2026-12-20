@@ -49,8 +49,22 @@ type CardOptions struct {
 	// meanwhile is taken up.
 	UntilIdle bool
 	// Problem is told of what went wrong with a card that the records of
-	// the card do not hold, once each time it changes. It may be nil.
+	// the card do not hold, once each time it changes, and with the card 0
+	// of what went wrong with the read of GitHub or the sweep as a whole.
+	// It may be nil.
 	Problem func(cardID int64, err error)
+	// ReviewEvery is how often GitHub is asked how the pull request of each
+	// open card in review stands, from when the run starts, so a card whose
+	// pull request was merged or closed there ends (reviewPullRequests).
+	// Not asked when not above zero. StartCards makes it DefaultReviewEvery.
+	ReviewEvery time.Duration
+	// SweepEvery is how often the cards that ended are swept, past the
+	// sweep the run does when it starts (SweepCards). Not at an interval
+	// when not above zero. StartCards makes it DefaultSweepEvery.
+	SweepEvery time.Duration
+	// Swept is told of a sweep that removed something, or that left what
+	// it was not left before. It may be nil.
+	Swept func(Swept)
 }
 
 // cardCheck is how often the program that runs the cards reads them again.
@@ -69,9 +83,13 @@ type cardRunner struct {
 
 	mu   sync.Mutex
 	busy map[int64]bool
-	// problems is the last problem told of each card, so each is told once.
+	// problems is the last problem told of each card, so each is told once,
+	// and reviewed the last told of the look at its pull request.
 	problems map[int64]string
-	wake     chan struct{}
+	reviewed map[int64]string
+	// left is what the last sweep left, so it is told once.
+	left string
+	wake chan struct{}
 }
 
 // RunCards runs the cards of the home: it makes the worktree of each ready
@@ -84,6 +102,10 @@ type cardRunner struct {
 // waits for its turn, and the command is refused with ErrCardsRunElsewhere.
 // A turn that a program left going on when it stopped is resumed, and its
 // item is done once.
+//
+// Before the first turn the cards that ended are swept, and then at
+// SweepEvery, and GitHub is asked how the pull requests of the cards in
+// review stand at ReviewEvery.
 func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 	if !filepath.IsAbs(opts.Program) {
 		return fmt.Errorf("the alamino program the helper commands call is given whole, and %q is not", opts.Program)
@@ -133,6 +155,8 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 	if err != nil {
 		return err
 	}
+	r.sweep(ctx, c)
+	defer r.keep(ctx, c)()
 	return r.loop(ctx, c)
 }
 
@@ -141,6 +165,12 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 // problem that ends the run is told to failed, which may be nil.
 func (c *Core) StartCards(opts CardOptions, failed func(error)) {
 	opts.Wait, opts.UntilIdle = true, false
+	if opts.ReviewEvery <= 0 {
+		opts.ReviewEvery = DefaultReviewEvery
+	}
+	if opts.SweepEvery <= 0 {
+		opts.SweepEvery = DefaultSweepEvery
+	}
 	go func() {
 		if err := c.RunCards(context.Background(), opts); err != nil && failed != nil {
 			failed(err)
@@ -224,7 +254,7 @@ func (c *Core) newCardRunner(opts CardOptions) (*cardRunner, error) {
 	}
 	return &cardRunner{
 		opts: opts, runner: runner, engine: e, pathDirs: []string{helpers, tools},
-		busy: map[int64]bool{}, problems: map[int64]string{}, wake: make(chan struct{}, 1),
+		busy: map[int64]bool{}, problems: map[int64]string{}, reviewed: map[int64]string{}, wake: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -255,9 +285,12 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 			if r.isBusy(card.ID) {
 				continue
 			}
+			if c.reading != nil {
+				c.reading(card)
+			}
 			read, step, err := c.nextStep(ctx, r.engine, card)
 			if err != nil {
-				r.tell(ctx, card.ID, err)
+				r.tellUnlessEnded(ctx, c, card, err)
 				continue
 			}
 			// A turn the status says failed waits for Retry.
@@ -276,7 +309,7 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 				} else {
 					err = c.runTurn(ctx, r, read, step)
 				}
-				r.tell(ctx, card.ID, err)
+				r.tellUnlessEnded(ctx, c, card, err)
 			}()
 		}
 		if c.scanned != nil {
@@ -351,6 +384,25 @@ func (r *cardRunner) setBusy(cardID int64, busy bool) {
 // What goes wrong once the run is stopped is the stop: a git command it
 // ended fails with words of its own, and nothing of it is told.
 func (r *cardRunner) tell(ctx context.Context, cardID int64, err error) {
+	r.tellOnce(ctx, r.problems, cardID, err)
+}
+
+// tellUnlessEnded is tell for what went wrong with a card the run read
+// from the list of the cards, unless its task was closed meanwhile: a card
+// ends by a drop, or by a look at GitHub in this program or the other, and
+// its branch can be gone before the run reads it. A card that ended is
+// passed over quietly, and leaves the list at the next read.
+func (r *cardRunner) tellUnlessEnded(ctx context.Context, c *Core, card db.Card, err error) {
+	if err != nil {
+		if task, taskErr := c.db.Task(ctx, card.TaskID); taskErr == nil && task.ClosedAs != "" {
+			err = nil
+		}
+	}
+	r.tell(ctx, card.ID, err)
+}
+
+// tellOnce is tell, with the last problem of each card kept in told.
+func (r *cardRunner) tellOnce(ctx context.Context, told map[int64]string, cardID int64, err error) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -359,10 +411,73 @@ func (r *cardRunner) tell(ctx context.Context, cardID int64, err error) {
 		text = err.Error()
 	}
 	r.mu.Lock()
-	changed := r.problems[cardID] != text
-	r.problems[cardID] = text
+	changed := told[cardID] != text
+	told[cardID] = text
 	r.mu.Unlock()
 	if changed && err != nil && r.opts.Problem != nil {
 		r.opts.Problem(cardID, err)
+	}
+}
+
+// keep asks GitHub how the pull requests of the cards in review stand at
+// once and then at ReviewEvery, and sweeps the cards at SweepEvery, until
+// ctx ends or the function it returns is called, which returns once
+// neither goes on.
+func (r *cardRunner) keep(ctx context.Context, c *Core) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var going sync.WaitGroup
+	every := func(interval time.Duration, now bool, do func()) {
+		if interval <= 0 {
+			return
+		}
+		going.Add(1)
+		go func() {
+			defer going.Done()
+			if now {
+				do()
+			}
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					do()
+				}
+			}
+		}()
+	}
+	every(r.opts.ReviewEvery, true, func() {
+		err := c.reviewPullRequests(ctx, func(cardID int64, err error) {
+			r.tellOnce(ctx, r.reviewed, cardID, err)
+		})
+		if err != nil {
+			err = fmt.Errorf("the pull requests of the cards in review could not be read: %w", err)
+		}
+		r.tellOnce(ctx, r.reviewed, 0, err)
+	})
+	every(r.opts.SweepEvery, false, func() { r.sweep(ctx, c) })
+	return func() {
+		cancel()
+		going.Wait()
+	}
+}
+
+// sweep sweeps the cards that ended, and tells Swept of what it removed,
+// and of what it left when that changed.
+func (r *cardRunner) sweep(ctx context.Context, c *Core) {
+	swept, err := c.SweepCards(ctx)
+	r.tellOnce(ctx, r.problems, 0, err)
+	if err != nil {
+		return
+	}
+	left := fmt.Sprint(swept.Left, swept.Unowned)
+	r.mu.Lock()
+	changed := r.left != left
+	r.left = left
+	r.mu.Unlock()
+	if (len(swept.Ended) > 0 || swept.Stopped > 0 || changed) && r.opts.Swept != nil {
+		r.opts.Swept(swept)
 	}
 }

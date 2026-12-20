@@ -69,6 +69,12 @@ type PullRequest struct {
 	// of its task or the look at GitHub that follows. The next
 	// ShowPullRequest finishes it.
 	Unfinished string `json:"unfinished"`
+	// Waits says why the end of a card whose pull request was merged or
+	// closed on GitHub waits, and is empty when it does not: a turn of the
+	// card runs in the program that runs the cards. Nothing failed, and
+	// the first look at the pull request once the turn ended ends the
+	// card, which the program that runs the cards does by itself.
+	Waits string `json:"waits"`
 }
 
 // OnGitHub is what GitHub said of a pull request, read at one moment. All
@@ -265,6 +271,7 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 	card, work := read.card, read.facts
 	f := status.CardEndFacts{
 		Started: true, FullyRun: work.FullyRun, HandedOff: work.Terminal != nil, Busy: busy(work), Running: read.running(),
+		Opening: c.openingHere(card.ID),
 	}
 	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
 	if err != nil {
@@ -352,42 +359,6 @@ func commandsFailed(s Sample) int {
 		}
 	}
 	return n
-}
-
-// cardRunning says a turn or the preparation of a card is recorded as going
-// on, or the card waits to run again (cardRead.running), from a fresh
-// reading of its records. A card whose branch is gone from the app's clone
-// was cleaned up already, and only what is recorded going on is looked at:
-// what the roles recorded of it cannot be read any more, and nothing runs a
-// card with no branch.
-func (c *Core) cardRunning(ctx context.Context, projectID int64, card db.Card) (bool, error) {
-	turns, err := c.db.RoleTurns(ctx, card.ID)
-	if err != nil {
-		return false, err
-	}
-	setup, err := c.cardSetup(ctx, card.ID)
-	if err != nil {
-		return false, err
-	}
-	if slices.ContainsFunc(turns, db.RoleTurn.Going) || setup != nil && setup.Going() {
-		return true, nil
-	}
-	heads, err := c.cloneOf(projectID).BranchHeads(ctx)
-	if err != nil {
-		return false, err
-	}
-	if _, kept := heads[card.Branch]; !kept {
-		return false, nil
-	}
-	engine, err := c.Handoffs()
-	if err != nil {
-		return false, err
-	}
-	read, err := c.readCard(ctx, engine.Reader(), card)
-	if err != nil {
-		return false, err
-	}
-	return read.running(), nil
 }
 
 // roleRun is what was recorded of the runs of one role of a card: the agent
@@ -487,9 +458,10 @@ func squashSubject(title string, number int) string {
 // that and from what the app recorded.
 //
 // A merge, or a closing without one, that GitHub reports is recorded, so it
-// is known after a restart and with GitHub out of reach. A merged card is
-// cleaned up (endCard) and its task closed as done, which is nothing when
-// that was done already.
+// is known after a restart and with GitHub out of reach, and the card ends
+// (finishEnd): its task is closed, as done for a merge and as dropped for a
+// closing, and the card cleaned up, which is nothing when that was done
+// already.
 func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, error) {
 	e, err := c.cardEnd(ctx, taskID)
 	if err != nil {
@@ -509,17 +481,22 @@ func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, 
 	if err := c.recordEnd(ctx, &e, read); err != nil {
 		return PullRequest{}, err
 	}
+	var waits *endWaits
+	if err := c.finishEnd(ctx, e, true); err != nil && !errors.As(err, &waits) {
+		return PullRequest{}, err
+	}
 	if e.pr.Merged() {
-		if err := c.finishMerge(ctx, e); err != nil {
-			return PullRequest{}, err
-		}
 		runs, err := host.WorkflowRuns(ctx, e.pr.MergeCommit)
 		if err != nil {
 			return PullRequest{}, err
 		}
 		gh.Runs = runsView(runs)
 	}
-	return c.pullRequestView(e, gh)
+	view, err := c.pullRequestView(e, gh)
+	if waits != nil {
+		view.Waits = waits.reason
+	}
+	return view, err
 }
 
 // ask reads the pull request of a card on GitHub, and the checks on its
@@ -538,8 +515,13 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 	}
 	f := &e.facts
 	f.Asked, f.Head = true, read.HeadCommit
-	f.Merged = f.Merged || read.State == scm.PRStateMerged
-	f.Closed = !f.Merged && (read.State == scm.PRStateClosed)
+	// The end recorded once the card ended stays: a pull request reopened,
+	// or reopened and merged, on GitHub after a closing ended its card is
+	// not taken up again (recordEnd).
+	if ended := f.TaskClosed && (f.Merged || f.Closed); !ended {
+		f.Merged = f.Merged || read.State == scm.PRStateMerged
+		f.Closed = !f.Merged && read.State == scm.PRStateClosed
+	}
 	f.Conflict, f.Behind, f.Unsettled = read.Mergeable.Conflict(), read.Mergeable.Behind(), !read.Mergeable.Resolved()
 	if read.State != scm.PRStateOpen {
 		return gh, read, nil
@@ -566,10 +548,17 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 
 // recordEnd records how GitHub says the pull request of a card ended: a
 // merge, which is kept as it was first recorded, or a closing without one,
-// which a pull request opened again on GitHub clears.
+// which a pull request opened again on GitHub clears while the task is open.
+// Once the task is closed the card has ended, and a pull request opened
+// again is no longer the app's.
 func (c *Core) recordEnd(ctx context.Context, e *cardEnd, read scm.PullRequest) error {
 	var err error
 	switch {
+	// A card ends once, so what GitHub reports after its task was closed
+	// changes nothing: a pull request reopened, or reopened and merged,
+	// after a closing ended its card is not taken up again.
+	case e.task.ClosedAs != "":
+		return nil
 	case read.State == scm.PRStateMerged && !e.pr.Merged():
 		err = c.db.MarkPullRequestMerged(ctx, e.card.ID, read.MergeCommit, c.now())
 	case read.State == scm.PRStateClosed && !e.pr.Closed() && !e.pr.Merged():
@@ -1080,47 +1069,6 @@ func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Ap
 	}
 	merged.Unfinished = unfinished
 	return merged, nil
-}
-
-// finishMerge is what follows the merge of the pull request of a card: the
-// card is cleaned up, and its task closed as done. Both can be done again.
-func (c *Core) finishMerge(ctx context.Context, e cardEnd) error {
-	if err := c.endCard(ctx, e.project.ID, *e.card); err != nil {
-		return err
-	}
-	err := c.db.CloseTask(ctx, e.task.ID, string(status.ClosedDone), c.now())
-	if errors.Is(err, db.ErrNotOpen) {
-		return nil
-	}
-	return err
-}
-
-// endCard removes what a card that ended leaves behind, whichever way it
-// ended: its worktree under the home, and its branch in the app's clone,
-// whose last commit stays readable under the tag archive/<branch>, so the
-// samples of its commits keep their commits.
-//
-// It touches only the worktree and the branch recorded with the card. It
-// can be run again, after a crash too: what is gone already is left gone. It
-// is refused while a turn or the preparation of the card runs or the card
-// waits to run again (cardRunning). Only a merge calls it for now
-// (finishMerge).
-func (c *Core) endCard(ctx context.Context, projectID int64, card db.Card) error {
-	running, err := c.cardRunning(ctx, projectID, card)
-	if err != nil {
-		return err
-	}
-	if running {
-		return fmt.Errorf("a role of card %d is running or waits to run, so its worktree and its branch are left", card.ID)
-	}
-	repo := c.cloneOf(projectID)
-	if err := repo.RemoveWorktree(ctx, c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {
-		return fmt.Errorf("remove the worktree of card %d: %w", card.ID, err)
-	}
-	if _, _, err := repo.Archive(ctx, card.Branch); err != nil {
-		return err
-	}
-	return repo.DeleteBranch(ctx, card.Branch)
 }
 
 // short is the start of a commit id, as people read one.

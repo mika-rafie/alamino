@@ -9,7 +9,7 @@ The interface is `frontend/` (React, TypeScript, Vite, pnpm).
 Every build, lint, test, package and release step is a step of the Go program in `build/`: `go run ./build` lists them, and the `Makefile` gives them short names.
 
 alamino is being rebuilt in phases, and the Status table of `README.md` says which have landed.
-Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `procreap`, `safepath` and others).
+Several packages under `internal/` are kept for a later phase and have no caller yet (`agent`, `agentcfg`, `safepath` and others).
 Do not delete one for being unused, and do not describe a feature of a phase that has not landed as if it existed.
 
 Safest local verification sequence after non-trivial changes:

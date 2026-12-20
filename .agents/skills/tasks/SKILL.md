@@ -39,9 +39,10 @@ It is open until a person closes it, as done or as dropped.
 ## Invariants
 
 - A task is started once, only when its project was surveyed, its default branch is known, its recipe is confirmed and the program carries the pack asked for (`StartFacts`).
-  A task with a card cannot be closed until the cleanup of a card exists: `closingHolds` in `internal/status/card.go` is the one ordered list of why, and a new reason is an entry of it, never a check elsewhere.
+  A task with a card is closed by the end of its card (the `card-end` skill): Drop ends it, and Done never does, since the merge of its pull request closes it as done.
+  `closingHolds` in `internal/status/card.go` is the one ordered list of why Drop waits, and a new reason is an entry of it, never a check elsewhere.
   Answer is enabled only while a role waits for an answer, and Retry only while a step failed.
-  Regression: `TestATaskStartsOnceWithWhatAStartNeeds`, `TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt`, `TestAStartedTaskCannotBeClosed`.
+  Regression: `TestATaskStartsOnceWithWhatAStartNeeds`, `TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt`, `TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge`.
 - A status is never stored.
   The table holds the facts (`closed_at`, `closed_as`), and `status.Of` works out the rest each time it is asked.
 - `status.Of` is the only place that decides a state, a lane, or whether something can be done.
@@ -82,7 +83,7 @@ A task is started when it has a card, which goes down the roles of a pack.
   `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) is set by `cardReader.facts` from what the runner of cards recorded (`runFacts`, from `stepOf`).
   Regression: `TestTheTurnsThatRunWaitAndFailShowInTheStatus`, `TestAFailedPreparationShowsInTheStatusWithItsRetry`.
   `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) is `status.CardEndFacts.Summary` of the records, read by `pullRequestSummary` without asking GitHub (the `card-end` skill).
-- A closed task whose pull request was merged gets `CardFacts` of its pack and its merged pull request only, from one query of every such card (`db.MergedCards`), so it says merged and no closed task costs a read of its own.
+- A closed task whose pull request was merged or closed gets `CardFacts` of its pack and its pull request only, from one query of every such card (`db.EndedCards`), so it says merged or "Pull request closed" and no closed task costs a read of its own.
   Its card ended and its worktree is gone, so nothing of its turns or its worktree is read, and the task has no `Card`.
 - A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
   `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.
@@ -90,9 +91,10 @@ A task is started when it has a card, which goes down the roles of a pack.
 - A survey or a recipe a project stored that cannot be read is `StartFacts.Unreadable`, with why: it disables Start for the tasks of that project alone, and every list still reads.
   Regression: `TestAStoredTextThatCannotBeReadDisablesStartForItsProjectOnly`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
-  A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
-  Done and Drop of a task with a card are disabled with the first reason of `closingHolds` in `internal/status/card.go` that holds (`CardFacts.closingHeld`): a turn running, its pull request open, then the worktree and turns every card owns, since nothing cleans up a dropped card yet.
-  `closeTask` reads the card through `allowed`, so the core refuses them too.
+  A closed task stands where its closing says and has no line, except that a task done by a merge says merged, and a task dropped because its pull request was closed on GitHub says so (`NotMerged`, "Pull request closed").
+  Drop of a task with a card is disabled with the first reason of `closingHolds` in `internal/status/card.go` that holds (`CardFacts.closingHeld`): its card unreadable, a turn running, a turn waiting for a slot, its pull request being opened by this program, its pull request open, its merge recorded and not finished.
+  Done of a task with a card is disabled with those, or else because the merge closes it (`doneByMerge`).
+  `closeTask` reads the card through `allowed`, so the core refuses them too, and drops a started task with `dropStarted`.
 - The line has one step per role of the pack, then the pull request, then the approval.
   The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
