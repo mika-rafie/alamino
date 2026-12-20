@@ -523,9 +523,12 @@ class InlineParser {
    */
   private pair(bottom: Delimiter | null): void {
     const floors = new Map<string, number>();
-    let closer = this.delimiters;
-    while (closer !== null && closer.previous !== bottom) {
-      closer = closer.previous;
+    // The first run above bottom, or none when nothing was put above it, as
+    // in the text of a link with no delimiter in it. The walk stops at
+    // bottom, so the runs below it are neither paired here nor gone over.
+    let closer: Delimiter | null = null;
+    for (let above = this.delimiters; above !== null && above !== bottom; above = above.previous) {
+      closer = above;
     }
     while (closer !== null) {
       if (!closer.canClose) {

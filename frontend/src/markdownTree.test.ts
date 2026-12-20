@@ -112,6 +112,17 @@ describe("what GitHub adds to CommonMark", () => {
   });
 });
 
+describe("emphasis around a link", () => {
+  it("is paired outside the link, and the link's own text is paired inside it", () => {
+    const [paragraph] = parseMarkdown("*a [b](c) d* [*e*](f)");
+    expect(paragraph?.kind === "paragraph" && paragraph.content.map((inline) => inline.kind)).toEqual([
+      "emphasis",
+      "text",
+      "link",
+    ]);
+  });
+});
+
 describe("raw HTML is kept as the text it is", () => {
   it("keeps a block of it as one text", () => {
     expect(parseMarkdown("<div onclick=\"x()\">\n*not emphasis*\n</div>\n\n*emphasis*")).toEqual([
@@ -170,6 +181,7 @@ describe("a hostile text", () => {
     ["links in links", "[[".repeat(megabyte / 4) + "a" + "](b)".repeat(megabyte / 8)],
     ["emphasis in links", "[*".repeat(megabyte / 4)],
     ["parentheses in an address", "[a](" + "(".repeat(megabyte / 2)],
+    ["links with no delimiter after many openers", "*a ".repeat(megabyte / 8) + "[](b)".repeat(megabyte / 8)],
     ["openers of emphasis", "*a ".repeat(megabyte / 3)],
     ["closers of emphasis", "a* ".repeat(megabyte / 3)],
     ["a long run of delimiters", "*".repeat(megabyte / 2) + "a" + "*".repeat(megabyte / 2)],
