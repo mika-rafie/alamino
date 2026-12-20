@@ -7,16 +7,24 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
 
 var (
-	root  string
-	build sync.Once
-	bin   string
-	built error
+	root string
+	// module is a folder of the module the fake is built from: the folder
+	// of the package under test, which go test starts in. environ is the
+	// environment the tests started with. The fake is built with both, so
+	// a test that changes its folder or its HOME still builds it, with the
+	// caches of the person who runs the tests.
+	module  string
+	environ []string
+	build   sync.Once
+	bin     string
+	built   error
 )
 
 // Main runs the tests of a package that installs the fake gh, and removes
@@ -36,6 +44,10 @@ func With(run func() int) int {
 	}
 	root = dir
 	defer os.RemoveAll(dir)
+	if module, err = os.Getwd(); err != nil {
+		panic(err)
+	}
+	environ = os.Environ()
 	return run()
 }
 
@@ -61,7 +73,8 @@ func Install(t testing.TB, host, repo string) *Fake {
 		}
 		bin = filepath.Join(root, "bin")
 		cmd := exec.Command("go", "build", "-o", filepath.Join(bin, name), "github.com/mika-rafie/alamino/cmd/fakeagent")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		cmd.Dir = module
+		cmd.Env = append(slices.Clone(environ), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			built = &buildError{err: err, out: string(out)}
 		}
