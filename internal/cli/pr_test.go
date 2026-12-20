@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -65,10 +66,27 @@ func cardOfShop(t *testing.T) (dir string, origin *gittest.Repo, fake *fakegh.Fa
 }
 
 // downThePack hands the card down the two-pack with the helper commands its
-// roles run, each role changing the service.
+// roles run, each role changing the service, and comes back to the folder
+// it was run in.
+//
+// It changes folder with os.Chdir and not t.Chdir, which holds the folder
+// it leaves open until the test ends, and Windows removes no folder held
+// so: the card's worktree could not be removed when its pull request is
+// merged.
 func downThePack(t *testing.T, dir string) {
 	t.Helper()
-	t.Chdir(dir)
+	back, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chdir(back); err != nil {
+			t.Fatal(err)
+		}
+	}()
 	for _, turn := range []struct{ role, to, text string }{
 		{"coder", "cleaner", "from fastapi import FastAPI\napp = FastAPI()\ntotal = 0\n"},
 		{"cleaner", "coder", "from fastapi import FastAPI\n\napp = FastAPI()\ntotal = 0\n"},
@@ -112,7 +130,6 @@ You cannot
 		"alamino: Open the pull request is not possible for task 1. The card has not gone down its whole pack: its last role has not handed off yet.\n")
 
 	downThePack(t, dir)
-	t.Chdir(t.TempDir())
 	same(t, "open", prSettled(ok(t, "pr", "open", "1")), `Running the recipe on commit COMMIT in a fresh working tree.
 What the commands and the tools print goes to LOG.
 
@@ -217,7 +234,6 @@ You cannot
 func TestThePullRequestIsPrintedAsJSONAndGitHubsTextAsText(t *testing.T) {
 	dir, _, fake := cardOfShop(t)
 	downThePack(t, dir)
-	t.Chdir(t.TempDir())
 	var opened core.PullRequest
 	if err := json.Unmarshal([]byte(ok(t, "pr", "open", "1", "--json")), &opened); err != nil {
 		t.Fatal(err)
