@@ -62,3 +62,23 @@ func TestATurnLeftGoingOnIsNotSaidToRun(t *testing.T) {
 		}
 	}
 }
+
+// The processes a sweep stopped are said, also for a card whose cleanup
+// was not finished.
+func TestASweepSaysTheProcessesItStopped(t *testing.T) {
+	for name, c := range map[string]struct {
+		swept core.Swept
+		want  string
+	}{
+		"removed": {core.Swept{Ended: []int64{4}, Stopped: 1},
+			"Removed what the cards that ended left: card 4.\nStopped 1 process left in the worktrees of cards that ended.\n"},
+		"left": {core.Swept{Stopped: 2, Left: []core.SweepLeft{{Card: 5, Task: 7, Reason: "the branch is at a commit its tag does not keep"}}},
+			"Stopped 2 processes left in the worktrees of cards that ended.\nCard 5 of task 7 ended, and what it left stays: the branch is at a commit its tag does not keep\n"},
+	} {
+		var out strings.Builder
+		if err := printSwept(&out, c.swept); err != nil {
+			t.Fatal(err)
+		}
+		same(t, name, out.String(), c.want)
+	}
+}

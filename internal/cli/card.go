@@ -266,7 +266,12 @@ func printSwept(out io.Writer, swept core.Swept) error {
 		for i, id := range swept.Ended {
 			cards[i] = fmt.Sprint(id)
 		}
-		fmt.Fprintf(out, "Removed what the cards that ended left: card %s, %s stopped.\n", strings.Join(cards, ", "), countedAs(swept.Stopped, "process", "processes"))
+		fmt.Fprintf(out, "Removed what the cards that ended left: card %s.\n", strings.Join(cards, ", "))
+	}
+	// Processes are stopped before the rest goes, so a card whose cleanup
+	// was not finished can have had some stopped too.
+	if swept.Stopped > 0 {
+		fmt.Fprintf(out, "Stopped %s left in the worktrees of cards that ended.\n", countedAs(swept.Stopped, "process", "processes"))
 	}
 	for _, left := range swept.Left {
 		fmt.Fprintf(out, "Card %d of task %d ended, and what it left stays: %s\n", left.Card, left.Task, printable(left.Reason))
