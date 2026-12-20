@@ -48,7 +48,9 @@ func (c Clone) RemoveWorktree(ctx context.Context, dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("the folder of a working tree is given whole, and %q is not", dir)
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	// A process stopped in it can hold a file of it for a moment, which
+	// Windows refuses to remove until it lets go.
+	if err := atomicfile.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remove the working tree: %w", err)
 	}
 	// The clone forgets every working tree whose folder is gone.
