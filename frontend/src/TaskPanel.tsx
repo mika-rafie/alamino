@@ -155,9 +155,11 @@ function TaskDetails({ task, titleId, error, again, onOpenItem, asked, onAsk }: 
           <StepList task={task.id} steps={task.status.steps} titleId={stepsId} onAsk={ask} />
         </section>
       )}
-      {task.status.state === "merged" && acts !== null && (
+      {(task.status.state === "merged" || task.status.state === "not-merged") && acts !== null && (
         <p className="panel-text">
-          Its pull request was merged.{" "}
+          {task.status.state === "merged"
+            ? "Its pull request was merged."
+            : "Its pull request was closed on GitHub without being merged."}{" "}
           <button
             type="button"
             className="link-button"

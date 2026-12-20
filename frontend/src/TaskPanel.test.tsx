@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { ActsProvider } from "./acts";
 import type { Core, Status, Task } from "./core";
 import { CoreProvider } from "./CoreContext";
 import { TaskPanel } from "./TaskPanel";
@@ -149,6 +150,56 @@ describe("TaskPanel", () => {
 
     expect(markTaskDone).not.toHaveBeenCalled();
     expect(dropTask).not.toHaveBeenCalled();
+  });
+
+  it("draws the Drop of a started task as its status gives it, and drops it once nothing holds it", async () => {
+    const turnRuns =
+      "A turn of this task is running, and closing the task would leave the turn with no card: wait for it to end.";
+    const byMerge = "A started task is done when its pull request is merged: approve it, or drop the task.";
+    const started = (drop: Status["controls"][number]): Status => ({
+      state: "working",
+      label: "Working",
+      lane: "two-pack/coder",
+      steps: [],
+      waits: [],
+      controls: [{ action: "done", label: "Done", enabled: false, reason: byMerge }, drop],
+    });
+    let current = task({ status: started({ action: "drop", label: "Drop", enabled: false, reason: turnRuns }) });
+    const dropTask = vi.fn(() => never<Task>());
+    const { unmount } = renderPanel(standIn({ task: () => Promise.resolve(current), dropTask }).core);
+
+    const controls = await screen.findByRole("group", { name: "What can be done with task 12" });
+    const drop = within(controls).getByRole("button", { name: "Drop" });
+    expect(document.getElementById(drop.getAttribute("aria-describedby") ?? "")?.textContent).toBe(turnRuns);
+    expect(screen.getByText(byMerge)).toBeTruthy();
+    fireEvent.click(drop);
+    expect(dropTask).not.toHaveBeenCalled();
+    unmount();
+
+    current = task({ status: started({ action: "drop", label: "Drop", enabled: true, reason: "" }) });
+    renderPanel(standIn({ task: () => Promise.resolve(current), dropTask }).core);
+    const again = await screen.findByRole("group", { name: "What can be done with task 12" });
+    fireEvent.click(within(again).getByRole("button", { name: "Drop" }));
+    expect(dropTask).toHaveBeenCalledWith(12);
+  });
+
+  it("says a task dropped by the closing of its pull request on GitHub was not merged, and leads to it", async () => {
+    const closed: Status = { ...dropped, state: "not-merged", label: "Pull request closed" };
+    const pullRequest = vi.fn();
+    const ended = task({ status: closed, closedAt: "2026-12-16T10:00:00Z" });
+    render(
+      <CoreProvider core={standIn({ task: () => Promise.resolve(ended) }).core}>
+        <ActsProvider value={{ ask: () => undefined, pullRequest }}>
+          <TaskPanel id={12} onClose={() => undefined} onOpenItem={() => undefined} />
+        </ActsProvider>
+      </CoreProvider>,
+    );
+
+    expect(await screen.findByText("Pull request closed")).toBeTruthy();
+    expect(screen.getByText(/^Its pull request was closed on GitHub without being merged\./)).toBeTruthy();
+    expect(screen.queryByText(/was merged/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "See the pull request" }));
+    expect(pullRequest).toHaveBeenCalledWith(12);
   });
 
   it("does what an enabled control says, and shows the task as it then stands", async () => {
