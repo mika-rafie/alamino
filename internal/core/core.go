@@ -96,6 +96,12 @@ func OpenWithSources(home *paths.Paths, sources qualitytools.Sources) (*Core, er
 	return c, nil
 }
 
+// UsePacks makes the core carry the packs of lib in the place of the packs
+// built into the programs. The programs never call it: it is for the tests
+// that run a card down a fixture pack of internal/pack/packtest, and for
+// cmd/fixturealamino, which those tests give the roles of such a card.
+func (c *Core) UsePacks(lib *pack.Library) { c.packs = lib }
+
 // changeCheck is how often WatchChanges looks at the database. A change made
 // by the other program shows in the window within about this long.
 const changeCheck = 500 * time.Millisecond

@@ -12,8 +12,21 @@ import (
 
 	"github.com/mika-rafie/alamino/internal/buildinfo"
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/pack"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
+
+// packsKey holds the packs a command carries in the place of the packs
+// built in, under the context WithPacks returns.
+type packsKey struct{}
+
+// WithPacks returns a context under which Run carries the packs of lib in
+// the place of the packs built into the program. The program never uses it:
+// cmd/fixturealamino does, which the tests give the roles of a card that
+// goes down a fixture pack.
+func WithPacks(ctx context.Context, lib *pack.Library) context.Context {
+	return context.WithValue(ctx, packsKey{}, lib)
+}
 
 // Run executes the command with the given arguments and returns the process
 // exit code: 0 on success, 1 when the command failed, and the code a helper
@@ -55,6 +68,9 @@ func withCore(cmd *cobra.Command, run func(ctx context.Context, c *core.Core) er
 		return err
 	}
 	defer c.Close()
+	if lib, ok := cmd.Context().Value(packsKey{}).(*pack.Library); ok {
+		c.UsePacks(lib)
+	}
 	return run(cmd.Context(), c)
 }
 
