@@ -18,6 +18,7 @@ func TestACardIsSentBackFromItsPullRequestAndThePullRequestBroughtUpToDate(t *te
 	t.Chdir(t.TempDir())
 	downThePack(t, dir)
 	ok(t, "pr", "open", "1")
+	where(t, "an open pull request", "its pull request is open: alamino pr show 1")
 
 	// The comment can hold what a terminal or a shell would obey: it is
 	// passed on as typed, and printed as text.
@@ -49,6 +50,7 @@ You cannot
 	// The card goes down its pack again, and its pull request is brought up
 	// to date.
 	downThePack(t, dir)
+	where(t, "a card that went down its pack again", "went down the whole two-pack pack again, which its pull request does not show yet: alamino pr open 1")
 	head := gittest.Run(t, dir, "rev-parse", "HEAD")
 	if shown := ok(t, "pr", "show", "1"); !strings.Contains(shown, "  Update the pull request  alamino pr open 1\n") ||
 		!regexp.MustCompile(`\n  Approve +The card's branch is at `+head[:12]+`, which the pull request does not show yet`).MatchString(shown) {
@@ -103,6 +105,15 @@ You cannot
 	fake.Change(func(f *fakegh.Forge) { f.Fail = nil })
 	if updated := prSettled(ok(t, "pr", "update", "1")); !strings.Contains(updated, "\nThe branch of task 1 has commit COMMIT of main already, from an earlier update whose pull request was not brought up to date, so nothing was merged, and pull request #1 shows the branch now.\n") {
 		t.Errorf("an update after one whose pull request was not written prints\n%s", updated)
+	}
+}
+
+// where checks what task show says of where the card of task 1 stands,
+// which alamino card run says of it too.
+func where(t *testing.T, when, want string) {
+	t.Helper()
+	if shown := squeezed(ok(t, "task", "show", "1")); !strings.Contains(shown, "\n where "+want+"\n") {
+		t.Errorf("%s: task show does not say where %q:\n%s", when, want, shown)
 	}
 }
 
