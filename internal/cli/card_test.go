@@ -174,7 +174,7 @@ func TestTheQuestionOfARoleIsPrintedAsTextAndAnswered(t *testing.T) {
 	ok(t, "task", "add", "--project", "shop", "Count")
 	ok(t, "task", "start", "1")
 	same(t, "card run", squeezed(ok(t, "card", "run")),
-		"ID PROJECT CARD TASK\n1 shop the coder role asks a question: alamino task show 1 Count\n")
+		"ID PROJECT CARD TASK\n1 shop the coder role asks a question: alamino card answer 1 \"<answer>\" Count\n")
 	shown := squeezed(ok(t, "task", "show", "1"))
 	if !strings.Contains(shown, ` question How many? \x1b[2J\x1b]0;title\a`) || !strings.Contains(shown, ` Answer alamino card answer 1 "<answer>"`) {
 		t.Errorf("task show of a card that asks:\n%s", shown)

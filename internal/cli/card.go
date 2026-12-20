@@ -67,7 +67,9 @@ func newCardRun() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return printStarted(ctx, out, c)
+				// Ctrl-C ends a watch, and what the cards came to is
+				// printed all the same.
+				return printStarted(context.WithoutCancel(ctx), out, c)
 			})
 		},
 	}
@@ -110,7 +112,7 @@ func cardState(id int64, card core.Card) string {
 	case card.FullyRun:
 		return "went down the whole " + printable(card.Pack) + " pack"
 	case card.Question != nil:
-		return fmt.Sprintf("the %s role asks a question: alamino task show %d", printable(card.Question.Role), id)
+		return fmt.Sprintf("the %s role asks a question: alamino card answer %d \"<answer>\"", printable(card.Question.Role), id)
 	case card.Failed != nil && card.Failed.Role == "":
 		return fmt.Sprintf("the preparation of the worktree failed: alamino card retry %d", id)
 	case card.Failed != nil:
@@ -135,12 +137,13 @@ func printCard(table io.Writer, id int64, card core.Card) {
 	fmt.Fprintf(table, "  card\t%s pack, on the branch %s, started %s\n", printable(card.Pack), printable(card.Branch), moment(&card.StartedAt))
 	fmt.Fprintf(table, "  worktree\t%s\n", printable(card.Worktree))
 	fmt.Fprintf(table, "  where\t%s\n", cardState(id, card))
-	switch card.Runner {
-	case core.Here:
+	switch {
+	case card.Runner == core.Here:
 		fmt.Fprintf(table, "  roles run\there\n")
-	case core.Elsewhere:
+	case card.Runner == core.Elsewhere:
 		fmt.Fprintf(table, "  roles run\tin another alamino program\n")
-	default:
+	case card.Next != nil || card.Turn != nil || card.Preparation == nil || card.Preparation.State == "going":
+		// Only a card with something to run waits for a program.
 		fmt.Fprintf(table, "  roles run\tnowhere: open the app, or run alamino card run\n")
 	}
 	if p := card.Preparation; p != nil {
