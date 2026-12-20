@@ -257,7 +257,36 @@ describe("a link", () => {
   });
 });
 
+/**
+ * The addresses OpenExternal takes or refuses, and what the window sends for
+ * each, which TestTheWindowOpensOnlyWhatOpenExternalTakes in internal/bridge
+ * runs against the Go side.
+ */
+const addresses = JSON.parse(
+  (
+    import.meta.glob<string>("../../internal/bridge/testdata/addresses.json", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    })["../../internal/bridge/testdata/addresses.json"] ?? "[]"
+  ),
+) as { address: string; bridge: boolean; window: string | null }[];
+
 describe("openable", () => {
+  it("is held to the table the Go side shares", () => {
+    expect(addresses.length).toBeGreaterThan(20);
+  });
+
+  it.each(addresses.map((row) => [JSON.stringify(row.address), row] as const))(
+    "sends for %s what the shared table says, and only what OpenExternal takes",
+    (_name, row) => {
+      expect(openable(row.address)?.href ?? null).toBe(row.window);
+      if (row.window !== null) {
+        expect(row.bridge || openable(row.window)?.href === row.window).toBe(true);
+      }
+    },
+  );
+
   it("takes what OpenExternal opens and nothing else", () => {
     expect(openable("https://example.com")?.href).toBe("https://example.com/");
     expect(openable("HTTPS://Example.COM/A")?.href).toBe("https://example.com/A");

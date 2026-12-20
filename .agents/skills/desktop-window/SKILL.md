@@ -108,7 +108,8 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   The same file reads a megabyte of each hostile shape within a bound.
 - Raw HTML is found where the specification finds it and drawn as the text it is, muted in a dashed frame, never dropped: a comment can hide words from a reader on GitHub, and here nothing is hidden.
   An image is never loaded: its description is drawn, and opens the image in the system browser when its address may be opened.
-- A link opens only an address `openable` accepts, which is what `OpenExternal` opens: `https://` written in full, with a host, without a login or a control character, within 2048 characters.
+- A link opens only an address `openable` accepts, which is what `OpenExternal` opens: `https://` written in full, with a host written in it, without a login, a control character or a `%` that starts no escape, within 2048 characters.
+  `internal/bridge/testdata/addresses.json` says, for each address, whether `OpenExternal` takes it and what the window sends for it; `TestTheWindowOpensOnlyWhatOpenExternalTakes` and `frontend/src/Markdown.test.tsx` both run it, and a new kind of address goes in that table.
   It is drawn with no `href`, with the host the browser would go to beside its text (the punycode one for a name in another script) and its whole address as its title, and a click or Enter calls `core.openExternal` from `useCore`.
   The host is left out only when the text is the address itself with that host as the browser reads it (`showsHost`), and never for a host in punycode, so a look-alike name always shows what it is.
   A link inside a link is drawn as its text, and the reading makes none.

@@ -27,15 +27,33 @@ function hasControl(text: string): boolean {
   return false;
 }
 
+/** The host of an https address as it is written in it, in lower case. */
+function writtenHost(address: string): string {
+  const rest = address.slice("https://".length);
+  const end = rest.search(/[/?#\\]/);
+  return (end === -1 ? rest : rest.slice(0, end)).toLowerCase();
+}
+
 /**
  * The address a link may open, as the browser will be given it, or null when
  * it may not open one. Only an https address written in full is opened, with
- * a host, without a login and without a control character, as OpenExternal
- * in internal/bridge accepts. A relative or protocol-relative address and
- * every other scheme are refused.
+ * a host written in it, without a login, a control character or a percent
+ * sign that does not start an escape, as OpenExternal in internal/bridge
+ * accepts (internal/bridge/testdata/addresses.json holds both sides to one
+ * table). A relative or protocol-relative address and every other scheme are
+ * refused.
  */
 export function openable(address: string): URL | null {
-  if (address.length > maxAddressLength || !/^https:\/\//i.test(address) || hasControl(address)) {
+  if (
+    address.length > maxAddressLength ||
+    !/^https:\/\//i.test(address) ||
+    hasControl(address) ||
+    /%(?![0-9A-Fa-f]{2})/.test(address)
+  ) {
+    return null;
+  }
+  const host = writtenHost(address);
+  if (host === "" || host.includes("%")) {
     return null;
   }
   let url: URL;
@@ -54,13 +72,6 @@ export function openable(address: string): URL | null {
     return null;
   }
   return url;
-}
-
-/** The host of an https address as it is written in it, in lower case. */
-function writtenHost(address: string): string {
-  const rest = address.slice("https://".length);
-  const end = rest.search(/[/?#\\]/);
-  return (end === -1 ? rest : rest.slice(0, end)).toLowerCase();
 }
 
 /**
