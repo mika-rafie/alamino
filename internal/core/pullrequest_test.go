@@ -826,3 +826,26 @@ func TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady(t *testing.
 		t.Errorf("crapper ran %d times for the second card from the same base, want 1", runs)
 	}
 }
+
+func TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid(t *testing.T) {
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, nil)
+	// The tools measured the base once, and are not set up now.
+	worst, above := 4.0, int64(0)
+	if _, err := en.c.db.AddQualitySample(ctx, db.QualitySample{
+		ProjectID: 1, Commit: card.BaseCommit, MeasuredAt: time.Now(), Tools: en.c.tools().Digest(),
+		CRAPWorst: &worst, CRAPAbove: &above, Detail: []byte(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	opened := en.open(task.ID)
+	if opened.TestRun == nil || opened.TestRun.Tools != "" {
+		t.Errorf("a run of the recipe without the tools is kept as measured by %+v", opened.TestRun)
+	}
+	call, _ := en.fake.Last("pr", "create")
+	if !strings.Contains(call.Stdin, "- Score changes: not compared, because the quality tools did not run on the final commit.") ||
+		strings.Contains(call.Stdin, "not taken on the final commit") {
+		t.Errorf("the card is blamed for scores the tools did not take:\n%s", call.Stdin)
+	}
+}

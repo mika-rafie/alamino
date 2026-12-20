@@ -115,8 +115,9 @@ type Change struct {
 // Measurement is what the app measured of one commit.
 type Measurement struct {
 	Commit string
-	// Tools is the digest of the tools that measured. Two measurements are
-	// compared only when they name the same tools.
+	// Tools is the digest of the tools that measured, and empty when they
+	// did not run. Two measurements are compared only when they name the
+	// same tools.
 	Tools  string
 	Scores quality.Scores
 	// Survivors are the functions where a mutant lived.

@@ -176,6 +176,8 @@ func scoreChanges(before, after *Measurement) body {
 	switch {
 	case before == nil:
 		return body{"- Score changes: not known, because the commit the card started from was not measured.\n"}
+	case after.Tools == "":
+		return body{"- Score changes: not compared, because the quality tools did not run on the final commit.\n"}
 	case before.Tools != after.Tools:
 		return body{"- Score changes: not compared, because the commit the card started from was measured by other tools.\n"}
 	}
@@ -278,6 +280,8 @@ func testingSection(before, after *Measurement) body {
 	switch {
 	case before == nil:
 		return append(b, "The commit the card started from was not measured, so these are the scores of the final commit alone:\n\n", table(nil, after))
+	case after.Tools == "":
+		return append(b, "The quality tools did not run on the final commit, so these are its scores alone:\n\n", table(nil, after))
 	case before.Tools != after.Tools:
 		return append(b, "The commit the card started from, "+code(short(before.Commit))+", was measured by other tools, so these are the scores of the final commit alone:\n\n", table(nil, after))
 	}

@@ -284,6 +284,14 @@ func TestScoresAreComparedOnlyWhenBothCommitsWereMeasuredByTheSameTools(t *testi
 		!strings.Contains(pr.Body, "| Score | Final commit |") {
 		t.Errorf("scores of other tools are compared:\n%s", pr.Body)
 	}
+	// A final commit measured without the tools has no score to blame the
+	// card for.
+	f.Before.Tools, f.After.Tools = f.After.Tools, ""
+	if pr, _ = Compose(f); !strings.Contains(pr.Body, "- Score changes: not compared, because the quality tools did not run on the final commit.") ||
+		!strings.Contains(pr.Body, "The quality tools did not run on the final commit, so these are its scores alone:") ||
+		strings.Contains(pr.Body, "not taken on the final commit") {
+		t.Errorf("the scores of a final commit the tools did not measure are compared:\n%s", pr.Body)
+	}
 	f.Before = nil
 	if pr, _ = Compose(f); !strings.Contains(pr.Body, "- Score changes: not known, because the commit the card started from was not measured.") {
 		t.Errorf("a score of a commit not measured is compared:\n%s", pr.Body)

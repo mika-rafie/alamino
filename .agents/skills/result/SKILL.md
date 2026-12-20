@@ -31,7 +31,7 @@ Nothing records a role's agent, tokens or wall time yet, and no summary is draft
 - `Author`, the role that writes the change the task asks for.
   No program names a role, so the caller takes it from the pack, and the body says it is not known when it is empty.
 - The files of the final diff against the commit the card started from, with their lines added and deleted or that they are binary (`git diff --numstat`), and the roles whose commits changed each.
-- The measurement of the commit the card started from and of the final commit (`core.Sample`): commit, tools digest, scores, survivors, the commands of the recipe and the runs of the tools.
+- The measurement of the commit the card started from and of the final commit (`core.Sample`): commit, tools digest (empty when the tools did not run), scores, survivors, the commands of the recipe and the runs of the tools.
 - An optional summary drafted from the final diff.
 
 ## Invariants

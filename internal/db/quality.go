@@ -17,7 +17,8 @@ type QualitySample struct {
 	CardID     int64
 	Commit     string
 	MeasuredAt time.Time
-	// Tools is the digest of the tools that measured.
+	// Tools is the digest of the tools that measured, and empty when the
+	// recipe ran without them.
 	Tools string
 	// Functions counts the functions crapper scored, CRAPWorst is the worst
 	// score, and CRAPAbove counts the functions above the limit. Each is

@@ -471,8 +471,14 @@ func (c *Core) measure(ctx context.Context, row db.Project, r recipe.Recipe, sur
 	if err != nil {
 		return Sample{}, fmt.Errorf("keep the sample: %w", err)
 	}
+	// A run of the recipe without the tools names no tools, so it is never
+	// taken for a measurement by them and compared with one.
+	digest := ""
+	if t.tools {
+		digest = tools.Digest()
+	}
 	stored := db.QualitySample{
-		ProjectID: row.ID, CardID: t.cardID, Commit: t.commit, MeasuredAt: c.now(), Tools: tools.Digest(),
+		ProjectID: row.ID, CardID: t.cardID, Commit: t.commit, MeasuredAt: c.now(), Tools: digest,
 		Functions: toColumn(scores.Functions), CRAPWorst: scores.CRAPWorst, CRAPAbove: toColumn(scores.CRAPAbove),
 		Duplicates: toColumn(scores.Duplicates), Coverage: scores.Coverage,
 		TestsPassed: testsPassed, TestsFailed: testsFailed, Detail: text,
