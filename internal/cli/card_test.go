@@ -68,7 +68,7 @@ shop  acme/shop
   1   coder (two-pack)  Waiting on you  card answer  Holy Hand Grenade
 `)
 	shown := ok(t, "task", "show", "1")
-	same(t, "task show while a question waits", strings.ReplaceAll(timeless(shown), os.Getenv("ALAMINO_HOME"), "HOME"), `Task 1: Holy Hand Grenade
+	same(t, "task show while a question waits", strings.ReplaceAll(timeless(shown), filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1"), "HOME/cards/1"), `Task 1: Holy Hand Grenade
   project    shop
   status     Waiting on you
   added      WHEN
