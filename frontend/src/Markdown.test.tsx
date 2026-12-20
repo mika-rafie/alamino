@@ -192,6 +192,16 @@ describe("a link", () => {
     expect(opened).toEqual(["https://example.com/a?b=c#d", "https://example.com/a?b=c#d"]);
   });
 
+  it.each(["[a <https://b.com/> c](https://d.com/)", "[see https://b.com/ now](https://d.com/)", "[a *<https://b.com/>*](https://d.com/)"])(
+    "holds no link inside it, so %s opens one address on one click",
+    (text) => {
+      const { root, opened } = draw(text);
+      expect(root.querySelectorAll("[role=link]")).toHaveLength(1);
+      fireEvent.click(screen.getByText("https://b.com/", { exact: false }));
+      expect(opened).toEqual(["https://d.com/"]);
+    },
+  );
+
   it("whose text is its address shows it once", () => {
     draw("<https://example.com/x> and https://example.com/y");
     expect(screen.getByRole("link", { name: "https://example.com/x" })).toBeTruthy();

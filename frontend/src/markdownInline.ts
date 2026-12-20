@@ -71,6 +71,21 @@ class Piece {
     this.last = child;
   }
 
+  insertBefore(sibling: Piece): void {
+    sibling.unlink();
+    sibling.parent = this.parent;
+    sibling.previous = this.previous;
+    sibling.next = this;
+    if (this.previous === null) {
+      if (this.parent !== null) {
+        this.parent.first = sibling;
+      }
+    } else {
+      this.previous.next = sibling;
+    }
+    this.previous = sibling;
+  }
+
   insertAfter(sibling: Piece): void {
     sibling.unlink();
     sibling.parent = this.parent;
@@ -671,6 +686,9 @@ class InlineParser {
       made.append(piece);
       piece = next;
     }
+    if (!opener.image) {
+      withoutLinks(made);
+    }
     this.root.append(made);
     this.pair(opener.previousDelimiter);
     made.depth = 1;
@@ -895,6 +913,28 @@ class InlineParser {
     this.root.append(link);
     this.pos = at + 1;
     return true;
+  }
+}
+
+/**
+ * Puts what each link inside a part holds in the place of that link, so a
+ * link holds no link, as CommonMark says. Only an autolink can be inside one
+ * by then, and it becomes the address it shows, as text. An image is left as
+ * it is: what it holds is drawn as its description.
+ */
+function withoutLinks(parent: Piece): void {
+  let piece = parent.first;
+  while (piece !== null) {
+    const next = piece.next;
+    if (piece.kind === "link") {
+      while (piece.first !== null) {
+        piece.insertBefore(piece.first);
+      }
+      piece.unlink();
+    } else if (piece.kind !== "image") {
+      withoutLinks(piece);
+    }
+    piece = next;
   }
 }
 

@@ -152,6 +152,28 @@ describe("a bare address", () => {
   });
 });
 
+describe("a link", () => {
+  it("holds no autolink in its text, which stays the address as text", () => {
+    expect(parseMarkdown("[a <https://b.com/> *<https://c.com/>*](https://d.com/)")).toEqual([
+      {
+        kind: "paragraph",
+        content: [
+          {
+            kind: "link",
+            address: "https://d.com/",
+            title: "",
+            source: "[a <https://b.com/> *<https://c.com/>*](https://d.com/)",
+            content: [
+              { kind: "text", text: "a https://b.com/ " },
+              { kind: "emphasis", content: [{ kind: "text", text: "https://c.com/" }] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 describe("raw HTML is kept as the text it is", () => {
   it("keeps a block of it as one text", () => {
     expect(parseMarkdown("<div onclick=\"x()\">\n*not emphasis*\n</div>\n\n*emphasis*")).toEqual([

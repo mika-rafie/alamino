@@ -258,7 +258,7 @@ function InlineView({ inline, inLink }: { inline: Inline; inLink: boolean }): Re
         </del>
       );
     case "link":
-      return <LinkView address={inline.address} content={inline.content} />;
+      return <LinkView address={inline.address} content={inline.content} inLink={inLink} />;
     case "image":
       return <ImageView address={inline.address} description={plain(inline.content)} inLink={inLink} />;
   }
@@ -269,8 +269,14 @@ function InlineView({ inline, inLink }: { inline: Inline; inLink: boolean }): Re
  * its text, unless its text is the address itself, and its whole address
  * shows when the pointer rests on it, so a text cannot pass for another
  * address. Any other link is its text, followed by its address as text.
+ *
+ * A link inside another is drawn as its text: the reading makes none, and a
+ * click on one would also reach the link around it and open two addresses.
  */
-function LinkView({ address, content }: { address: string; content: Inline[] }) {
+function LinkView({ address, content, inLink }: { address: string; content: Inline[]; inLink: boolean }) {
+  if (inLink) {
+    return <Inlines content={content} inLink />;
+  }
   const url = openable(address);
   const sameAsText = plain(content) === address;
   if (url === null) {
