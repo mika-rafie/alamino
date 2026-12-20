@@ -641,10 +641,12 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return PullRequest{}, err
 	}
-	opening, end, err := c.startOpening(ctx, e.card.ID)
+	opening, end, answered, err := c.startOpening(ctx, e.card.ID)
 	if err != nil {
 		return PullRequest{}, err
 	}
+	// Close waits for the answer, which is read once the opening ended.
+	defer answered()
 	ended := false
 	defer func() {
 		if ended {
@@ -779,7 +781,8 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 	}); err != nil {
 		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
 	}
-	// The opening has ended, and the answer says so.
+	// The opening has ended, and the answer says so: it is read before Close
+	// can go on.
 	ended = true
 	end()
 	return c.PullRequest(ctx, taskID)
@@ -787,13 +790,15 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 
 // startOpening notes that this program opens the pull request of a card.
 // It returns the context the opening runs in, which StopOpening and Close
-// cancel, and the function to call once it has ended. No opening starts
-// once the core is closing.
-func (c *Core) startOpening(ctx context.Context, cardID int64) (context.Context, func(), error) {
+// cancel, the function to call once it has ended, after which the status
+// says no opening runs, and the one to call once its answer was read, which
+// Close waits for, so the database is not closed under that read. No
+// opening starts once the core is closing.
+func (c *Core) startOpening(ctx context.Context, cardID int64) (context.Context, func(), func(), error) {
 	c.runs.Lock()
 	defer c.runs.Unlock()
 	if c.closing {
-		return nil, nil, errors.New("alamino is closing, so the pull request is not opened")
+		return nil, nil, nil, errors.New("alamino is closing, so the pull request is not opened")
 	}
 	ctx, stop := context.WithCancel(ctx)
 	running := &runningCheck{stop: stop, ended: make(chan struct{})}
@@ -805,8 +810,7 @@ func (c *Core) startOpening(ctx context.Context, cardID int64) (context.Context,
 		c.runs.Unlock()
 		stop()
 		close(running.ended)
-		c.running.Done()
-	}, nil
+	}, c.running.Done, nil
 }
 
 // openingHere says this program opens the pull request of a card now.

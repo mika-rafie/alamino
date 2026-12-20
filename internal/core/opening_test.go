@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,6 +110,51 @@ func TestClosingTheCoreStopsTheOpeningAndLeavesNothing(t *testing.T) {
 	}
 	if _, err := en.c.OpenPullRequest(ctx, task.ID, OpenProgress{}); err == nil {
 		t.Error("a closed core opened a pull request")
+	}
+}
+
+// pushedContext is a context that calls closed the first time it is looked
+// at after the push of an opening began: the opening runs in a context of
+// its own from then on, so that is the read of its answer.
+type pushedContext struct {
+	context.Context
+	pushed atomic.Bool
+	once   sync.Once
+	closed func()
+}
+
+func (p *pushedContext) Done() <-chan struct{} {
+	if p.pushed.Load() {
+		p.once.Do(p.closed)
+	}
+	return p.Context.Done()
+}
+
+// An opening that worked is answered with its pull request even when the
+// app quits as it ends: the core is closed only once that answer was read.
+func TestAnOpeningThatWorkedIsAnsweredWhenTheAppQuitsAsItEnds(t *testing.T) {
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, nil)
+
+	closing := make(chan error, 1)
+	asked := &pushedContext{Context: context.Background()}
+	asked.closed = func() {
+		go func() { closing <- en.c.Close() }()
+		// A close that does not wait for the answer closes the database
+		// under its read, which a close that waits cannot.
+		select {
+		case err := <-closing:
+			closing <- err
+		case <-time.After(2 * time.Second):
+		}
+	}
+	opened, err := en.c.OpenPullRequest(asked, task.ID, OpenProgress{Pushing: func(string) { asked.pushed.Store(true) }})
+	if err != nil || opened.Number == 0 {
+		t.Errorf("the opening that worked was answered %+v, %v, want its pull request", opened, err)
+	}
+	if err := <-closing; err != nil {
+		t.Errorf("Close: %v", err)
 	}
 }
 
