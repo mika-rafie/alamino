@@ -19,7 +19,8 @@ import (
 // resolve. Both need git 2.38 or later.
 
 // IsAncestor says whether a commit is an ancestor of another one, or the
-// same commit.
+// same commit. A commit the clone does not have is no ancestor of one it
+// has; any other failure of git is an error.
 func (c Clone) IsAncestor(ctx context.Context, ancestor, of string) (bool, error) {
 	if err := checkCommits(ancestor, of); err != nil {
 		return false, err
@@ -29,9 +30,25 @@ func (c Clone) IsAncestor(ctx context.Context, ancestor, of string) (bool, error
 		return false, nil
 	}
 	if err != nil {
+		// A commit the clone does not have, which git pruned once nothing
+		// held it, is no ancestor of one it has.
+		if has, hasErr := c.hasCommit(ctx, of); hasErr == nil && has {
+			if has, hasErr := c.hasCommit(ctx, ancestor); hasErr == nil && !has {
+				return false, nil
+			}
+		}
 		return false, fmt.Errorf("compare %s with %s: %w", ancestor, of, err)
 	}
 	return true, nil
+}
+
+// hasCommit says the clone has a commit.
+func (c Clone) hasCommit(ctx context.Context, commit string) (bool, error) {
+	_, err := git.RunBare(ctx, c.dir, "cat-file", "-e", commit+"^{commit}")
+	if exitedWith(err, 1) || exitedWith(err, 128) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // MergeTree merges the commit theirs into ours without moving a branch or

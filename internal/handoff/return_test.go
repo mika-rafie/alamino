@@ -235,3 +235,25 @@ func TestTheAuthorHandsOnAConflictOnlyWithTheMergeInItsCommit(t *testing.T) {
 		t.Errorf("with the merge in its commit, the handoff gave %+v from %s", roleFacts(t, facts, next.Name), facts.Base())
 	}
 }
+
+// A commit an update merged can be gone from the clone: the author dropped
+// the merge, then the default branch was pushed over and git pruned it.
+// The facts of the card are read all the same, and the base is where it
+// was before that update.
+func TestAMergedCommitGoneFromTheCloneIsNotHeld(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	p := packtest.Pack(t, "relay")
+	card := f.card("Relay", "relay")
+	head := down(f, card, p, p.Entry().Name, "first\n")
+	gone := strings.Repeat("ab", 20)
+	if err := f.e.Updated(f.ctx, card.ID, head, gone, strings.Repeat("cd", 20)); err != nil {
+		t.Fatalf("Updated: %v", err)
+	}
+	facts, err := f.e.Facts(f.ctx, card.ID)
+	if err != nil {
+		t.Fatalf("Facts with a merged commit gone from the clone: %v", err)
+	}
+	if facts.Base() != card.BaseCommit {
+		t.Errorf("the base is %s, want where the card started %s", facts.Base(), card.BaseCommit)
+	}
+}
