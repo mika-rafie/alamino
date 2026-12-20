@@ -43,7 +43,7 @@ func TestTheStepsOfACardAndWhatWaitsArePrinted(t *testing.T) {
        [>] coder  [ ] cleaner  [ ] Pull request  [ ] Approve
        coder: No turn of coder is running.
   ID  LANE              STATUS  YOU CAN  TASK
-  1   coder (two-pack)  Queued  -        Holy Hand Grenade
+  1   coder (two-pack)  Queued  drop     Holy Hand Grenade
 `)
 
 	// A question holds what a role wrote: markup, a command, and what a
@@ -64,8 +64,8 @@ shop  acme/shop
     1  Holy Hand Grenade
        [?] coder  [ ] cleaner  [ ] Pull request  [ ] Approve
        coder: 1 question waits for your answer.
-  ID  LANE              STATUS          YOU CAN      TASK
-  1   coder (two-pack)  Waiting on you  card answer  Holy Hand Grenade
+  ID  LANE              STATUS          YOU CAN            TASK
+  1   coder (two-pack)  Waiting on you  card answer, drop  Holy Hand Grenade
 `)
 	shown := ok(t, "task", "show", "1")
 	same(t, "task show while a question waits", strings.ReplaceAll(timeless(shown), filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1"), "HOME/cards/1"), `Task 1: Holy Hand Grenade
@@ -93,12 +93,12 @@ Waiting on you
 
 You can
   Answer  alamino card answer 1 "<answer>"
+  Drop    alamino task drop 1
 
 You cannot
   Start  This task was started with the two-pack pack.
   Retry  No step of this task failed.
-  Done   A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner.
-  Drop   A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner.
+  Done   A started task is done when its pull request is merged: approve it, or drop the task.
 `)
 	for name, printed := range map[string]string{"status": asking, "task show": shown} {
 		for _, r := range printed {
@@ -176,7 +176,7 @@ func TestTheLineOfACardFollowsTheHelperCommandsOfItsRoles(t *testing.T) {
        [x] coder  [>] cleaner  [ ] Pull request  [ ] Approve
        cleaner: coder has the card again. No turn of coder is running.
   ID  LANE              STATUS  YOU CAN  TASK
-  1   coder (two-pack)  Queued  -        Holy Hand Grenade
+  1   coder (two-pack)  Queued  drop     Holy Hand Grenade
 `)
 
 	t.Setenv("SWARMFORGE_ROLE", "coder")
@@ -192,11 +192,11 @@ func TestTheLineOfACardFollowsTheHelperCommandsOfItsRoles(t *testing.T) {
        [x] coder  [x] cleaner  [>] Pull request  [ ] Approve
        Pull request: The pack is fully run, and its pull request is not open yet.
   ID  LANE  STATUS     YOU CAN  TASK
-  1   Done  Fully run  -        Holy Hand Grenade
+  1   Done  Fully run  drop     Holy Hand Grenade
 `)
 
-	// A started task is not closed until its card can be cleaned up.
-	if code, _, stderr := run(t, "task", "done", "1"); code == 0 || !strings.Contains(stderr, "A started task cannot be closed yet") {
+	// A started task is done by the merge of its pull request.
+	if code, _, stderr := run(t, "task", "done", "1"); code == 0 || !strings.Contains(stderr, "A started task is done when its pull request is merged") {
 		t.Errorf("task done of a started task: code %d, %q, want it refused with its reason", code, stderr)
 	}
 }
@@ -349,7 +349,7 @@ func TestATaskIsStartedAndItsCardRunDownThePack(t *testing.T) {
 	if got := refused(t, "task", "start", "1"); got != "alamino: Start is not possible for task 1. This task was started with the two-pack pack.\n" {
 		t.Errorf("starting a task again: %q", got)
 	}
-	if got := refused(t, "task", "done", "1"); !strings.Contains(got, "A started task cannot be closed yet") {
+	if got := refused(t, "task", "done", "1"); !strings.Contains(got, "A started task is done when its pull request is merged") {
 		t.Errorf("closing a started task: %q", got)
 	}
 	shown := squeezed(ok(t, "task", "show", "1"))
@@ -455,7 +455,7 @@ func TestTheTurnsThatRunWaitAndFailShowInTheStatus(t *testing.T) {
 
 	printed = squeezed(ok(t, "status"))
 	failed := " coder: The last turn of coder failed: the run passed its maximum wall time of 4s and was stopped\n"
-	if strings.Count(printed, failed) != 2 || strings.Count(printed, " coder (two-pack) Failed card retry ") != 2 {
+	if strings.Count(printed, failed) != 2 || strings.Count(printed, " coder (two-pack) Failed card retry, drop ") != 2 {
 		t.Errorf("the status of two turns that ran past their wall time:\n%s", printed)
 	}
 	if !strings.Contains(printed, "Waiting on you\n shop task 1 First\n Failed: The last turn of coder failed.\n the run passed its maximum wall time of 4s and was stopped\n") {
@@ -499,7 +499,7 @@ func TestAFailedPreparationShowsInTheStatusWithItsRetry(t *testing.T) {
 	printed := squeezed(ok(t, "status"))
 	for _, line := range []string{
 		" coder: The worktree of the card could not be prepared: 1 of the 1 installs of the recipe did not pass. The log of the setup holds what they printed.\n",
-		" 1 coder (two-pack) Failed card retry Show the total\n",
+		" 1 coder (two-pack) Failed card retry, drop Show the total\n",
 	} {
 		if !strings.Contains(printed, line) {
 			t.Errorf("the status of a failed preparation lacks %q:\n%s", line, printed)

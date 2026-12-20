@@ -226,11 +226,13 @@ func TestSweepRunWorktreesReapsEveryTargetFromOneProcessSnapshot(t *testing.T) {
 	}
 	fake.install(t)
 
-	SweepRunWorktrees(root, []Worktree{
+	if _, err := SweepRunWorktrees(root, []Worktree{
 		{Dir: first, RepoID: "repo1", RunID: "RUN1"},
 		{Dir: second, RepoID: "repo1", RunID: "RUN2"},
 		{Dir: third, RepoID: "repo1", RunID: "RUN3"},
-	}, "eject")
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, pid := range []int{100, 200, 300} {
 		if !fake.anySignalTo(pid) {
@@ -261,8 +263,11 @@ func TestSweepRunWorktreesWithoutTargetsReadsNothing(t *testing.T) {
 	}
 	fake.install(t)
 
-	SweepRunWorktrees(root, nil, "eject")
-	SweepRunWorktrees(root, []Worktree{{Dir: "  ", RepoID: "repo1", RunID: "run1"}}, "eject")
+	for _, wts := range [][]Worktree{nil, {{Dir: "  ", RepoID: "repo1", RunID: "run1"}}} {
+		if victims, err := SweepRunWorktrees(root, wts); err != nil || len(victims) != 0 {
+			t.Fatalf("SweepRunWorktrees(%v) = %v, %v", wts, victims, err)
+		}
+	}
 
 	if fake.anySignalTo(100) {
 		t.Fatalf("a sweep with no target signalled a process in the default tree: %+v", fake.signals)

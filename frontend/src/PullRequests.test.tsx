@@ -118,6 +118,7 @@ function anOpenPullRequest(parts: Partial<PullRequest> = {}): PullRequest {
       ],
     },
     unfinished: "",
+    waits: "",
     ...parts,
   };
 }
@@ -382,11 +383,26 @@ describe("The pull request of a card", () => {
     });
   });
 
-  it("says what was left after a merge that worked", async () => {
-    const pr = anOpenPullRequest({ unfinished: "The cleanup of the card did not end: the worktree is busy." });
+  it("says what was left after a merge that worked, as the core says it", async () => {
+    const unfinished =
+      "Pull request #7 was merged as abc1234, but what follows the merge was not finished: the worktree is busy. Showing the pull request again finishes it.";
+    const pr = anOpenPullRequest({ unfinished });
     show({ showPullRequest: () => Promise.resolve(pr) });
 
-    expect(await screen.findByText(/^The cleanup of the card did not end/)).toBeTruthy();
+    const notice = await screen.findByText(unfinished);
+    expect(notice.textContent).toBe(unfinished);
+    expect(screen.getByRole("button", { name: "Read it again" })).toBeTruthy();
+  });
+
+  it("says why the end of its card waits, with nothing to read again", async () => {
+    const waits =
+      "Pull request #7 was closed on GitHub, and task 4 stays open while a turn of its card runs in the program that runs the cards: the card ends at the next look at the pull request once the turn ended.";
+    const pr = anOpenPullRequest({ waits });
+    show({ showPullRequest: () => Promise.resolve(pr) });
+
+    const notice = await screen.findByText(waits);
+    expect(notice.closest(".notice-error")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Read it again" })).toBeNull();
   });
 });
 

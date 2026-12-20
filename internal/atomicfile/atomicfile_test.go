@@ -100,3 +100,27 @@ func TestAFileIsMovedAndRemovedWhileItIsRead(t *testing.T) {
 		t.Errorf("moving a file that is not there: %v", err)
 	}
 }
+
+// A process stopped in a working tree can hold a file of it open for a
+// moment after it was killed, and Windows refuses to remove the folder until
+// it lets go.
+func TestAFolderIsRemovedWhileAFileInItIsRead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tree")
+	held := filepath.Join(dir, "src", "main.go")
+	if err := os.MkdirAll(filepath.Dir(held), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(held, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	heldFor(t, held, 200*time.Millisecond)
+	if err := RemoveAll(dir); err != nil {
+		t.Fatalf("RemoveAll: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("the folder is still there: %v", err)
+	}
+	if err := RemoveAll(dir); err != nil {
+		t.Errorf("removing a folder that is gone: %v", err)
+	}
+}

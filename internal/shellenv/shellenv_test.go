@@ -487,12 +487,11 @@ func TestResolve_LogsWarningOnFallback(t *testing.T) {
 	t.Setenv("HOME", "/Users/test")
 
 	oldOutput := shellCommandOutput
-	oldLogger := slog.Default()
 	var buf bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	defer func() {
 		shellCommandOutput = oldOutput
-		slog.SetDefault(oldLogger)
+		SetLogger(nil)
 		resetForTests()
 	}()
 	shellCommandOutput = func(string, ...string) ([]byte, error) {

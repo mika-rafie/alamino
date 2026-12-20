@@ -298,6 +298,32 @@ func (d *DB) OpenCards(ctx context.Context, projectID int64) ([]Card, error) {
 	return cards, nil
 }
 
+// KnownCard is a card with the project of its task and whether its task is
+// closed, which says the card ended.
+type KnownCard struct {
+	Card
+	ProjectID int64
+	Ended     bool
+}
+
+// AllCards returns every card there is, of open and of closed tasks, the
+// oldest first.
+func (d *DB) AllCards(ctx context.Context) ([]KnownCard, error) {
+	return readRows(ctx, d.sql, func(row scanner) (KnownCard, error) {
+		var (
+			k                KnownCard
+			started, closing string
+		)
+		if err := row.Scan(&k.ID, &k.TaskID, &k.Pack, &k.Branch, &k.BaseCommit, &started, &k.ProjectID, &closing); err != nil {
+			return KnownCard{}, fmt.Errorf("read card: %w", err)
+		}
+		k.Ended = closing != ""
+		var err error
+		k.StartedAt, err = parseTime(started)
+		return k, err
+	}, `SELECT `+prefixed("card", cardColumns)+`, task.project_id, task.closed_as FROM card JOIN task ON task.id = card.task_id ORDER BY card.id`)
+}
+
 // prefixed writes each column of a list as a column of a table.
 func prefixed(table, columns string) string {
 	list := strings.Split(columns, ", ")

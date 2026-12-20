@@ -408,6 +408,7 @@ func (f CardEndFacts) Summary() PullRequestFacts {
 	s := PullRequestFacts{State: status.State, Number: f.Number, Outdated: f.outdated()}
 	switch s.State {
 	case NoPullRequest:
+		s.Opening = f.Opening
 		if f.FullyRun && f.Copied != "" {
 			s.NotOpened = copiedReason(f.Copied)
 		}

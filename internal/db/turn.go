@@ -142,7 +142,13 @@ func scanRoleTurn(row scanner) (RoleTurn, error) {
 	return t, times(queued, &t.QueuedAt, started, &t.StartedAt, ended, &t.EndedAt, retried, &t.RetriedAt)
 }
 
+// openCard is the condition that the task of the card ?1 names is open.
+const openCard = `EXISTS (SELECT 1 FROM card JOIN task ON task.id = card.task_id WHERE card.id = ?1 AND task.closed_as = '')`
+
 // AddRoleTurn stores a call that was asked for, queued, and returns its id.
+// It returns ErrNotOpen when the task of the card is closed: a card that
+// ended runs no turn, and of a turn and the closing that come together
+// exactly one is kept (CloseTask).
 func (d *DB) AddRoleTurn(ctx context.Context, n NewRoleTurn) (int64, error) {
 	var question any
 	if n.QuestionID != 0 {
@@ -151,8 +157,11 @@ func (d *DB) AddRoleTurn(ctx context.Context, n NewRoleTurn) (int64, error) {
 	var id int64
 	err := d.sql.QueryRowContext(ctx,
 		`INSERT INTO role_turn (card_id, role, item_id, step, question_id, agent, model, effort, run, queued_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE `+openCard+` RETURNING id`,
 		n.CardID, n.Role, n.ItemID, n.Step, question, n.Agent, n.Model, n.Effort, n.Run, timeText(n.QueuedAt)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotOpen
+	}
 	if err != nil {
 		return 0, fmt.Errorf("store a role turn: %w", err)
 	}
@@ -362,7 +371,9 @@ func (d *DB) CardSetup(ctx context.Context, cardID int64) (CardSetup, error) {
 }
 
 // SetCardSetup stores the setup of the worktree of a card in the place of
-// the one stored, with no retry asked. One with no end is going on.
+// the one stored, with no retry asked. One with no end is going on. It
+// returns ErrNotOpen when the task of the card is closed: the worktree of a
+// card that ended is not made ready again.
 func (d *DB) SetCardSetup(ctx context.Context, s CardSetup) error {
 	if s.Commands == nil {
 		s.Commands = []byte("[]")
@@ -370,13 +381,40 @@ func (d *DB) SetCardSetup(ctx context.Context, s CardSetup) error {
 	if s.Copied == nil {
 		s.Copied = []byte("[]")
 	}
-	_, err := d.sql.ExecContext(ctx,
-		`INSERT INTO card_setup (card_id, started_at, ended_at, passed, reason, commands, copied) VALUES (?, ?, ?, ?, ?, ?, ?)
+	result, err := d.sql.ExecContext(ctx,
+		`INSERT INTO card_setup (card_id, started_at, ended_at, passed, reason, commands, copied)
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE `+openCard+`
 		 ON CONFLICT (card_id) DO UPDATE SET started_at = excluded.started_at, ended_at = excluded.ended_at,
 			passed = excluded.passed, reason = excluded.reason, commands = excluded.commands, copied = excluded.copied, retried_at = ''`,
 		s.CardID, timeText(s.StartedAt), timeText(s.EndedAt), s.Passed, s.Reason, string(s.Commands), string(s.Copied))
 	if err != nil {
 		return fmt.Errorf("store the setup of card %d: %w", s.CardID, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store the setup of card %d: %w", s.CardID, err)
+	}
+	if changed == 0 {
+		return ErrNotOpen
+	}
+	return nil
+}
+
+// EndGoingOfCard ends what of one card is recorded as going on: its turns,
+// with a kind and a reason, and its preparation, as one that did not pass,
+// with the reason. It is for a program that holds the lock of the run of
+// the cards (paths.EngineLock), so that nothing of the card can be running:
+// what is going on then was left by a program that stopped.
+func (d *DB) EndGoingOfCard(ctx context.Context, cardID int64, kind, reason string, at time.Time) error {
+	if _, err := d.sql.ExecContext(ctx,
+		`UPDATE role_turn SET ended_at = ?, kind = ?, reason = ? WHERE card_id = ? AND ended_at = ''`,
+		timeText(at), kind, reason, cardID); err != nil {
+		return fmt.Errorf("end the role turns card %d was left with: %w", cardID, err)
+	}
+	if _, err := d.sql.ExecContext(ctx,
+		`UPDATE card_setup SET ended_at = ?, passed = 0, reason = ? WHERE card_id = ? AND ended_at = ''`,
+		timeText(at), reason, cardID); err != nil {
+		return fmt.Errorf("end the setup card %d was left with: %w", cardID, err)
 	}
 	return nil
 }

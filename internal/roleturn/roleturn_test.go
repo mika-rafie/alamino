@@ -2,9 +2,11 @@ package roleturn
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -522,6 +524,58 @@ func TestATurnThatEndsLeavesNoProcess(t *testing.T) {
 		t.Fatalf("Kind = %s (%s), want ended", out.Kind, out.Reason)
 	}
 	assertStill(t, beat)
+}
+
+// A process a turn left is stopped with what came of it in the log of the
+// turn, and nothing reaches the default logger, which the command-line
+// program leaves on its standard error: a process's command line is text
+// from outside.
+func TestAProcessATurnLeftIsSaidInTheLogOfTheTurnAndNowhereElse(t *testing.T) {
+	f := newFixture(t, 1)
+	var logged syncBuffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(was)
+	beat := filepath.Join(t.TempDir(), "beat")
+	req := f.request("turn-1", types.AgentClaude, "actions:\n  - background: ALAMINO_TEST_BEAT\n")
+	req.Env["ALAMINO_TEST_BEAT"] = beat
+	out := f.run(context.Background(), req)
+	if out.Kind != Ended {
+		t.Fatalf("Kind = %s (%s), want ended", out.Kind, out.Reason)
+	}
+	assertStill(t, beat)
+	if text := logged.String(); text != "" {
+		t.Errorf("the turn wrote to the default logger:\n%s", text)
+	}
+	if runtime.GOOS == "windows" {
+		// The job object of the agent took the process with it.
+		return
+	}
+	text, err := os.ReadFile(out.Log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "stopped a process left in the worktree: pid ") {
+		t.Errorf("the log of the turn does not say the process it stopped:\n%s", text)
+	}
+}
+
+// syncBuffer is a buffer a logger writes to from any goroutine.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // assertStill fails when the file a background process writes still

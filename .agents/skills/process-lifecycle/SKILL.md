@@ -52,8 +52,9 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 - It spares a directory that `Options.RunActive` reports as active, and an unscoped sweep also requires `Options.MinAge` (`DefaultMinAge`, 10 minutes).
 - Its reach is `Options.WorktreesRoot`, matched by the path shape `<root>/<repoID>/<runID>`, plus exactly the directories named in `Options.Worktrees`.
   That shape is the old layout: a folder of card worktrees one level deep does not match it, so a card's worktree must be named in `Options.Worktrees` until the sweep follows the new layout.
-  `internal/roleturn` names it, with the turn's ID as the run.
+  `internal/roleturn` names it, with the turn's ID as the run, and `stopProcesses` in `internal/core/cardend.go` names the worktree of a card that ends, scoped to it.
 - `SweepRunWorktree` and `SweepRunWorktrees` are scoped to named directories, so they apply no age floor and no active check.
+- They return what they stopped and log nothing, and their caller says it where its owner reads it: a process's command line is outside text, so it never goes to the default logger, which the command-line program prints on its terminal.
 - `pathPrefixes` compares both the cleaned path and `paths.Canonical`, because macOS reports `/private/var` for `/var` and the directory is often already deleted.
 - Off Unix the process table is empty (`proc_other.go`), because Job Objects already contain the whole tree.
 
@@ -72,14 +73,24 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 - `resolveUncached` retries only a missing shell binary (`shellBinaryMissing`), and only inside the caller's window.
 - `ResolveWithShellRetry` caches only a successful probe, never the degraded fallback.
 
+## What `agent` and `shellenv` log
+
+- `internal/agent` and `internal/shellenv` log through their own logger (`logger.go`), which discards until a program gives one with `SetLogger`, and never through `slog`'s default logger.
+  The app gives them its log, and the command-line program gives them none, so nothing they say reaches a terminal unprinted.
+- What a managed agent server prints goes to `SetManagedServerOutput`, which discards by default.
+- Regression: `TestNoPackageTheCLIReachesLogsToTheDefaultLogger` in `cmd/alamino` fails on a call of the default logger in any package the command-line program reaches.
+
 ## Log rotation (`internal/logstore`)
 
 - `RotatingWriter.rotateLocked` copies the current file into the backup chain and truncates it in place with `os.Truncate(path, 0)`, so a subprocess that still holds a descriptor for the path keeps writing to the live file (`TestRotationKeepsCurrentInodeForHeldDescriptors`).
 - A log and the folder it is in are readable by their owner only (`fileMode`, `dirMode`), and opening a log that was readable by others narrows it (`TestOpenNarrowsALogThatWasReadableByOthers`).
 - Backups are moved and removed with `atomicfile.Rename` and `atomicfile.Remove`, which on Windows try again for a few seconds while another handle (a person's editor, a reader of the log) holds the file, as Windows refuses to move or remove an open file.
+- `clone.RemoveWorktree` removes a working tree with `atomicfile.RemoveAll`, which on Windows tries again the same way, since a process stopped in the tree (a measurement whose opening was stopped, a card's turn) can hold a file of it for a moment after it was killed.
+  Regression: `TestAFolderIsRemovedWhileAFileInItIsRead`, which fails on Windows without it.
 - `ProgramLogPolicy` is the one policy: the app's log and the command-line program's log rotate the same way.
 
 ## Not wired today
 
 - No production code calls `ConfigureCooperativeShellCommand`, or `shellenv.Resolve` and `shellenv.ApplyToProcess`, so do not assume a probed environment is in effect.
-- The one caller of `procreap` is `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and `roleturn` is called by the run of the cards in `internal/core` (the `cards` skill); no sweep at start or at an interval is in effect.
+- The callers of `procreap` are `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and `stopProcesses` in `internal/core/cardend.go`, which sweeps the worktree of a card that ends (a merge, a drop, a pull request closed on GitHub, a stopped program's turn ended by a drop) and of each card that ended the sweep of the cards finds, at the start of the run of the cards and at an interval (the `card-end` skill).
+  Each is scoped to the named worktrees, and no unscoped sweep, `WorktreesRoot` or `RunActive` is in effect.

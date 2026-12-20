@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
@@ -247,7 +247,9 @@ Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
 
     expect(await screen.findByRole("heading", { name: "Sessions" })).toBeTruthy();
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("shop");
-    expect(sessions).toHaveBeenCalledWith("shop", false);
+    await waitFor(() => {
+      expect(sessions).toHaveBeenCalledWith("shop", false);
+    });
     const screens = screen.getByRole("navigation", { name: "Screens" });
     expect(within(screens).getByRole("button", { name: "Sessions" }).getAttribute("aria-current")).toBe("page");
   });

@@ -26,7 +26,8 @@ const roleVariable = "SWARMFORGE_ROLE"
 // given its item with Receive, so its own ready_for_next.sh in the run
 // gives the same item again; then the agent runs with the prompt of the
 // step, and the turn is recorded as it ended. Nothing the agent said is
-// stored. What the role did is read from its records by the next stepOf.
+// stored. What the role did is read from its records by the next stepOf. A
+// card whose task was closed meanwhile runs no turn.
 func (c *Core) runTurn(ctx context.Context, r *cardRunner, read cardRead, step cardStep) error {
 	card := read.card
 	lib, err := c.packs()
@@ -55,6 +56,11 @@ func (c *Core) runTurn(ctx context.Context, r *cardRunner, read cardRead, step c
 		CardID: card.ID, Role: role.Name, ItemID: step.item, Step: step.step, QuestionID: question,
 		Agent: name, Model: a.Model, Effort: string(a.Effort), Run: run, QueuedAt: c.now(),
 	})
+	if errors.Is(err, db.ErrNotOpen) {
+		// The task of the card was closed since its records were read: a
+		// card that ended runs no turn.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

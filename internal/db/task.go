@@ -11,6 +11,10 @@ import (
 // ErrNotOpen is returned when a task that is already closed is closed again.
 var ErrNotOpen = errors.New("not open")
 
+// ErrCardRunning is returned when a task is closed while a turn or the
+// preparation of its card is recorded as going on.
+var ErrCardRunning = errors.New("a turn or the preparation of its card goes on")
+
 // ErrHasOpenTasks is returned when a project is deleted on the condition that
 // it has no open task, and it has one.
 var ErrHasOpenTasks = errors.New("has open tasks")
@@ -155,14 +159,19 @@ func (d *DB) CountTasks(ctx context.Context, projectID int64) (TaskCounts, error
 	return counts, nil
 }
 
-// CloseTask closes an open task. It returns ErrNotOpen for a task that is
-// closed already, whichever program closed it, and ErrNotFound for a task
-// that does not exist.
+// CloseTask closes an open task, when no turn and no preparation of its card
+// is recorded as going on. It returns ErrNotOpen for a task that is closed
+// already, whichever program closed it, ErrCardRunning while something of
+// its card goes on, and ErrNotFound for a task that does not exist.
 func (d *DB) CloseTask(ctx context.Context, id int64, closedAs string, at time.Time) error {
-	// The condition is part of the statement, so of two programs closing the
-	// same task at the same moment exactly one succeeds.
+	// The conditions are part of the statement, so of two programs closing
+	// the same task at the same moment exactly one succeeds, and a turn is
+	// either recorded before the task is closed, which keeps it open, or
+	// refused after (AddRoleTurn).
 	result, err := d.sql.ExecContext(ctx,
-		`UPDATE task SET closed_at = ?, closed_as = ? WHERE id = ? AND closed_as = ''`,
+		`UPDATE task SET closed_at = ?, closed_as = ? WHERE id = ?3 AND closed_as = ''
+		 AND NOT EXISTS (SELECT 1 FROM role_turn JOIN card ON card.id = role_turn.card_id WHERE card.task_id = ?3 AND role_turn.ended_at = '')
+		 AND NOT EXISTS (SELECT 1 FROM card_setup JOIN card ON card.id = card_setup.card_id WHERE card.task_id = ?3 AND card_setup.ended_at = '')`,
 		timeText(at), closedAs, id)
 	if err != nil {
 		return fmt.Errorf("close task %d: %w", id, err)
@@ -174,10 +183,14 @@ func (d *DB) CloseTask(ctx context.Context, id int64, closedAs string, at time.T
 	if changed > 0 {
 		return nil
 	}
-	if _, err := d.Task(ctx, id); err != nil {
+	task, err := d.Task(ctx, id)
+	if err != nil {
 		return err
 	}
-	return ErrNotOpen
+	if task.ClosedAs != "" {
+		return ErrNotOpen
+	}
+	return ErrCardRunning
 }
 
 // DeleteProjectWithoutOpenTasks removes a project and its closed tasks, on
