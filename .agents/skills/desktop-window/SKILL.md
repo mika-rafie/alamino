@@ -110,6 +110,8 @@ Owners: `internal/desktop` (the Wails application and the policy), `internal/bri
   An image is never loaded: its description is drawn, and opens the image in the system browser when its address may be opened.
 - A link opens only an address `openable` accepts, which is what `OpenExternal` opens: `https://` written in full, with a host, without a login or a control character, within 2048 characters.
   It is drawn with no `href`, with the host the browser would go to beside its text (the punycode one for a name in another script) and its whole address as its title, and a click or Enter calls `core.openExternal` from `useCore`.
+  The host is left out only when the text is the address itself with that host as the browser reads it (`showsHost`), and never for a host in punycode, so a look-alike name always shows what it is.
+  A link inside a link is drawn as its text, and the reading makes none.
   Any other address is drawn as the link's text followed by the address as text.
 - Every text goes through `written` in `frontend/src/written.ts`, which writes a control character or a direction override out as the command does (`\x1b`, `\u202e`).
 - `frontend/src/Markdown.test.tsx` draws each construct, the golden bodies of `internal/result/testdata`, and hostile texts (`frontend/src/test/hostileMarkdown.ts`), whose elements and attributes it holds to the allow list of `frontend/src/test/markdownAllowed.ts`.

@@ -208,6 +208,24 @@ describe("a link", () => {
     expect(screen.getByRole("link", { name: "https://example.com/y" })).toBeTruthy();
   });
 
+  it.each([
+    ["a bare address with a host in another script", "https://\u0430pple.com/login"],
+    ["an autolink with a host in another script", "<https://\u0430pple.com/login>"],
+    ["an autolink written in punycode", "<https://xn--pple-43d.com/login>"],
+    ["an address whose host the browser reads otherwise", "<https://example.com:443/>"],
+  ])("whose text is its address shows the host the browser goes to, for %s", (_name, text) => {
+    draw(text);
+    expect(screen.getByRole("link").textContent).toMatch(/ \((xn--pple-43d\.com|example\.com)\)$/);
+  });
+
+  it("whose text is its address, with the host as the browser reads it, shows no host", () => {
+    draw("<https://Example.com/a> https://example.com/b");
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "https://Example.com/a",
+      "https://example.com/b",
+    ]);
+  });
+
   it("shows the host the browser would go to, not one its text names", () => {
     draw("[https://bank.example](https://xn--80ak6aa92e.com/) [a](https://good.example\\\\@evil.example/)");
     expect(screen.getByRole("link", { name: "https://bank.example (xn--80ak6aa92e.com)" })).toBeTruthy();

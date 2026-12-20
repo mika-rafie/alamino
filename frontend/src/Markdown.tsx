@@ -56,6 +56,23 @@ export function openable(address: string): URL | null {
   return url;
 }
 
+/** The host of an https address as it is written in it, in lower case. */
+function writtenHost(address: string): string {
+  const rest = address.slice("https://".length);
+  const end = rest.search(/[/?#\\]/);
+  return (end === -1 ? rest : rest.slice(0, end)).toLowerCase();
+}
+
+/**
+ * Whether a link must show the host the browser goes to: always, unless its
+ * text is its address with that very host, written as the browser reads it.
+ * A host in another script or in punycode always shows, so a name that looks
+ * like another cannot hide what it is.
+ */
+function showsHost(text: string, address: string, url: URL): boolean {
+  return text !== address || url.host.includes("xn--") || writtenHost(address) !== url.host;
+}
+
 /** The text of inline content, without its marks, as an image's description is read. */
 function plain(content: Inline[]): string {
   return content
@@ -266,7 +283,8 @@ function InlineView({ inline, inLink }: { inline: Inline; inLink: boolean }): Re
 
 /**
  * A link. One the Go side would open is drawn with the host it goes to beside
- * its text, unless its text is the address itself, and its whole address
+ * its text, unless its text is the address itself with that host as the
+ * browser reads it (showsHost), and its whole address
  * shows when the pointer rests on it, so a text cannot pass for another
  * address. Any other link is its text, followed by its address as text.
  *
@@ -278,12 +296,12 @@ function LinkView({ address, content, inLink }: { address: string; content: Inli
     return <Inlines content={content} inLink />;
   }
   const url = openable(address);
-  const sameAsText = plain(content) === address;
+  const text = plain(content);
   if (url === null) {
     return (
       <span className="markdown-refused" title="This address is not opened from the window">
         <Inlines content={content} inLink />
-        {!sameAsText && <span className="markdown-address"> ({written(address)})</span>}
+        {text !== address && <span className="markdown-address"> ({written(address)})</span>}
       </span>
     );
   }
@@ -292,7 +310,7 @@ function LinkView({ address, content, inLink }: { address: string; content: Inli
       <span className="markdown-link-text">
         <Inlines content={content} inLink />
       </span>
-      {!sameAsText && (
+      {showsHost(text, address, url) && (
         <>
           {" "}
           <span className="markdown-address">({url.host})</span>
