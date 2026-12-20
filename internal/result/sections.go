@@ -176,6 +176,8 @@ func scoreChanges(before, after *Measurement) body {
 	switch {
 	case before == nil:
 		return body{"- Score changes: not known, because the commit the card started from was not measured.\n"}
+	case after.Tools == "":
+		return body{"- Score changes: not compared, because the quality tools did not run on the final commit.\n"}
 	case before.Tools != after.Tools:
 		return body{"- Score changes: not compared, because the commit the card started from was measured by other tools.\n"}
 	}
@@ -232,11 +234,11 @@ func failed(after *Measurement) body {
 	}
 	if len(items) == 0 {
 		if len(after.Commands)+len(after.Runs) == 0 {
-			return body{"- Failed checks: none ran on the final commit.\n"}
+			return body{"- Checks that did not pass: none ran on the final commit.\n"}
 		}
-		return body{"- Failed checks: none.\n"}
+		return body{"- Checks that did not pass: none.\n"}
 	}
-	return body{"- Failed checks: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
+	return body{"- Checks that did not pass: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
 }
 
 // command is a command of the recipe on one line: its step, the command,
@@ -278,6 +280,8 @@ func testingSection(before, after *Measurement) body {
 	switch {
 	case before == nil:
 		return append(b, "The commit the card started from was not measured, so these are the scores of the final commit alone:\n\n", table(nil, after))
+	case after.Tools == "":
+		return append(b, "The quality tools did not run on the final commit, so these are its scores alone:\n\n", table(nil, after))
 	case before.Tools != after.Tools:
 		return append(b, "The commit the card started from, "+code(short(before.Commit))+", was measured by other tools, so these are the scores of the final commit alone:\n\n", table(nil, after))
 	}

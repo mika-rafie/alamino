@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 )
 
@@ -25,7 +26,10 @@ func TestMain(m *testing.M) {
 	}
 	// The command prints moments in the time of the place it runs in.
 	time.Local = time.UTC
-	gittest.Main(m, removeAgents)
+	os.Exit(gittest.With(func() int {
+		defer removeAgents()
+		return fakegh.With(m.Run)
+	}))
 }
 
 // useHome gives the command a home of its own for one test, and keeps the

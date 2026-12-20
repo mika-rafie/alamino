@@ -118,9 +118,9 @@ type Step struct {
 	// that comes from outside the app, such as why a turn failed.
 	Note string `json:"note"`
 	// Controls is what can be done at the step, each enabled or disabled
-	// with its reason. Only the step the card is at holds controls: Start,
-	// Answer and Retry, as the task's own controls say them. Approving comes
-	// with the change that does it.
+	// with its reason. Only the step the card is at holds the task's Start,
+	// Answer and Retry, as the task's own controls say them, and the approve
+	// step holds Approve.
 	Controls []Control `json:"controls"`
 }
 
@@ -228,9 +228,8 @@ const (
 	PullRequestClosed PullRequestState = "closed"
 )
 
-// PullRequestFacts is what is recorded of the pull request of a card. The
-// zero value says there is none, which is all that is recorded until the end
-// of a card fills these.
+// PullRequestFacts is what is recorded of the pull request of a card, as
+// CardEndFacts.Summary gives it. The zero value says there is none.
 type PullRequestFacts struct {
 	// State says whether the card has a pull request, and where it stands.
 	State PullRequestState
@@ -292,6 +291,9 @@ type CardFacts struct {
 //
 // A closed task has no line: its card has ended, and its closing says where
 // it stands. Only a merged pull request says more.
+//
+// The card of an open task holds back its closing (closingHeld), and Done
+// and Drop say why.
 func Of(f Facts) Status {
 	s := ofTask(f)
 	s.Steps, s.Waits = []Step{}, []Wait{}
@@ -307,6 +309,43 @@ func Of(f Facts) Status {
 	at := place(*f.Card, stepControls(s.Controls))
 	s.State, s.Label, s.Lane, s.Steps, s.Waits = at.state, at.label, at.lane, at.steps, at.waits
 	return s
+}
+
+// closingHolds are why the task of an open card cannot be closed, in the
+// order the first that holds is given. They are one rule: a task with a card
+// is not closed until the cleanup of a dropped card exists, and each says
+// what closing would leave behind. Each reads only the facts of the card.
+var closingHolds = []func(CardFacts) string{
+	func(c CardFacts) string {
+		if c.Run.Running == NotRunning {
+			return ""
+		}
+		return "A turn of this task is running, and closing the task would leave the turn with no card."
+	},
+	func(c CardFacts) string {
+		// The pull request would stay open on GitHub with nothing in the
+		// app to merge it or clean up after it.
+		if c.PullRequest.State != PullRequestOpen {
+			return ""
+		}
+		return fmt.Sprintf("%s of this card is open: approve it, or close it on GitHub and show it, before the task is closed.", c.PullRequest.name())
+	},
+	func(CardFacts) string {
+		// Every card owns its worktree and the turns of its roles until the
+		// cleanup of a card exists.
+		return "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
+	},
+}
+
+// closingHeld says why the task of an open card cannot be closed, the first
+// of closingHolds that holds, and is empty when none does.
+func (c CardFacts) closingHeld() string {
+	for _, hold := range closingHolds {
+		if why := hold(c); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // placed is where an open card stands.
@@ -378,6 +417,8 @@ func place(c CardFacts, controls []Control) placed {
 	mark, note := StepCurrent, ""
 
 	holder := c.holder()
+	// again says a role has the card, whatever became of its pull request.
+	again := false
 	switch {
 	case c.Unreadable != "":
 		// Nothing is known of where the card is, so it stands at the start
@@ -396,14 +437,15 @@ func place(c CardFacts, controls []Control) placed {
 
 	case holder != "" || len(c.Questions) > 0 || c.Run.Running != NotRunning || c.Run.Preparation != "":
 		// A role has the card, whatever became of its pull request.
+		again = true
 		p.lane = c.laneOf(holder, behind)
 		var doing string
 		p.state, p.label, mark, doing, p.waits = c.turn(holder)
-		again := ""
+		back := ""
 		if i := c.index(holder); i >= 0 && i < behind {
-			again = holder + " has the card again."
+			back = holder + " has the card again."
 		}
-		note = sentences(again, doing)
+		note = sentences(back, doing)
 
 	case pr.State == PullRequestOpen:
 		p.state, p.label = InReview, "In review"
@@ -455,6 +497,9 @@ func place(c CardFacts, controls []Control) placed {
 			steps[i].Controls = slices.Clone(controls)
 		}
 	}
+	// Approve is at its step whatever the card does, enabled only while
+	// the card is there and nothing recorded holds it back.
+	steps[approve].Controls = []Control{pr.approveControl(again || c.Unreadable != "")}
 	p.steps = steps
 	return p
 }

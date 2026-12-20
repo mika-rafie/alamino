@@ -18,13 +18,15 @@ import (
 
 // Main runs the tests of a package with git cut off from the configuration
 // of the person and of the system, and from what a parent git process or an
-// agent harness left in the environment. Call it from TestMain. Each of
-// after runs once the tests have, for what they leave behind them.
-func Main(m *testing.M, after ...func()) {
-	os.Exit(run(m, after))
+// agent harness left in the environment. Call it from TestMain.
+func Main(m *testing.M) {
+	os.Exit(With(m.Run))
 }
 
-func run(m *testing.M, after []func()) int {
+// With is Main for a package whose TestMain prepares more: it runs the
+// tests, given as run (m.Run, or a function that calls it), with git cut off
+// in the same way, and returns their exit code.
+func With(run func() int) int {
 	dir, err := os.MkdirTemp("", "alamino-git-tests-")
 	if err != nil {
 		panic(err)
@@ -47,10 +49,7 @@ func run(m *testing.M, after []func()) int {
 	} {
 		must(os.Unsetenv(key))
 	}
-	for _, f := range after {
-		defer f()
-	}
-	return m.Run()
+	return run()
 }
 
 func must(err error) {

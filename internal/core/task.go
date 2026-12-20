@@ -354,7 +354,7 @@ func (c *Core) band(ctx context.Context, project db.Project, cards started) (Pro
 		if i, onBoard := at[task.Status.Lane]; onBoard {
 			band.Lanes[i].Tasks = append(band.Lanes[i].Tasks, task)
 		}
-		if cards[row.ID] != nil {
+		if cards[row.ID] != nil && row.ClosedAs == "" {
 			band.Cards = append(band.Cards, task)
 		}
 	}

@@ -278,6 +278,20 @@ func (p *Pack) CopiesBack(name string) []Role {
 	return nil
 }
 
+// Author returns the role that writes the change a card's task asks for.
+// The roles after it go over what it wrote, and a pack says so where a role
+// first sends its commits back: the author is the role just before that
+// one. A pack in which no role sends anything back has one writer for all
+// that is known, the role a card starts with.
+func (p *Pack) Author() Role {
+	for i := 1; i < len(p.roles); i++ {
+		if p.roles[i].Propagation != ForwardOnly {
+			return p.role(i - 1)
+		}
+	}
+	return p.Entry()
+}
+
 // RolePrompt returns the role file of the role named, from this pack.
 func (p *Pack) RolePrompt(name string) (string, bool) {
 	text, ok := p.prompts[name]

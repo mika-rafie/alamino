@@ -26,6 +26,12 @@ type Forge struct {
 	// Repo is the repository as owner/name. A call that names another one
 	// is answered as GitHub answers for a repository that does not exist.
 	Repo string `json:"repo"`
+	// Git is a git repository on this machine that stands in for the one on
+	// GitHub, or empty. With one, the branches are the ones it holds, an
+	// open pull request is at the commit its branch is at there, and a merge
+	// makes its commit there, so what a test pushes with git is on the
+	// forge at once.
+	Git string `json:"git,omitempty"`
 	// Branches maps a branch to the commit at its head.
 	Branches map[string]string `json:"branches"`
 	PRs      []*PR             `json:"prs"`
@@ -53,11 +59,13 @@ type PR struct {
 	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN, and MergeState is
 	// GitHub's mergeStateStatus, such as CLEAN or BEHIND. Empty reads as
 	// MERGEABLE and CLEAN.
-	Mergeable   string   `json:"mergeable,omitempty"`
-	MergeState  string   `json:"merge_state,omitempty"`
-	MergeCommit string   `json:"merge_commit,omitempty"`
-	Files       []string `json:"files,omitempty"`
-	Comments    []string `json:"comments,omitempty"`
+	Mergeable   string `json:"mergeable,omitempty"`
+	MergeState  string `json:"merge_state,omitempty"`
+	MergeCommit string `json:"merge_commit,omitempty"`
+	// MergeSubject is the subject of the commit a merge made.
+	MergeSubject string   `json:"merge_subject,omitempty"`
+	Files        []string `json:"files,omitempty"`
+	Comments     []string `json:"comments,omitempty"`
 	// CrossRepository marks a pull request whose head is in a fork.
 	CrossRepository bool `json:"cross_repository,omitempty"`
 	// PushBeforeMerge is a commit pushed to the head branch just before a
@@ -156,6 +164,11 @@ func Load(path string) (*Forge, error) {
 	}
 	if f.Runs == nil {
 		f.Runs = map[string][]WorkflowRun{}
+	}
+	if f.Git != "" {
+		if err := f.syncGit(); err != nil {
+			return nil, fmt.Errorf("read the repository of the forge: %w", err)
+		}
 	}
 	return &f, nil
 }

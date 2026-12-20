@@ -402,7 +402,7 @@ func TestEveryActionOnATaskIsACommand(t *testing.T) {
 			t.Errorf("commandFor(%s) = %q, want %q", control.Action, got, want)
 		}
 	}
-	if got := commandFor("approve", 7); got != "in the app" {
+	if got := commandFor("no-such-action", 7); got != "in the app" {
 		t.Errorf("an action with no command is done %q, want in the app", got)
 	}
 }

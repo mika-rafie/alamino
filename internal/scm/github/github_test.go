@@ -286,6 +286,42 @@ func TestMergePassesTheExactHeadCommit(t *testing.T) {
 	}
 }
 
+func TestTheApprovedSubjectNamesTheSquashCommit(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	subject := `web: <b>add</b> $(touch x) "widgets" (#1)`
+
+	if _, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main", Subject: subject}); err != nil {
+		t.Fatal(err)
+	}
+	call, _ := fake.Last("pr", "merge")
+	if last := call.Args[len(call.Args)-1]; last != "--subject="+subject {
+		t.Fatalf("gh got %q, want the subject as its last argument", call.Args)
+	}
+	if got := fake.Forge().PR(number).MergeSubject; got != subject {
+		t.Fatalf("the squash commit is named %q, want %q", got, subject)
+	}
+
+	// A subject of more than one line would write the body of the commit.
+	fake.Change(func(f *fakegh.Forge) { f.Push("feature", featureCommit) })
+	number = openPR(t, h)
+	_, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main", Subject: "one\ntwo\n"})
+	if err == nil || fake.Forge().PR(number).State != "OPEN" {
+		t.Fatalf("a subject of two lines: %v, and the pull request is %s", err, fake.Forge().PR(number).State)
+	}
+}
+
+func TestWithNoSubjectGitHubNamesTheSquashCommit(t *testing.T) {
+	h, fake := newHost(t)
+	number := openPR(t, h)
+	if _, err := h.Merge(context.Background(), scm.Approved{Number: number, Head: featureCommit, Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.Forge().PR(number).MergeSubject; got != "feat: add widgets (#1)" {
+		t.Fatalf("the squash commit is named %q", got)
+	}
+}
+
 func TestMergeIsRefusedWhenTheHeadHasMoved(t *testing.T) {
 	h, fake := newHost(t)
 	number := openPR(t, h)

@@ -15,10 +15,10 @@ var ready = StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, Defa
 // role asks a question on, and one whose failed turn runs again elsewhere.
 var (
 	working   = CardFacts{Pack: "two-pack", Roles: []RoleFacts{{Name: "coder"}, {Name: "cleaner"}}, Next: "coder"}
-	failed    = withRun(working, RunFacts{Failed: &FailedTurn{Role: "coder", Reason: "The agent exited with code 1."}})
+	failing   = withRun(working, RunFacts{Failed: &FailedTurn{Role: "coder", Reason: "The agent exited with code 1."}})
 	unready   = withRun(working, RunFacts{Preparation: "1 of the 1 installs of the recipe did not pass."})
 	asking    = CardFacts{Pack: "two-pack", Roles: working.Roles, Next: "coder", Questions: []Question{{ID: 3, Role: "coder", Text: "How many?"}}}
-	rerunning = withRun(working, RunFacts{Running: RunningElsewhere, Failed: failed.Run.Failed})
+	rerunning = withRun(working, RunFacts{Running: RunningElsewhere, Failed: failing.Run.Failed})
 )
 
 func withRun(c CardFacts, run RunFacts) CardFacts {
@@ -31,7 +31,7 @@ var every = map[string]Facts{
 	"open":             {Closed: NotClosed},
 	"ready to start":   {Start: ready},
 	"started":          {Start: ready, Card: &working},
-	"started, failed":  {Card: &failed},
+	"started, failed":  {Card: &failing},
 	"started, unready": {Card: &unready},
 	"started, asking":  {Card: &asking},
 	"done":             {Closed: ClosedDone},
@@ -419,7 +419,7 @@ func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
 		"not started":    {Facts{Start: ready}, false, false},
 		"working":        {Facts{Card: &working}, false, false},
 		"asking":         {Facts{Card: &asking}, true, false},
-		"a turn failed":  {Facts{Card: &failed}, false, true},
+		"a turn failed":  {Facts{Card: &failing}, false, true},
 		"not prepared":   {Facts{Card: &unready}, false, true},
 		"running again":  {Facts{Card: &rerunning}, false, false},
 		"failed, passed": {Facts{Card: ptr(withRun(working, RunFacts{Failed: &FailedTurn{Role: "cleaner", Reason: "old"}}))}, false, false},
@@ -442,7 +442,7 @@ func TestAStartedTaskCannotBeClosed(t *testing.T) {
 		want string
 	}{
 		"waiting":   {working, "no owner"},
-		"failed":    {failed, "no owner"},
+		"failed":    {failing, "no owner"},
 		"asking":    {asking, "no owner"},
 		"unready":   {unready, "no owner"},
 		"running":   {withRun(working, RunFacts{Running: RunningHere}), "A turn of this task is running"},
@@ -459,7 +459,7 @@ func TestAStartedTaskCannotBeClosed(t *testing.T) {
 // The step a card is at holds the controls of the task that act on the
 // card, as the task says them, so the window draws them at the step.
 func TestTheStepACardIsAtHoldsItsStartAnswerAndRetry(t *testing.T) {
-	for name, card := range map[string]CardFacts{"working": working, "failed": failed, "unready": unready, "asking": asking} {
+	for name, card := range map[string]CardFacts{"working": working, "failed": failing, "unready": unready, "asking": asking} {
 		s := Of(Facts{Card: &card})
 		var want []Control
 		for _, action := range []Action{Start, Answer, Retry} {
@@ -468,6 +468,8 @@ func TestTheStepACardIsAtHoldsItsStartAnswerAndRetry(t *testing.T) {
 		}
 		for _, step := range s.Steps {
 			switch {
+			case step.Kind == ApproveStep:
+				// The approve step holds Approve, whatever the card does.
 			case step.State == StepNotReached || step.State == StepDone:
 				if len(step.Controls) != 0 {
 					t.Errorf("%s: the step %s, %s, holds %+v", name, step.ID, step.State, step.Controls)

@@ -25,6 +25,7 @@ var migrations = []migration{
 	{name: "setup confirmed and checked", sql: setupConfirmedStep},
 	{name: "quality samples", sql: qualitySampleStep},
 	{name: "cards and handoffs", sql: cardsStep},
+	{name: "pull requests of cards", sql: cardPullRequestStep},
 	{name: "role turns", sql: roleTurnsStep},
 }
 
@@ -283,6 +284,43 @@ CREATE TABLE card_question (
 	CHECK ((answer = '') = (answered_at = ''))
 ) STRICT;
 CREATE INDEX card_question_by_item ON card_question (item_id);
+`
+
+// A card that was fully run has at most one pull request, opened by the app
+// from the card's branch into the branch base of the same repository.
+// opened_commit is the head it was opened at, and shown_commit the head a
+// person was last shown, which is the only one they can approve. sample_id
+// is the measurement of shown_commit, which holds the app's own test run on
+// it: how many of the recipe's test commands passed and failed, and never
+// what one printed.
+//
+// What GitHub says of a pull request is read when it is shown and not kept,
+// but for what must be known with GitHub out of reach: merged_at and
+// merge_commit once it was merged, and closed_at when it was last seen
+// closed without a merge. Its status is derived from this row and from what
+// GitHub answers, and never stored.
+//
+// A sample taken for a card names the card. It is of a commit of the card's
+// branch, or of the commit the card started from, measured for the card, so
+// it is no part of the history of the project's default branch.
+const cardPullRequestStep = `
+ALTER TABLE quality_sample ADD COLUMN card_id INTEGER REFERENCES card (id) ON DELETE CASCADE;
+CREATE INDEX quality_sample_by_card ON quality_sample (card_id) WHERE card_id IS NOT NULL;
+CREATE TABLE card_pull_request (
+	card_id       INTEGER PRIMARY KEY REFERENCES card (id) ON DELETE CASCADE,
+	number        INTEGER NOT NULL CHECK (number > 0),
+	base          TEXT NOT NULL CHECK (base <> ''),
+	opened_at     TEXT NOT NULL CHECK (opened_at <> ''),
+	opened_commit TEXT NOT NULL CHECK (opened_commit <> ''),
+	shown_commit  TEXT NOT NULL CHECK (shown_commit <> ''),
+	shown_at      TEXT NOT NULL CHECK (shown_at <> ''),
+	sample_id     INTEGER NOT NULL REFERENCES quality_sample (id),
+	merged_at     TEXT NOT NULL DEFAULT '',
+	merge_commit  TEXT NOT NULL DEFAULT '',
+	closed_at     TEXT NOT NULL DEFAULT '',
+	CHECK ((merged_at = '') = (merge_commit = '')),
+	CHECK (merged_at = '' OR closed_at = '')
+) STRICT;
 `
 
 // A role turn is one call of the agent of a role on an inbox item of a card:

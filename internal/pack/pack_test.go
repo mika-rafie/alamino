@@ -128,6 +128,44 @@ func TestTheCopiesBackFollowThePropagationOfTheSender(t *testing.T) {
 	}
 }
 
+func TestTheAuthorIsTheRoleBeforeTheFirstThatSendsItsCommitsBack(t *testing.T) {
+	for name, want := range map[string]string{"pair": "maker", "relay": "maker"} {
+		if got := packtest.Pack(t, name).Author().Name; got != want {
+			t.Errorf("the author of %s is %q, want %s", name, got, want)
+		}
+	}
+	// Every carried pack has one, and it is never a role that sends back.
+	carried, err := pack.Builtin()
+	if err != nil {
+		t.Fatalf("Builtin: %v", err)
+	}
+	for _, name := range carried.Names() {
+		p, _ := carried.Pack(name)
+		author := p.Author()
+		if _, ok := p.Role(author.Name); !ok {
+			t.Errorf("the author of %s, %q, is no role of it", name, author.Name)
+		}
+		if got := p.CopiesBack(author.Name); len(got) != 0 {
+			t.Errorf("the author of %s sends its commits back to %v", name, roleNames(got))
+		}
+		if next, ok := p.Next(author.Name); !ok || len(p.CopiesBack(next.Name)) == 0 {
+			t.Errorf("the role after the author of %s, %q, sends nothing back", name, next.Name)
+		}
+	}
+	// A pack in which nothing is sent back is written by the role a card
+	// starts with, wherever its line is.
+	p := open(t, library("window planner codex planner\nwindow lead codex master\nwindow last codex last\n", "planner", "lead", "last"))
+	if got := p.Author().Name; got != "lead" {
+		t.Errorf("Author = %q, want lead", got)
+	}
+	// The first role is never before another, so a second role that sends
+	// back makes the first the author.
+	p = open(t, library("window lead codex master\nwindow second codex second back-all\n", "lead", "second"))
+	if got := p.Author().Name; got != "lead" {
+		t.Errorf("Author = %q, want lead", got)
+	}
+}
+
 func TestANameThatIsNoRoleOfThePackHasNothing(t *testing.T) {
 	p := packtest.Pack(t, "pair")
 	if _, ok := p.Role("ghost"); ok {

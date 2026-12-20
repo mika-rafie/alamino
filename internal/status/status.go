@@ -1,15 +1,16 @@
 // Package status derives where a task stands and what can be done with it,
 // what can be done with an item of a plan, where the setup recipe of a
-// project stands, where the quality tools stand, and whether a project can be
-// measured.
+// project stands, where the quality tools stand, whether a project can be
+// measured, and where the pull request of a card stands.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The status of a started task, with its lane
-// among the roles of its pack and its line of steps, is in card.go. The window and the alamino command both show
-// what Of, OfPlanItem, OfRecipe, OfTools and OfMeasurement return, and the core
-// refuses an action
-// whose control they disabled, so the screen, the command and the guard all
-// follow one rule.
+// among the roles of its pack and its line of steps, is in card.go, and where
+// the pull request of a card stands in pullrequest.go. The window and the
+// alamino command both show what Of, OfPlanItem, OfRecipe, OfTools,
+// OfMeasurement and OfPullRequest return, and the core refuses an action whose
+// control they disabled, so the screen, the command and the guard all follow
+// one rule.
 package status
 
 import (
@@ -173,7 +174,7 @@ const StartWithoutRecipe = "A project without a confirmed recipe cannot be measu
 // structure was read, whose default branch is known and whose recipe a
 // person confirmed, since the worktree of its card is made ready with the
 // recipe's commands. A started task is closed only when nothing of its card
-// holds it open (closeBlocked).
+// holds it open (closingHeld).
 func openControls(f Facts) []Control {
 	list := controls("")
 	disable := func(action Action, reason string) {
@@ -194,7 +195,7 @@ func openControls(f Facts) []Control {
 		case card.Run.Running != NotRunning:
 			disable(Retry, "A turn of this task is running.")
 		}
-		if why := card.closeBlocked(); why != "" {
+		if why := card.closingHeld(); why != "" {
 			disable(MarkDone, why)
 			disable(Drop, why)
 		}
@@ -213,37 +214,6 @@ func openControls(f Facts) []Control {
 		disable(Start, fmt.Sprintf("This program does not carry the pack %q.", s.Pack))
 	}
 	return list
-}
-
-// closeRules are why a task with a card cannot be closed, in the order the
-// first that holds is given. Each reads only the facts of the card. They are
-// one rule: a task with a card cannot be closed until the cleanup of a
-// dropped card exists, and each entry says what closing would leave behind.
-var closeRules = []struct {
-	holds  func(CardFacts) bool
-	reason string
-}{
-	{
-		holds:  func(c CardFacts) bool { return c.Run.Running != NotRunning },
-		reason: "A turn of this task is running, and closing the task would leave the turn with no card.",
-	},
-	{
-		// Every card owns its worktree and the turns of its roles until
-		// the cleanup of a card exists.
-		holds:  func(CardFacts) bool { return true },
-		reason: "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner.",
-	},
-}
-
-// closeBlocked is why the task of a card cannot be closed, the first of
-// closeRules that holds, and empty when none does.
-func (c CardFacts) closeBlocked() string {
-	for _, rule := range closeRules {
-		if rule.holds(c) {
-			return rule.reason
-		}
-	}
-	return ""
 }
 
 // closed is the status of a task nothing more can be done with.
