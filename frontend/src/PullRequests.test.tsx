@@ -623,6 +623,44 @@ describe("Update from base", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(refusal);
     expect(screen.queryByRole("group", { name: "The update that runs now" })).toBeNull();
   });
+
+  it("says what an update did when its answer comes before its first step, after an earlier update ended", async () => {
+    let pr = aReturnablePullRequest();
+    const answers = [anUpdate({ made: "facade0123456789" }), anUpdate({ upToDate: true })];
+    const updateFromBase = vi.fn(() => Promise.resolve(answers[updateFromBase.mock.calls.length - 1] ?? anUpdate()));
+    const stand = show({ showPullRequest: () => Promise.resolve(pr), updateFromBase });
+
+    // The first update ends, and what it did stays.
+    const controls = await startTheUpdate(stand, (now) => {
+      pr = now;
+    });
+    pr = aReturnablePullRequest();
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "ended" }));
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole("status", { name: "What the update did" })).textContent).toContain(
+      "as facade012345",
+    );
+
+    // The second has nothing to merge, and its answer comes before its steps.
+    await act(async () => {
+      fireEvent.click(within(controls).getByRole("button", { name: "Update from base" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(updateFromBase).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      stand.openStep(updateStep({ kind: "begun" }));
+      stand.openStep(updateStep({ kind: "ended" }));
+      await Promise.resolve();
+    });
+
+    const said = await screen.findByRole("status", { name: "What the update did" });
+    expect(said.textContent).toBe(
+      "The branch of task 5 has commit beef01234567 of main already: nothing was merged.Dismiss",
+    );
+  });
 });
 
 describe("Send back and Update from base disabled", () => {

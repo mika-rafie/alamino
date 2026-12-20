@@ -1,6 +1,6 @@
 // The openings of pull requests this window starts, and the updates of a
 // card from its base, and how each goes as it runs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { startRun } from "./check";
 import type { OpenStep, Update } from "./core";
@@ -77,14 +77,15 @@ export interface Openings {
 
 /**
  * The run of an opening or an update after one more step. opened says the
- * pull request was opened when the window started the run.
+ * pull request was opened when the window started the run, and seq counts
+ * the runs of the task that began, this one with them.
  */
-function after(run: OpenRun | undefined, told: OpenStep, opened: boolean): OpenRun {
+function after(run: OpenRun | undefined, told: OpenStep, opened: boolean, seq: number): OpenRun {
   // Each run begins afresh, whatever the one before it left.
   const now: OpenRun =
     run === undefined || told.kind === "begun"
       ? {
-          seq: (run?.seq ?? 0) + 1,
+          seq,
           fromBase: told.fromBase,
           opened: !told.fromBase && opened,
           measurements: [],
@@ -141,6 +142,20 @@ function without(
   return Object.fromEntries(Object.entries(runs).filter(([told]) => told !== String(task)));
 }
 
+/** What the Go side answered for an update of a task, and how many runs of the task had begun when it was asked. */
+interface Answer {
+  since: number;
+  done: Update;
+}
+
+/** The answers without the one of a task. */
+function withoutAnswer(answers: Partial<Record<number, Answer>>, task: number): Partial<Record<number, Answer>> {
+  if (answers[task] === undefined) {
+    return answers;
+  }
+  return Object.fromEntries(Object.entries(answers).filter(([asked]) => asked !== String(task)));
+}
+
 /**
  * Follows the openings and the updates this window starts, from the steps the
  * Go side tells. The app holds it, whichever screen is shown, so a run that
@@ -149,7 +164,13 @@ function without(
  */
 export function useOpenings(): Openings {
   const core = useCore();
-  const [runs, setRuns] = useState<Partial<Record<number, OpenRun>>>({});
+  const [told, setTold] = useState<Partial<Record<number, OpenRun>>>({});
+  // The answer of the last update of each task, which belongs to the first
+  // update that began after it was asked, whether its answer or its first
+  // step came first.
+  const [answers, setAnswers] = useState<Partial<Record<number, Answer>>>({});
+  // How many runs of each task began.
+  const begun = useRef(new Map<number, number>());
   // The start of each task whose run was asked for and has not begun yet.
   const starting = useRef(new Map<string, () => void>());
   // Whether the pull request of each task was opened when the window last started its opening.
@@ -157,14 +178,18 @@ export function useOpenings(): Openings {
 
   useEffect(
     () =>
-      core.onOpen((told) => {
-        const wasOpened = opened.current.get(told.task) ?? false;
-        setRuns((before) => ({
+      core.onOpen((step) => {
+        const wasOpened = opened.current.get(step.task) ?? false;
+        if (step.kind === "begun") {
+          begun.current.set(step.task, (begun.current.get(step.task) ?? 0) + 1);
+        }
+        const seq = begun.current.get(step.task) ?? 0;
+        setTold((before) => ({
           ...before,
-          [told.task]: after(before[told.task], told, wasOpened),
+          [step.task]: after(before[step.task], step, wasOpened, seq),
         }));
-        if (told.kind === "begun") {
-          starting.current.get(String(told.task))?.();
+        if (step.kind === "begun") {
+          starting.current.get(String(step.task))?.();
         }
       }),
     [core],
@@ -179,27 +204,40 @@ export function useOpenings(): Openings {
   );
 
   const update = useCallback(
-    (task: number) =>
-      startRun(starting.current, String(task), () =>
+    (task: number) => {
+      const since = begun.current.get(task) ?? 0;
+      setAnswers((before) => withoutAnswer(before, task));
+      return startRun(starting.current, String(task), () =>
         core.updateFromBase(task).then((done) => {
           // The answer comes once the update ended, and its steps may still
-          // be on their way: it is kept with the run they began.
-          setRuns((before) => {
-            const run = before[task];
-            return run?.fromBase === true ? { ...before, [task]: { ...run, outcome: done } } : before;
-          });
+          // be on their way, its first one too: it is kept apart, and
+          // joined to the run it began.
+          setAnswers((before) => ({ ...before, [task]: { since, done } }));
           return done;
         }),
-      ),
+      );
+    },
     [core],
   );
 
+  const runs = useMemo(() => {
+    const joined = { ...told };
+    for (const [task, answer] of Object.entries(answers)) {
+      const run = joined[Number(task)];
+      if (answer !== undefined && run?.fromBase === true && run.seq > answer.since) {
+        joined[Number(task)] = { ...run, outcome: answer.done };
+      }
+    }
+    return joined;
+  }, [told, answers]);
+
   const forget = useCallback((task: number) => {
-    setRuns((before) => without(before, task, (run) => run.ended && !run.fromBase && !run.opened));
+    setTold((before) => without(before, task, (run) => run.ended && !run.fromBase && !run.opened));
   }, []);
 
   const dismiss = useCallback((task: number) => {
-    setRuns((before) => without(before, task, (run) => run.ended));
+    setTold((before) => without(before, task, (run) => run.ended));
+    setAnswers((before) => withoutAnswer(before, task));
   }, []);
 
   return { runs, start, update, forget, dismiss };
