@@ -257,6 +257,46 @@ func TestAMissingFactIsSaidPlainly(t *testing.T) {
 	}
 }
 
+// A quality tool that did not run because the tools are not set up did not
+// fail: it is said to be not measured, with why, and the checks that did not
+// pass count only what ran.
+func TestAToolThatWasNotSetUpIsNotMeasuredRatherThanFailed(t *testing.T) {
+	f := cardOf(t, packtest.Pack(t, "pair"), "maker")
+	f.After.Runs = []ToolRun{
+		{Tool: "crapper", Outcome: setup.Skipped, Note: ToolsNotSetUp},
+		{Tool: "dryer", Outcome: setup.Skipped, Note: ToolsNotSetUp},
+		{Tool: "mutator", Outcome: setup.Skipped, Note: "it`s held"},
+	}
+	pr, err := Compose(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStructure(t, pr.Body)
+	for _, said := range []string{
+		"- Checks that did not pass: 1.\n",
+		"- Not measured: the quality tools `crapper` and `dryer`, because the quality tools are not set up.\n",
+		"- Not measured: the quality tool `mutator`, because ``it`s held``.\n",
+	} {
+		if !strings.Contains(pr.Body, said) {
+			t.Errorf("the body does not say %q:\n%s", said, pr.Body)
+		}
+	}
+	if strings.Contains(pr.Body, ": skipped") {
+		t.Errorf("a tool that did not run is said to be a check that did not pass:\n%s", pr.Body)
+	}
+
+	// With no command and no tool that ran, none ran.
+	f.After.Commands = nil
+	if pr, _ = Compose(f); !strings.Contains(pr.Body, "- Checks that did not pass: none ran on the final commit.\n") {
+		t.Errorf("the body does not say no check ran:\n%s", pr.Body)
+	}
+	// With what ran passing, none failed.
+	f.After.Runs = append(f.After.Runs, ToolRun{Tool: "crapper", Outcome: setup.Passed})
+	if pr, _ = Compose(f); !strings.Contains(pr.Body, "- Checks that did not pass: none.\n") {
+		t.Errorf("the body does not say no check failed:\n%s", pr.Body)
+	}
+}
+
 func TestScoresAreComparedOnlyWhenBothCommitsWereMeasuredByTheSameTools(t *testing.T) {
 	f := cardOf(t, packtest.Pack(t, "pair"), "maker")
 	f.After.Scores.Coverage = nil

@@ -22,6 +22,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/quality"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/recipe"
+	"github.com/mika-rafie/alamino/internal/result"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
 	"github.com/mika-rafie/alamino/internal/survey"
@@ -413,7 +414,7 @@ func (c *Core) measure(ctx context.Context, row db.Project, r recipe.Recipe, sur
 	)
 	if !t.tools {
 		for _, tool := range []string{qualitytools.Crapper, qualitytools.Dryer, qualitytools.Mutator} {
-			skipped := ToolRun{Tool: tool, Outcome: setup.Skipped, Note: "the quality tools are not set up"}
+			skipped := ToolRun{Tool: tool, Outcome: setup.Skipped, Note: result.ToolsNotSetUp}
 			detail.Tools = append(detail.Tools, skipped)
 			if opts.Tool != nil {
 				opts.Tool(skipped)

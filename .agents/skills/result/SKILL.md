@@ -44,7 +44,10 @@ No summary is drafted, so the text lists the changed files.
 - Every section is stated from facts.
   A fact that was not recorded is said to be missing in plain words, never shown as a zero, and a score not taken is "not taken".
   Regression: `TestAMissingFactIsSaidPlainly`.
-- The Risk Assessment holds measured facts only: size and areas of the diff, the files changed only by roles after `Author`, the files no recorded role changed, the scores that got worse or were not taken again, the surviving mutants and the checks that did not pass.
+- A quality tool that did not run (`setup.Skipped`) did not fail: the checks that did not pass count only what ran, and each such tool is listed as not measured with the note of its run, the tools of one note together.
+  The one note the body writes as it is is `ToolsNotSetUp`, which `internal/core/measure.go` records, and any other is text from outside.
+  Regression: `TestAToolThatWasNotSetUpIsNotMeasuredRatherThanFailed`.
+- The Risk Assessment holds measured facts only: size and areas of the diff, the files changed only by roles after `Author`, the files no recorded role changed, the scores that got worse or were not taken again, the surviving mutants, the checks that did not pass and the tools that did not run.
   It gives no level of risk, since nothing measures one.
   Regression: `TestTheFilesChangedOnlyAfterTheAuthorAreNamed`.
 - Two measurements are compared only when they name the same tools, as in the window.

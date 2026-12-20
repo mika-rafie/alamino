@@ -134,6 +134,10 @@ const (
 	WaitFailed WaitKind = "failed"
 	// WaitApproval is a pull request that can be approved.
 	WaitApproval WaitKind = "approval"
+	// WaitUpdate is an open pull request that can be brought up to date
+	// with the card, which went down its pack again to a commit the pull
+	// request does not show.
+	WaitUpdate WaitKind = "update"
 )
 
 // Wait is one thing about a task that waits on the person.
@@ -285,6 +289,12 @@ type PullRequestFacts struct {
 	// not show yet: the pull request step is current until it is brought up
 	// to date.
 	Outdated bool
+	// OpenBlocked is why the pull request cannot be brought up to date now:
+	// the reason of the disabled Open control, which updates an open pull
+	// request. It is read only while State is PullRequestOpen and Outdated,
+	// and an outdated pull request with no such reason waits for the person
+	// to update it.
+	OpenBlocked string
 	// SendBackBlocked and UpdateBlocked are why the card of the pull request
 	// cannot be sent back or updated from its base now, the reasons of the
 	// disabled controls, and empty when they can. They are read only while
@@ -538,7 +548,12 @@ func place(c CardFacts, controls []Control) placed {
 
 	case pr.State == PullRequestOpen && pr.Outdated:
 		p.state, p.label = InReview, "In review"
-		note = "The card's branch is at a commit the pull request does not show yet: update the pull request."
+		if pr.OpenBlocked != "" {
+			note = sentences(pr.name()+" does not show the card's new commits yet.", pr.OpenBlocked)
+			break
+		}
+		mark, note = StepWaiting, pr.name()+" waits to be updated with the card's new commits."
+		p.waits = append(p.waits, Wait{Kind: WaitUpdate, Label: "Update", What: note})
 
 	case pr.State == PullRequestOpen && c.FullyRun:
 		p.state, p.label = InReview, "In review"

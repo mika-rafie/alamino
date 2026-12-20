@@ -313,27 +313,36 @@ func printStarted(ctx context.Context, out io.Writer, c *core.Core) error {
 
 // cardState is where the card of a started task stands, on one line, with
 // the command that moves it when a person is waited for. What waits on the
-// person is its status's; what runs is the card's.
+// person, and where a card in review stands, is its status's, and a command
+// is named only for what the status says can be done: a wait it lists, or a
+// control it enables. What runs is the card's.
 func cardState(task core.Task) string {
 	card := task.Card
 	for _, wait := range task.Status.Waits {
+		what := printable(strings.TrimSuffix(wait.What, "."))
 		switch wait.Kind {
 		case status.WaitQuestion:
-			return fmt.Sprintf("%s: alamino card answer %d \"<answer>\"", printable(strings.TrimSuffix(wait.What, ".")), task.ID)
+			return fmt.Sprintf("%s: alamino card answer %d \"<answer>\"", what, task.ID)
 		case status.WaitFailed:
 			if control, _ := task.Status.Control(status.Retry); control.Enabled {
-				return fmt.Sprintf("%s: alamino card retry %d", printable(strings.TrimSuffix(wait.What, ".")), task.ID)
+				return fmt.Sprintf("%s: alamino card retry %d", what, task.ID)
 			}
-			return printable(strings.TrimSuffix(wait.What, "."))
+			return what
+		case status.WaitUpdate:
+			return fmt.Sprintf("%s: alamino pr open %d", what, task.ID)
+		case status.WaitApproval:
+			return fmt.Sprintf("%s: alamino pr approve %d", what, task.ID)
 		}
 	}
 	switch {
 	case task.Status.State == status.FullyRun:
 		return "went down the whole " + printable(card.Pack) + " pack"
-	case task.Status.State == status.InReview && atStep(task.Status, status.PullRequestStep):
-		// Given back from its pull request, it went down its pack again.
-		return fmt.Sprintf("went down the whole %s pack again, which its pull request does not show yet: alamino pr open %d", printable(card.Pack), task.ID)
 	case task.Status.State == status.InReview:
+		// Its pull request is held for a reason, which the step the card is
+		// at says.
+		if note := noteOfStepAt(task.Status); note != "" {
+			return printable(strings.TrimSuffix(note, "."))
+		}
 		return fmt.Sprintf("its pull request is open: alamino pr show %d", task.ID)
 	case card.Turn != nil && card.Runner == core.Nowhere:
 		// What no program runs was left going on by one that stopped.
@@ -354,15 +363,15 @@ func cardState(task core.Task) string {
 	return "no role has anything to do"
 }
 
-// atStep says the card of a status is at a step of a kind: that step is the
-// current one of its line.
-func atStep(s status.Status, kind status.StepKind) bool {
+// noteOfStepAt is the note of the step the card of a status is at: the one
+// step its line has neither behind nor ahead of the card.
+func noteOfStepAt(s status.Status) string {
 	for _, step := range s.Steps {
-		if step.Kind == kind && step.State == status.StepCurrent {
-			return true
+		if step.State != status.StepDone && step.State != status.StepNotReached {
+			return step.Note
 		}
 	}
-	return false
+	return ""
 }
 
 // printCard adds what is known of the card of a started task to the table

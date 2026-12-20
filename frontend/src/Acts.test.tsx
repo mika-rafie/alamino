@@ -471,6 +471,29 @@ describe("The way to the pull request", () => {
     expect(showPullRequest).toHaveBeenCalledWith(5);
   });
 
+  it("goes there from a pull request that waits to be updated, with the words of the status", async () => {
+    const showPullRequest = vi.fn(() => Promise.resolve(thePullRequest));
+    const what = "Pull request #12 waits to be updated with the card's new commits.";
+    const outdated: Task = {
+      ...inReview,
+      status: {
+        ...inReview.status,
+        steps: line(2, "waiting", [], noApproval).map((step) =>
+          step.kind === "pull-request" ? { ...step, note: what } : step,
+        ),
+        waits: [{ kind: "update", label: "Update", what, text: "", question: 0 }],
+      },
+    };
+    renderApp({ showPullRequest }, [outdated]);
+
+    const waiting = await screen.findByRole("region", { name: /^Waiting on you/ });
+    expect(waiting.textContent).toContain(what);
+    fireEvent.click(within(waiting).getByRole("button", { name: /^See the pull request/ }));
+
+    expect(await screen.findByRole("article")).toBeTruthy();
+    expect(showPullRequest).toHaveBeenCalledWith(5);
+  });
+
   it("goes there from the steps in the panel of the task", async () => {
     const showPullRequest = vi.fn(() => Promise.resolve(thePullRequest));
     renderApp({ showPullRequest }, [inReview]);

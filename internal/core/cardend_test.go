@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -280,22 +282,36 @@ func TestATaskIsNotClosedWhileATurnOfItsCardRunsOrWaits(t *testing.T) {
 
 // stays starts a process that stands in a folder until it is stopped, as a
 // process a killed program left in a worktree does, and returns a channel
-// that is closed once it ended.
+// that is closed once it ended. The shell that starts it ends at once, so
+// it is no process of this one, as what a killed program left is not: the
+// stop leaves alone what this program runs.
 func stays(t *testing.T, dir string) <-chan struct{} {
 	t.Helper()
-	program := standin.Write(t, filepath.Join(t.TempDir(), "stays"), "#!/bin/sh\nexec sleep 600\n")
+	program := standin.Write(t, filepath.Join(t.TempDir(), "stays"),
+		"#!/bin/sh\nsleep 600 </dev/null >/dev/null 2>&1 &\necho $!\n")
 	cmd := exec.Command(program)
 	cmd.Dir = dir
-	if err := cmd.Start(); err != nil {
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("the process that stays did not say its pid: %q", out)
+	}
+	left, err := os.FindProcess(pid)
+	if err != nil {
 		t.Fatal(err)
 	}
 	ended := make(chan struct{})
 	go func() {
-		_ = cmd.Wait()
+		for left.Signal(syscall.Signal(0)) == nil {
+			time.Sleep(20 * time.Millisecond)
+		}
 		close(ended)
 	}()
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		_ = left.Kill()
 		<-ended
 	})
 	return ended

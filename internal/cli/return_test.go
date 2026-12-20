@@ -18,7 +18,7 @@ func TestACardIsSentBackFromItsPullRequestAndThePullRequestBroughtUpToDate(t *te
 	t.Chdir(t.TempDir())
 	downThePack(t, dir)
 	ok(t, "pr", "open", "1")
-	where(t, "an open pull request", "its pull request is open: alamino pr show 1")
+	where(t, "an open pull request", "Pull request #1 waits for your approval: alamino pr approve 1")
 
 	// The comment can hold what a terminal or a shell would obey: it is
 	// passed on as typed, and printed as text.
@@ -50,7 +50,7 @@ You cannot
 	// The card goes down its pack again, and its pull request is brought up
 	// to date.
 	downThePack(t, dir)
-	where(t, "a card that went down its pack again", "went down the whole two-pack pack again, which its pull request does not show yet: alamino pr open 1")
+	where(t, "a card that went down its pack again", "Pull request #1 waits to be updated with the card's new commits: alamino pr open 1")
 	head := gittest.Run(t, dir, "rev-parse", "HEAD")
 	if shown := ok(t, "pr", "show", "1"); !strings.Contains(shown, "  Update the pull request  alamino pr open 1\n") ||
 		!regexp.MustCompile(`\n  Approve +The card's branch is at `+head[:12]+`, which the pull request does not show yet`).MatchString(shown) {

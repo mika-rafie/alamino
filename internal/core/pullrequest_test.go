@@ -283,6 +283,9 @@ func TestAPullRequestIsOpenedWithItsFiveSectionsInTheConventionOfTheProject(t *t
 				"- `api/app/main.py` (+" + itoa(int64(len(c.roles))) + " -0)",
 				"The app ran the recipe on the final commit, `" + head[:12] + "`",
 				"`crapper` skipped",
+				// The tools are not set up here, which is no check that failed.
+				"- Checks that did not pass: none.",
+				"- Not measured: the quality tools `crapper`, `dryer` and `mutator`, because the quality tools are not set up.",
 				"The commit the card started from was not measured",
 				"The card went down the pack `" + c.pack + "`",
 			} {

@@ -343,6 +343,41 @@ func TestSweepNeverSignalsItselfOrItsAncestors(t *testing.T) {
 	}
 }
 
+// TestSweepNeverSignalsWhatThisProgramRuns pins that a process this program
+// started and still runs is left, with what it started in turn, even when it
+// stands in the worktree swept: a git command the program runs there at that
+// moment for another of its jobs is its own, and a leftover is never one of
+// its descendants, since a process whose parent ended is taken up by init.
+func TestSweepNeverSignalsWhatThisProgramRuns(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "worktrees")
+	self := os.Getpid()
+	wt := filepath.Join(root, "repo1", "run1")
+	fake := &fakeSystem{
+		procs: []Process{
+			{PID: self, PPID: 1, PGID: self, Command: "alamino card run", Elapsed: time.Hour},
+			{PID: 500, PPID: self, PGID: 500, Command: "git status", Elapsed: time.Second},
+			{PID: 501, PPID: 500, PGID: 500, Command: "git hook", Elapsed: time.Second},
+			{PID: 502, PPID: 501, PGID: 999, Command: "moved to a group of its own", Elapsed: time.Second},
+			{PID: 999, PPID: 1, PGID: 999, Command: "leaked", Elapsed: time.Hour},
+		},
+		cwds: map[int]string{500: wt, 501: wt, 502: wt, 999: wt},
+	}
+	fake.install(t)
+
+	victims, err := Sweep(Options{WorktreesRoot: root, Scopes: []string{wt}})
+	if err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if got := victimPIDs(victims); len(got) != 1 || got[0] != 999 {
+		t.Fatalf("Sweep victims = %v, want [999]", got)
+	}
+	for _, pid := range []int{500, 501, 502} {
+		if fake.anySignalTo(pid) {
+			t.Errorf("sweep signalled %d, which this program runs: %+v", pid, fake.signals)
+		}
+	}
+}
+
 // TestSweepExpandsToDescendantsAndLedGroup pins that a matched process takes
 // its whole tree with it: a child that has since chdir'd out of the worktree,
 // and a sibling sharing the group it leads, are both reaped. Without this a

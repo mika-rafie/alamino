@@ -138,7 +138,14 @@ type Measurement struct {
 type ToolRun struct {
 	Tool    string
 	Outcome setup.Outcome
+	// Note says, in the words of the program that measured, why a tool
+	// did not run, or is empty.
+	Note string
 }
+
+// ToolsNotSetUp is the note of a tool that did not run because the
+// quality tools are not set up, which the body writes as it is.
+const ToolsNotSetUp = "the quality tools are not set up"
 
 // PullRequest is the title and the text of a pull request.
 type PullRequest struct {

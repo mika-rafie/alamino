@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -590,6 +591,93 @@ func TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce(t *testing.T) {
 	}
 }
 
+// A card whose worktree cannot be cleared of what a program that stopped
+// left there waits for a retry with the reason, while the run goes on and
+// the other cards run; the retry tries again.
+func TestACardWhoseWorktreeCannotBeClearedWaitsAndTheOthersRun(t *testing.T) {
+	f := newCardRun(t, nil, `actions:
+  - env: {SWARMFORGE_ROLE: coder}
+    missing: [tmp/restarted]
+    delay_ms: 120000
+`+handsOff("coder", "cleaner", "feature.txt")+handsOff("cleaner", "coder", "feature.txt"))
+	held, other := f.start("Show the total", ""), f.start("Show the count", "")
+	stop := f.background()
+	eventually(t, "the coders' turns run", func() bool {
+		a, b := f.task(held.ID).Card.Turn, f.task(other.ID).Card.Turn
+		return a != nil && !a.Queued && b != nil && !b.Queued
+	})
+	stop()
+	for _, task := range []Task{held, other} {
+		dir := filepath.Join(f.task(task.ID).Card.Worktree, "tmp")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "restarted"), []byte("yes\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A program that was killed left a turn of the first card going on.
+	read, err := f.c.cardOfTask(ctx, held.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := read.turns[len(read.turns)-1]
+	left, err := f.c.db.AddRoleTurn(ctx, db.NewRoleTurn{
+		CardID: read.card.ID, Role: last.Role, ItemID: last.ItemID, Step: stepResume, Agent: last.Agent, Run: last.Run, QueuedAt: f.c.now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.c.db.StartRoleTurn(ctx, left, f.c.now()); err != nil {
+		t.Fatal(err)
+	}
+	heldDir := paths.Canonical(f.c.home.CardDir(itoa(read.card.ID)))
+	cannot := errors.New("ps cannot be run")
+	f.c.stopping = func(dir string) (int, error) {
+		if paths.Canonical(dir) == heldDir {
+			return 0, cannot
+		}
+		return stopProcesses(dir)
+	}
+	var told []string
+	opts := f.opts
+	opts.Problem = func(card int64, err error) { told = append(told, fmt.Sprintf("card %d: %v", card, err)) }
+	runCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if err := f.c.RunCards(runCtx, opts); err != nil {
+		t.Fatalf("RunCards: %v", err)
+	}
+
+	if task := f.task(other.ID); !fullyRun(task) {
+		t.Errorf("the other card ends as %+v:\n%s", task.Status, f.ran())
+	}
+	task := f.task(held.ID)
+	failed, why := failedAt(task), waitOf(task, status.WaitFailed)
+	if failed == nil || failed.Label != "coder" || why == nil || !strings.Contains(why.Text, "could not be stopped") || !strings.Contains(why.Text, cannot.Error()) {
+		t.Fatalf("the held card ends as %+v", task.Status)
+	}
+	if !stepCan(*failed, status.Retry) {
+		t.Errorf("the held step does not hold an enabled Retry: %+v", failed.Controls)
+	}
+	want := []string{"coder work stopped", "coder resume stopped", "coder resume failed"}
+	if got := f.turns(held.ID); strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("the turns of the held card are %v, want %v", got, want)
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], fmt.Sprintf("card %d: ", read.card.ID)) || !strings.Contains(told[0], cannot.Error()) {
+		t.Errorf("the run told %q, want the worktree that could not be cleared", told)
+	}
+
+	// Once the processes can be looked at again, a retry runs the turn.
+	f.c.stopping = nil
+	if _, err := f.c.RetryTask(ctx, held.ID); err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	f.run()
+	if task := f.task(held.ID); !fullyRun(task) {
+		t.Errorf("the retried card ends as %+v:\n%s", task.Status, f.ran())
+	}
+}
+
 // assertStill fails when the file a background process writes still
 // changes, which it does as long as the process lives.
 func assertStill(t *testing.T, beat string) {
@@ -921,6 +1009,29 @@ func TestAFailedPreparationWaitsForARetryAndIsRunAgain(t *testing.T) {
 	}
 	if again := f.task(task.ID); failedAt(again) == nil || again.Card.Preparation.State != "failed" {
 		t.Errorf("the second preparation did not fail as the first: %+v", again.Status)
+	}
+}
+
+// A preparation that runs again first stops what the last one may have left
+// running in the worktree, and does not run its installs when it cannot.
+func TestAPreparationThatRunsAgainDoesNotStartWhenItsWorktreeCannotBeCleared(t *testing.T) {
+	f := newCardRunWith(t, nil, preparable("echo ran>> ran.txt && exit 3"), "actions:\n"+handsOff("coder", "cleaner", "feature.txt"))
+	task := f.start("Show the total", "")
+	f.run()
+	cannot := errors.New("ps cannot be run")
+	f.c.stopping = func(string) (int, error) { return 0, cannot }
+	if _, err := f.c.RetryTask(ctx, task.ID); err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	f.run()
+
+	task = f.task(task.ID)
+	prep := task.Card.Preparation
+	if failedAt(task) == nil || prep == nil || prep.State != "failed" || !strings.Contains(prep.Reason, "could not be stopped") || !strings.Contains(prep.Reason, cannot.Error()) {
+		t.Fatalf("the card ends as %+v, preparation %+v", task.Status, prep)
+	}
+	if text, err := os.ReadFile(filepath.Join(task.Card.Worktree, "api", "ran.txt")); err != nil || strings.Count(string(text), "ran") != 1 {
+		t.Errorf("the install ran %q (err %v), want once", text, err)
 	}
 }
 

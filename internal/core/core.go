@@ -53,6 +53,10 @@ type Core struct {
 	// endLeftGoing took is let go, and what it returns is joined to the
 	// answer. Only tests set it, to make letting go fail.
 	releasing func() error
+	// stopping stops the processes that stand in the worktree of a card in
+	// the place of stopProcesses, and returns how many it stopped. Only
+	// tests set it, to make the stop fail.
+	stopping func(dir string) (int, error)
 	// updated is called by an update from base once its merge is recorded,
 	// before the worktree of the card moves to it. Only tests set it, to
 	// stop the update or make the move fail at that moment.

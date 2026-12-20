@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/core"
+	"github.com/mika-rafie/alamino/internal/procreap"
 	"github.com/mika-rafie/alamino/internal/standin"
 	"github.com/mika-rafie/alamino/internal/status"
 )
@@ -203,6 +204,37 @@ func TestTheLineOfACardFollowsTheHelperCommandsOfItsRoles(t *testing.T) {
 
 // A step in a state this program has no mark for is still printed, under
 // the name of its state.
+// Where a card in review stands is what its status says, and a command is
+// named only for what the status says can be done.
+func TestWhereACardInReviewStandsIsItsStatus(t *testing.T) {
+	inReview := func(note string, waits ...status.Wait) core.Task {
+		return core.Task{ID: 3, Card: &core.Card{Pack: "two-pack"}, Status: status.Status{
+			State: status.InReview,
+			Steps: []status.Step{
+				{Kind: status.RoleStep, State: status.StepDone},
+				{Kind: status.PullRequestStep, State: status.StepCurrent, Note: note},
+				{Kind: status.ApproveStep, State: status.StepNotReached},
+			},
+			Waits: waits,
+		}}
+	}
+	blocked := "Pull request #4 does not show the card's new commits yet. A measurement is running."
+	update := "Pull request #4 waits to be updated with the card's new commits."
+	for _, c := range []struct {
+		task core.Task
+		want string
+	}{
+		{inReview(blocked), "Pull request #4 does not show the card's new commits yet. A measurement is running"},
+		{inReview(update, status.Wait{Kind: status.WaitUpdate, What: update}), "Pull request #4 waits to be updated with the card's new commits: alamino pr open 3"},
+		{inReview("", status.Wait{Kind: status.WaitApproval, What: "Pull request #4 waits for your approval."}), "Pull request #4 waits for your approval: alamino pr approve 3"},
+		{inReview("A test of the commit shown failed."), "A test of the commit shown failed"},
+	} {
+		if got := cardState(c.task); got != c.want {
+			t.Errorf("cardState = %q, want %q", got, c.want)
+		}
+	}
+}
+
 func TestEveryStateOfAStepHasAMark(t *testing.T) {
 	var board core.Board
 	dir := startedCard(t)
@@ -446,6 +478,16 @@ func TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped(t *testi
 	if err := killed.Start(); err != nil {
 		t.Fatal(err)
 	}
+	worktree := filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1")
+	// A test that fails before the end leaves neither the program nor what
+	// its agent started running.
+	t.Cleanup(func() {
+		_ = killed.Process.Kill()
+		_ = killed.Wait()
+		if _, err := procreap.SweepRunWorktree("", "cards", "1", worktree); err != nil {
+			t.Errorf("the processes left in the worktree could not be stopped: %v", err)
+		}
+	})
 	for deadline := time.Now().Add(time.Minute); !fileThere(beat); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = killed.Process.Kill()
@@ -457,7 +499,6 @@ func TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped(t *testi
 	}
 	_ = killed.Wait()
 
-	worktree := filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1")
 	if err := os.MkdirAll(filepath.Join(worktree, "tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}

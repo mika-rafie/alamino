@@ -168,7 +168,7 @@ func (c *Core) endLeftGoing(ctx context.Context, card db.Card) (release func() e
 	if err != nil || !held {
 		return none, err
 	}
-	if _, err := stopProcesses(c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {
+	if _, err := c.stopIn(c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {
 		return none, errors.Join(err, lock.Unlock())
 	}
 	if err := c.db.EndGoingOfCard(ctx, card.ID, string(roleturn.Stopped), leftGoing, c.now()); err != nil {
@@ -295,7 +295,7 @@ func (c *Core) cleanUp(ctx context.Context, projectID int64, card db.Card) (stop
 	// and the error says it once the rest is done.
 	var looked error
 	if _, err := os.Lstat(dir); err == nil {
-		stopped, looked = stopProcesses(dir)
+		stopped, looked = c.stopIn(dir)
 	}
 	defer func() { err = errors.Join(err, looked) }()
 	if err := repo.RemoveWorktree(ctx, dir); err != nil {
@@ -329,6 +329,14 @@ func stopProcesses(dir string) (int, error) {
 		return 0, fmt.Errorf("the processes in the worktree %s could not be looked at: %w", dir, err)
 	}
 	return len(victims), nil
+}
+
+// stopIn is stopProcesses, or what a test put in its place.
+func (c *Core) stopIn(dir string) (int, error) {
+	if c.stopping != nil {
+		return c.stopping(dir)
+	}
+	return stopProcesses(dir)
 }
 
 // excludeLeft writes the exclude file of the clone of a project again once

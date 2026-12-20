@@ -15,9 +15,10 @@ interface AttentionProps {
 /**
  * What waits on the person, across every project, at the top of the board:
  * a question a role asked, a card that cannot go on by itself, a pull request
- * that can be approved. Each entry opens its task, a question leads to the
- * box that answers it in the panel of the task, and an approval to the pull
- * request. The list is the board's, so a project chosen on the board does not
+ * that can be approved, or one that can be updated with the card's new
+ * commits. Each entry opens its task, a question leads to the box that
+ * answers it in the panel of the task, and an approval or an update to the
+ * pull request, where each is done. The list is the board's, so a project chosen on the board does not
  * hide what waits in another one.
  */
 export function Attention({ list, opened, onOpen }: AttentionProps) {
@@ -73,7 +74,7 @@ export function Attention({ list, opened, onOpen }: AttentionProps) {
                   </button>
                 </p>
               )}
-              {acts !== null && entry.wait.kind === "approval" && (
+              {acts !== null && (entry.wait.kind === "approval" || entry.wait.kind === "update") && (
                 <p className="attention-act">
                   <button
                     type="button"

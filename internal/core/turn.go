@@ -72,6 +72,11 @@ func (c *Core) runTurn(ctx context.Context, r *cardRunner, read cardRead, step c
 	if agentErr != nil {
 		return fail(agentErr.Error())
 	}
+	if step.clear {
+		if _, err := c.stopIn(r.engine.CardDir(card.ID)); err != nil {
+			return stoppedTurn(ctx, c, id, func() error { return fail(notCleared("turn", err)) })
+		}
+	}
 	if err := r.engine.EnsureWorktree(ctx, card); err != nil {
 		return stoppedTurn(ctx, c, id, func() error { return fail(fmt.Sprintf("The worktree of the card cannot be made: %v", err)) })
 	}
@@ -112,6 +117,14 @@ func (c *Core) runTurn(ctx context.Context, r *cardRunner, read cardRead, step c
 		Tokens: tokensOf(out.Tokens), SessionTokens: tokensOf(out.SessionTokens), TokensReported: out.TokensReported,
 		Wall: out.WallTime, Queued: out.Queued, At: c.now(),
 	})
+}
+
+// notCleared is why a turn or a preparation did not start in the worktree
+// of a card: what ran there before could not be stopped, and two agents, or
+// an agent and an install, never work in one worktree at once. It waits for
+// a retry, which tries again.
+func notCleared(what string, err error) string {
+	return fmt.Sprintf("The %s did not start, because what ran before it in the card's worktree could not be stopped, and nothing runs there twice at once: %v", what, err)
 }
 
 // stoppedTurn records a turn that could not start as stopped when the run of

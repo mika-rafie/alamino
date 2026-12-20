@@ -87,6 +87,11 @@ type cardStep struct {
 	resumes int
 	// fullyRun says the card went down the whole pack.
 	fullyRun bool
+	// clear says the last turn of the card did not end as a turn ends by
+	// itself: a program that stopped left it, or it failed or ran out of
+	// time. What it started may still stand in the worktree, so the turn
+	// that follows stops that first, and does not start when it cannot.
+	clear bool
 }
 
 // runnable says the engine can run the step now.
@@ -166,7 +171,10 @@ func stepOf(r cardRead, stale bool) cardStep {
 		return cardStep{kind: atNothing}
 	}
 	role, item := r.next.Role, r.next.Item
-	turn := func(step string) cardStep { return cardStep{kind: atTurn, role: role, item: item, step: step} }
+	clear := len(r.turns) > 0 && r.turns[len(r.turns)-1].Kind != string(roleturn.Ended)
+	turn := func(step string) cardStep {
+		return cardStep{kind: atTurn, role: role, item: item, step: step, clear: clear}
+	}
 	mine := itemTurns(r.turns, item)
 	var last db.RoleTurn
 	if len(mine) > 0 {

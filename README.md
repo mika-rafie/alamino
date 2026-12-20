@@ -131,6 +131,9 @@ The window is drawn by the WebView2 Runtime.
 It is part of Windows 11, and most Windows 10 machines already have it.
 If it is missing, install the Evergreen Runtime from [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
 
+Running the roles of a card needs [Git for Windows](https://gitforwindows.org/).
+The commands a role runs to take, finish and hand on its work are `#!/bin/sh` scripts, which run in its Git Bash.
+
 #### From a release
 
 Download `alamino-<version>-windows-amd64.zip` and `checksums.txt` into one folder, then run this in PowerShell in that folder:
@@ -475,6 +478,9 @@ While they run, alamino asks GitHub every 5 minutes how the pull requests of the
 One program runs them at a time: `alamino card run` is refused while the app is open, and the app takes up a card you started with the command.
 A turn runs for an hour at most, and two run at one time across the cards; `--max-wall-time` and `--max-running` change that for `alamino card run`.
 A turn that alamino stopped when it quit is resumed when the cards run again.
+alamino stops every process still running in a card's worktree when a turn ends, when the cards start running after alamino stopped, and before a turn that follows one that did not end by itself, so two agents never work in one worktree.
+That includes a shell or an editor of yours standing in that folder: open the worktree from somewhere else, or copy it.
+When the processes cannot be looked at, the turn does not start and waits for Retry.
 A role that ends its turns without handing its work on, finishing it or asking anything is resumed five times in a row at most, and then its step failed and waits for Retry.
 
 | Command | What it does |
@@ -902,6 +908,9 @@ What is true today:
   When a card's worktree is made ready, the files the confirmed recipe names, such as an `.env`, are copied into it, readable by your user only, and its install commands run there with a shell, as a check runs them.
   The clone is told to ignore those paths, and their contents never enter the database or the window, but the agent working there can read them.
   What the install commands print goes to `logs/card-<number>-setup.log`, readable by your user only.
+- **alamino stops what runs in the worktree of a card.**
+  When a turn ends, when the cards start running after alamino stopped, before a turn that follows one that did not end by itself, and when a card ends, every process standing in the card's worktree under `cards/` is stopped, whoever started it, your own shell or editor in that folder included.
+  A process standing anywhere else is never stopped, and neither is one that alamino itself runs at that moment.
 - **The worktree of a card that ended and its copied files are removed with it.**
   A merge, a drop, or a pull request closed on GitHub ends a card, and its worktree under `cards/` goes then, with the files the recipe copied into it, and the processes still running in it are stopped.
   When that is cut short, the program that runs the cards finishes it when it starts and every 10 minutes, and `alamino card sweep` does it at once.
