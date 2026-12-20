@@ -325,6 +325,9 @@ func cardState(task core.Task) string {
 	switch {
 	case task.Status.State == status.FullyRun:
 		return "went down the whole " + printable(card.Pack) + " pack"
+	case card.Turn != nil && card.Runner == core.Nowhere:
+		// What no program runs was left going on by one that stopped.
+		return fmt.Sprintf("the %s role was going on when alamino stopped (%s)", printable(card.Turn.Role), printable(card.Turn.Step))
 	case card.Turn != nil && card.Turn.Queued:
 		return fmt.Sprintf("the %s role waits for a slot", printable(card.Turn.Role))
 	case card.Turn != nil:

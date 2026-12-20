@@ -46,3 +46,19 @@ func TestAStartedTaskIsDroppedAndTheSweepListsWhatNoCardOwns(t *testing.T) {
 		t.Errorf("the sweep touched the folder no card owns: %v", err)
 	}
 }
+
+// A turn no program runs was left going on by one that stopped, and is not
+// said to run.
+func TestATurnLeftGoingOnIsNotSaidToRun(t *testing.T) {
+	turn := &core.CardTurn{Role: "coder", Step: "work"}
+	for runner, want := range map[core.Where]string{
+		core.Nowhere:   "the coder role was going on when alamino stopped (work)",
+		core.Elsewhere: "the coder role runs (work)",
+		core.Here:      "the coder role runs (work)",
+	} {
+		task := core.Task{Card: &core.Card{Pack: "two-pack", Runner: runner, Turn: turn}}
+		if got := cardState(task); got != want {
+			t.Errorf("with the cards run %q: %q, want %q", runner, got, want)
+		}
+	}
+}
