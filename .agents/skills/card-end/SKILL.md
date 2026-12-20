@@ -37,6 +37,8 @@ The person approves it, the app merges the commit it showed and tested, and the 
   Regression: `TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady`, `TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore`, `TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened`, `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`, `TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid`.
 - A retry of Open after a push or a `gh pr create` that failed takes the sample of the final commit the first try stored for the card (`finalRun`, `db.SampleOfCard`), by the same tools or as surely without them, when it ran the recipe as it is now and every command passed; any other is measured again.
   Regression: `TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain`.
+- One program at a time opens the pull request of a card: `lockPullRequest` holds `paths.PullRequestLock` from before the measurement until the record is written, though the tools are let go before the push, and Open reads the card again once it holds it.
+  Regression: `TestAPullRequestIsOpenedByOneProgramAtATime`.
 - The branch is pushed from the app's clone to origin, never from or into the person's checkout, and only after the measurement.
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.

@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/recipe"
@@ -539,6 +542,22 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return PullRequest{}, err
 	}
+	// One program at a time opens the pull request of a card, from the
+	// measurement until the record is written: the tools are let go before
+	// the push, and two programs would each push and open, or take the
+	// same pull request and record it twice.
+	unlock, err := c.lockPullRequest(e.card.ID, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	// Another program can have opened it between the look and the lock.
+	if e, err = c.cardEnd(ctx, taskID); err != nil {
+		return PullRequest{}, err
+	}
+	if err := e.allows(status.OpenPullRequest); err != nil {
+		return PullRequest{}, err
+	}
 	project, card, head := e.project, *e.card, e.work.Head
 	surveyed, _, err := survey.Stored(project.Survey)
 	if err != nil {
@@ -653,6 +672,23 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
 	}
 	return c.PullRequest(ctx, taskID)
+}
+
+// lockPullRequest takes the lock of the opening of the pull request of a
+// card, and is refused while another program, or this one, holds it.
+func (c *Core) lockPullRequest(cardID, taskID int64) (unlock func() error, err error) {
+	name := c.home.PullRequestLock(strconv.FormatInt(cardID, 10))
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return nil, err
+	}
+	lock, held, err := filelock.TryLock(name)
+	if err != nil {
+		return nil, err
+	}
+	if !held {
+		return nil, fmt.Errorf("the pull request of task %d is being opened by another alamino program: show it once that ends", taskID)
+	}
+	return lock.Unlock, nil
 }
 
 // finalRun is the measurement of the final commit of a card: the one an

@@ -13,6 +13,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/fakegh"
+	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/qualitytools/toolstest"
 	"github.com/mika-rafie/alamino/internal/recipe"
@@ -1010,5 +1011,34 @@ func TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain(t *testing.T) {
 	}
 	if ran != 4 {
 		t.Errorf("with the recipe changed the retry ran %d commands of %s, want the 4 of the new recipe", ran, head2)
+	}
+}
+
+func TestAPullRequestIsOpenedByOneProgramAtATime(t *testing.T) {
+	en := newEnding(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, nil)
+	// Another program opens the pull request of the card, and holds it
+	// until its record is written.
+	lockFile := en.c.home.PullRequestLock(itoa(card.ID))
+	if err := os.MkdirAll(filepath.Dir(lockFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, held, err := filelock.TryLock(lockFile)
+	if err != nil || !held {
+		t.Fatalf("TryLock: %v, %v", held, err)
+	}
+	_, err = en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{})
+	if err == nil || !strings.Contains(err.Error(), "being opened by another alamino program") {
+		t.Errorf("opened while another program opens it: %v", err)
+	}
+	if _, ok := en.fake.Last("pr", "create"); ok || en.onGitHub(card.Branch) {
+		t.Error("a second program pushed or opened the pull request")
+	}
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if got := en.open(task.ID); got.Number != 1 {
+		t.Errorf("once the other program ended the pull request is %+v", got)
 	}
 }

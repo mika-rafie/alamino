@@ -158,6 +158,13 @@ func (p *Paths) CardMeasureLog(cardID, which string) string {
 	return filepath.Join(p.root, "logs", "card-"+cardID+"-"+which+".log")
 }
 
+// PullRequestLock is the file the opening of the pull request of one card
+// holds a lock on, from the measurement until the pull request is
+// recorded, so that one program at a time opens it.
+func (p *Paths) PullRequestLock(cardID string) string {
+	return filepath.Join(p.root, "locks", "pull-request-"+cardID+".lock")
+}
+
 // QualityDir holds what the measurements of one project keep from one to
 // the next outside its working tree: the record mutator compares a run with,
 // and the list of the files a tool is given.

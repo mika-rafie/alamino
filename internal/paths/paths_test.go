@@ -38,6 +38,7 @@ func TestEveryLocationSitsUnderTheRoot(t *testing.T) {
 		"MeasureDir":       p.MeasureDir("project1"),
 		"MeasureLog":       p.MeasureLog("project1"),
 		"CardMeasureLog":   p.CardMeasureLog("card1", "final"),
+		"PullRequestLock":  p.PullRequestLock("card1"),
 		"QualityDir":       p.QualityDir("project1"),
 		"LogsDir":          p.LogsDir(),
 		"CLILog":           p.CLILog(),
