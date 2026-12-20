@@ -46,6 +46,11 @@ type Forge struct {
 	// does and print the text instead of what it prints, as a gh whose
 	// answer changed would.
 	Prints map[string]string `json:"prints,omitempty"`
+	// Waits makes a command, given by its first two words, wait until the
+	// file named exists before it reads the forge, as a GitHub that answers
+	// slowly would, so a test can act while a caller waits on it. The call
+	// is logged before it waits.
+	Waits map[string]string `json:"waits,omitempty"`
 }
 
 // PR is one pull request.

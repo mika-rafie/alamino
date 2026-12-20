@@ -86,6 +86,19 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "fake gh: %v\n", err)
 		return 1
 	}
+	if len(c.words) >= 2 {
+		if until, ok := forge.Waits[c.words[0]+" "+c.words[1]]; ok {
+			if err := waitFor(until); err != nil {
+				fmt.Fprintf(stderr, "fake gh: %v\n", err)
+				return 1
+			}
+			// What the test changed while the call waited is what it reads.
+			if forge, err = Load(path); err != nil {
+				fmt.Fprintf(stderr, "fake gh: %v\n", err)
+				return 1
+			}
+		}
+	}
 	s := &session{forge: forge, path: path, call: c, stdin: input, stdout: stdout, stderr: stderr}
 	printed, reprinted := "", false
 	if len(c.words) >= 2 {
@@ -103,6 +116,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, printed)
 	}
 	return code
+}
+
+// waitFor returns once the file named exists, and fails after a minute.
+func waitFor(name string) error {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(name); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s did not appear within a minute", name)
 }
 
 func record(c Call) error {

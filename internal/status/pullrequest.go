@@ -70,8 +70,8 @@ type CardEndFacts struct {
 	// date.
 	CardHead string
 	// Updating says the pull request of the card is being opened or brought
-	// up to date, its card sent back or updated from its base, by an alamino
-	// program, this one or another. One does it at a time, and Opening says
+	// up to date or approved, its card sent back or updated from its base,
+	// by an alamino program, this one or another. One does it at a time, and Opening says
 	// when it is this program opening it, which it can stop.
 	Updating bool
 	// Merging says a merge is in progress in the worktree of the card, and
@@ -194,7 +194,7 @@ func heldNow(f CardEndFacts) string {
 	case f.Opening:
 		return "The pull request of this card is being opened."
 	case f.Updating:
-		return "The pull request of this card is being opened or brought up to date, or its card sent back or updated from its base, by an alamino program: show it again once that ends."
+		return "The pull request of this card is being opened, brought up to date or approved, or its card sent back or updated from its base, by an alamino program: show it again once that ends."
 	}
 	return ""
 }

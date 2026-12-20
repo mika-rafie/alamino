@@ -952,8 +952,15 @@ func (c *Core) StopOpening(ctx context.Context, taskID int64) (PullRequest, erro
 // the end of the card read and the lock of its pull request held
 // (lockedCardEnd), and lets the lock go once it ended, so what is read of
 // the pull request after it does not see this program's own lock.
-func (c *Core) underLock(ctx context.Context, taskID int64, action status.Action, do func(cardEnd) error) (err error) {
-	e, unlock, err := c.lockedCardEnd(ctx, taskID, action)
+func (c *Core) underLock(ctx context.Context, taskID int64, action status.Action, do func(cardEnd) error) error {
+	return c.underLookedLock(ctx, taskID, action, nil, do)
+}
+
+// underLookedLock is underLock with look run on the end of the card each
+// time it is read, before the status is asked whether the action can be
+// done: Approve asks GitHub there, which its control needs.
+func (c *Core) underLookedLock(ctx context.Context, taskID int64, action status.Action, look func(*cardEnd) error, do func(cardEnd) error) (err error) {
+	e, unlock, err := c.lockedCardEnd(ctx, taskID, action, look)
 	if err != nil {
 		return err
 	}
@@ -964,9 +971,17 @@ func (c *Core) underLock(ctx context.Context, taskID int64, action status.Action
 // lockedCardEnd reads the end of the card of a task, refused when the
 // status disables an action on it, and takes the lock of its pull request
 // (lockPullRequest). It reads it again once the lock is held, since another
-// program can have acted between the look and the lock.
-func (c *Core) lockedCardEnd(ctx context.Context, taskID int64, action status.Action) (cardEnd, func() error, error) {
-	e, err := c.cardEnd(ctx, taskID)
+// program can have acted between the look and the lock. look, when it is
+// not nil, is run on each read before the status is asked.
+func (c *Core) lockedCardEnd(ctx context.Context, taskID int64, action status.Action, look func(*cardEnd) error) (cardEnd, func() error, error) {
+	read := func() (cardEnd, error) {
+		e, err := c.cardEnd(ctx, taskID)
+		if err == nil && look != nil {
+			err = look(&e)
+		}
+		return e, err
+	}
+	e, err := read()
 	if err != nil {
 		return cardEnd{}, nil, err
 	}
@@ -977,7 +992,7 @@ func (c *Core) lockedCardEnd(ctx context.Context, taskID int64, action status.Ac
 	if err != nil {
 		return cardEnd{}, nil, err
 	}
-	if e, err = c.cardEnd(ctx, taskID); err == nil {
+	if e, err = read(); err == nil {
 		// This program is the one that holds it.
 		e.facts.Updating = false
 		err = e.allows(action)
@@ -990,10 +1005,11 @@ func (c *Core) lockedCardEnd(ctx context.Context, taskID int64, action status.Ac
 
 // lockPullRequest takes the lock of the pull request of a card, and is
 // refused while another program, or this one, holds it. One program at a
-// time opens it, brings it up to date, sends its card back or updates its
-// card from its base, from the first look until what it did is recorded:
-// the tools are let go before a push, and two programs would each push and
-// open, or take the same pull request and record it twice.
+// time opens it, brings it up to date, sends its card back, updates its
+// card from its base or approves it, from the first look until what it did
+// is recorded: the tools are let go before a push, and two programs would
+// each push and open, or take the same pull request and record it twice,
+// or one would merge a card the other just gave back to its pack.
 //
 // It holds paths.PullRequestRunning too, which a look of the status
 // (updating) sees.
@@ -1008,7 +1024,7 @@ func (c *Core) lockPullRequest(ctx context.Context, cardID, taskID int64) (unloc
 		return nil, err
 	}
 	if !held {
-		return nil, fmt.Errorf("the pull request of task %d is being opened or brought up to date by another alamino program: show it once that ends", taskID)
+		return nil, fmt.Errorf("the pull request of task %d is being opened, brought up to date or approved, or its card sent back or updated from its base, by another alamino program: show it once that ends", taskID)
 	}
 	running, err := filelock.Wait(ctx, c.home.PullRequestRunning(id))
 	if err != nil {
@@ -1181,40 +1197,51 @@ func measurementOf(s *Sample) *result.Measurement {
 // and GitHub refuses the merge when the head is another by then.
 //
 // It asks GitHub first, and is refused when the status disables Approve, or
-// when what was approved is not what the pull request is now. A merge that
+// when what was approved is not what the pull request is now. It holds the
+// lock of the pull request from the look to the record of the merge, and
+// reads the card and asks GitHub again once it is held: a send back or an
+// update from the other program pushes nothing, so only the card says its
+// pack has it again. A merge that
 // GitHub queued and did not make is an error, and nothing is recorded then.
 // Once it is merged, the merge is recorded, the card is cleaned up
 // (endCard) and its task closed as done. Once the merge is recorded, a
 // failure of what follows is said in Unfinished and is not an error.
 func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Approval) (PullRequest, error) {
-	e, err := c.cardEnd(ctx, taskID)
-	if err != nil {
+	var (
+		host *github.Host
+		gh   *OnGitHub
+	)
+	// GitHub is asked each time the card is read, before and once the lock
+	// is held, since the control of Approve needs what it says.
+	look := func(e *cardEnd) (err error) {
+		if e.pr == nil {
+			return nil
+		}
+		if host, err = c.hostOf(e.project); err != nil {
+			return err
+		}
+		gh, _, err = c.ask(ctx, host, e)
+		return err
+	}
+	var (
+		number int
+		commit string
+	)
+	if err := c.underLookedLock(ctx, taskID, status.Approve, look, func(e cardEnd) (err error) {
+		number = e.pr.Number
+		subject := squashSubject(gh.Title, number)
+		if approval.Head != e.pr.ShownCommit || approval.Subject != subject {
+			return fmt.Errorf("what was approved is not what pull request #%d is now, at %s with the subject %q: show it again", number, short(e.pr.ShownCommit), subject)
+		}
+		if commit, err = host.Merge(ctx, scm.Approved{Number: number, Head: e.pr.ShownCommit, Base: e.pr.Base, Subject: subject}); err != nil {
+			return fmt.Errorf("pull request #%d was not merged: %w", number, err)
+		}
+		if err := c.db.MarkPullRequestMerged(context.WithoutCancel(ctx), e.card.ID, commit, c.now()); err != nil {
+			return fmt.Errorf("pull request #%d was merged as %s, and recording it failed: %w", number, short(commit), err)
+		}
+		return nil
+	}); err != nil {
 		return PullRequest{}, err
-	}
-	if e.pr == nil {
-		return PullRequest{}, e.allows(status.Approve)
-	}
-	host, err := c.hostOf(e.project)
-	if err != nil {
-		return PullRequest{}, err
-	}
-	gh, _, err := c.ask(ctx, host, &e)
-	if err != nil {
-		return PullRequest{}, err
-	}
-	if err := e.allows(status.Approve); err != nil {
-		return PullRequest{}, err
-	}
-	subject := squashSubject(gh.Title, e.pr.Number)
-	if approval.Head != e.pr.ShownCommit || approval.Subject != subject {
-		return PullRequest{}, fmt.Errorf("what was approved is not what pull request #%d is now, at %s with the subject %q: show it again", e.pr.Number, short(e.pr.ShownCommit), subject)
-	}
-	commit, err := host.Merge(ctx, scm.Approved{Number: e.pr.Number, Head: e.pr.ShownCommit, Base: e.pr.Base, Subject: subject})
-	if err != nil {
-		return PullRequest{}, fmt.Errorf("pull request #%d was not merged: %w", e.pr.Number, err)
-	}
-	if err := c.db.MarkPullRequestMerged(ctx, e.card.ID, commit, c.now()); err != nil {
-		return PullRequest{}, fmt.Errorf("pull request #%d was merged as %s, and recording it failed: %w", e.pr.Number, short(commit), err)
 	}
 	// The merge is done and recorded, so what follows failing does not
 	// make the answer an error: the merged pull request is answered with
@@ -1224,7 +1251,7 @@ func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Ap
 		return shown, nil
 	}
 	unfinished := fmt.Sprintf("Pull request #%d was merged as %s, but what follows the merge was not finished: %v. Showing the pull request again finishes it.",
-		e.pr.Number, short(commit), err)
+		number, short(commit), err)
 	merged, viewErr := c.PullRequest(ctx, taskID)
 	if viewErr != nil {
 		return PullRequest{}, errors.New(unfinished)

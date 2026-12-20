@@ -1157,7 +1157,7 @@ func TestAPullRequestIsOpenedByOneProgramAtATime(t *testing.T) {
 		t.Fatalf("TryLock: %v, %v", held, err)
 	}
 	_, err = en.c.OpenPullRequest(ctx, task.ID, OpenProgress{})
-	if err == nil || !strings.Contains(err.Error(), "being opened or brought up to date by another alamino program") {
+	if err == nil || !strings.Contains(err.Error(), "by another alamino program") {
 		t.Errorf("opened while another program opens it: %v", err)
 	}
 	if _, ok := en.fake.Last("pr", "create"); ok || en.onGitHub(card.Branch) {

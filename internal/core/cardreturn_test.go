@@ -373,14 +373,14 @@ func TestAReturnIsRefusedWhileAnotherProgramUpdatesThePullRequest(t *testing.T) 
 	}
 	pr := en.pullRequest(task.ID)
 	for _, action := range []status.Action{status.SendBack, status.UpdateFromBase, status.Approve} {
-		if control, _ := pr.Status.Control(action); control.Enabled || !strings.Contains(control.Reason, "being opened or brought up to date") {
+		if control, _ := pr.Status.Control(action); control.Enabled || !strings.Contains(control.Reason, "by an alamino program") {
 			t.Errorf("while another program updates it %s is %+v", action, control)
 		}
 	}
 	_, err = en.c.SendBack(ctx, task.ID, "Not now.")
-	refusedFor(t, err, status.SendBack, "being opened or brought up to date")
+	refusedFor(t, err, status.SendBack, "by an alamino program")
 	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
-	refusedFor(t, err, status.UpdateFromBase, "being opened or brought up to date")
+	refusedFor(t, err, status.UpdateFromBase, "by an alamino program")
 	if _, ok := en.fake.Last("pr", "comment"); ok {
 		t.Error("a refused send back reached gh pr comment")
 	}
