@@ -476,8 +476,8 @@ func TestAPullRequestClosedOnGitHubEndsTheTurnAKilledProgramLeftAndTheCard(t *te
 	turn := en.goingTurn(card)
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
 	shown := en.show(task.ID)
-	if shown.Unfinished != "" {
-		t.Errorf("with no program running the cards, the end was left: %s", shown.Unfinished)
+	if shown.Waits != "" || shown.Unfinished != "" {
+		t.Errorf("with no program running the cards, the end was left: %q, %q", shown.Waits, shown.Unfinished)
 	}
 	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDropped) {
 		t.Fatalf("the task is closed as %q, want dropped", row.ClosedAs)
@@ -499,8 +499,12 @@ func TestAPullRequestClosedOnGitHubSaysWhyItsCardWaitsWhileATurnRunsElsewhere(t 
 	en.cardsRunElsewhere()
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
 	shown := en.show(task.ID)
-	if shown.Status.State != status.PullRequestClosed || !strings.Contains(shown.Unfinished, "a turn of its card runs") {
-		t.Errorf("the pull request closed while a turn runs elsewhere is %s, unfinished %q", shown.Status.State, shown.Unfinished)
+	if shown.Status.State != status.PullRequestClosed || !strings.Contains(shown.Waits, "a turn of its card runs") {
+		t.Errorf("the pull request closed while a turn runs elsewhere is %s, waits %q", shown.Status.State, shown.Waits)
+	}
+	// Nothing failed, so nothing is said to be left undone.
+	if shown.Unfinished != "" {
+		t.Errorf("the wait for the turn is said to be left undone: %q", shown.Unfinished)
 	}
 	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != "" {
 		t.Errorf("the task was closed as %q while a turn of its card runs", row.ClosedAs)
@@ -589,8 +593,8 @@ func TestAClosingRecordedWhileATurnRunsIsTakenBackWhenThePullRequestIsReopened(t
 		t.Errorf("the record says %s, closed at %v", got.Status.State, got.ClosedAt)
 	}
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "OPEN" })
-	if got := en.show(task.ID); got.Status.State != status.PullRequestOpen || got.ClosedAt != nil || got.Unfinished != "" {
-		t.Errorf("open again, the pull request is %s, closed at %v, unfinished %q", got.Status.State, got.ClosedAt, got.Unfinished)
+	if got := en.show(task.ID); got.Status.State != status.PullRequestOpen || got.ClosedAt != nil || got.Waits != "" {
+		t.Errorf("open again, the pull request is %s, closed at %v, waits %q", got.Status.State, got.ClosedAt, got.Waits)
 	}
 	if got := en.pullRequest(task.ID); got.ClosedAt != nil {
 		t.Errorf("the record still holds the closing: %v", got.ClosedAt)

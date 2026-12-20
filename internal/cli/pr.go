@@ -121,8 +121,8 @@ func newPRShow() *cobra.Command {
 				if asJSON {
 					return printJSON(out, shown)
 				}
-				if shown.Unfinished != "" {
-					fmt.Fprintf(out, "%s\n\n", printable(shown.Unfinished))
+				if shown.Waits != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(shown.Waits))
 				}
 				return printPullRequest(out, shown)
 			})
@@ -184,6 +184,9 @@ func newPRApprove() *cobra.Command {
 					printable(short(merged.MergeCommit)), printable(shown.Subject))
 				if merged.Unfinished != "" {
 					fmt.Fprintf(out, "%s\nRun alamino pr show %d.\n\n", printable(merged.Unfinished), merged.Task)
+				}
+				if merged.Waits != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(merged.Waits))
 				}
 				return printPullRequest(out, merged)
 			})

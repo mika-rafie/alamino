@@ -67,10 +67,14 @@ type PullRequest struct {
 	// Unfinished says what was left undone after a merge that worked, and
 	// why, and is empty when nothing was: the card's cleanup, the closing
 	// of its task or the look at GitHub that follows. The next
-	// ShowPullRequest finishes it. ShowPullRequest says here why the end
-	// of a card whose pull request was merged or closed on GitHub waits: a
-	// turn of the card runs in the program that runs the cards.
+	// ShowPullRequest finishes it.
 	Unfinished string `json:"unfinished"`
+	// Waits says why the end of a card whose pull request was merged or
+	// closed on GitHub waits, and is empty when it does not: a turn of the
+	// card runs in the program that runs the cards. Nothing failed, and
+	// the first look at the pull request once the turn ended ends the
+	// card, which the program that runs the cards does by itself.
+	Waits string `json:"waits"`
 }
 
 // OnGitHub is what GitHub said of a pull request, read at one moment. All
@@ -489,7 +493,7 @@ func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, 
 	}
 	view, err := c.pullRequestView(e, gh)
 	if waits != nil {
-		view.Unfinished = waits.reason
+		view.Waits = waits.reason
 	}
 	return view, err
 }
