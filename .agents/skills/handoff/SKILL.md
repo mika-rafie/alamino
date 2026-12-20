@@ -26,6 +26,7 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - `internal/handoff/shims.go`: `Helpers` and `WriteShims`, the helper commands as POSIX shell scripts under `paths.HelpersDir()`.
 - `internal/handoff/tool.go`: `Tool` (swarm_tool.sh).
 - `internal/handoff/return.go`: `SendBack`, `Conflicted` and `Updated`, the returns that give a card with a pull request back to its pack or record a clean update from base, and `Facts.Base`, the commit the work of the card is counted from.
+  The base is the merge of the last update from base that the card's branch holds (`Reader.base`, one `merge-base --is-ancestor` in the clone), or that is still being resolved on the head it was left on: a clean update whose fast-forward failed, or a conflict merge the author dropped, does not move it (`TestTheBaseIsAMergeOfTheDefaultBranchOnlyOnceTheBranchHoldsIt`).
 - `internal/db/card.go`: the tables `card`, `handoff`, `inbox_item`, `handoff_audit` and `card_question` (migration step 8) and `card_return` (step 11), and `ChangeCard`, the one way they change.
 - `internal/clone/worktree.go`: `AddBranchWorktree` and `BranchHead`, and `/tmp/` in the exclude file of the clone.
 - `internal/cli/handoff.go`: `alamino handoff ready|done|send|merge|request|tool`, which print what the engine returns as swarm-forge's scripts print it.

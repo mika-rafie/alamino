@@ -103,6 +103,8 @@ type Facts struct {
 	// branch, or a clean update from base made the head on top of it, and no
 	// role has anything waiting or in process.
 	FullyRun bool
+	// base is what Base says, worked out when the facts were read.
+	base string
 }
 
 // Facts reads what is recorded of a card, and where its branch is.
@@ -146,6 +148,33 @@ func (rd *Reader) head(ctx context.Context, task db.Task, branch string) (string
 	return head, nil
 }
 
+// base returns the commit the work of a card at head is counted from: the
+// commit of the default branch that the last update from base whose merge
+// the branch holds merged, or else the one the card started from. A merge
+// that conflicts counts while it is being resolved, before any commit is
+// made on the head it was left on. A merge that did not reach the branch,
+// a clean one recorded whose fast-forward failed or a conflicting one the
+// author dropped for a commit of its own, is not counted.
+func (rd *Reader) base(ctx context.Context, r db.CardRecords, head string) (string, error) {
+	for i := len(r.Returns) - 1; i >= 0; i-- {
+		ret := r.Returns[i]
+		switch {
+		case ret.Kind != db.ReturnUpdate:
+			continue
+		case ret.Made == head, ret.Made == "" && ret.Head == head:
+			return ret.Merged, nil
+		}
+		held, err := rd.e.cloneOf(r.Task).IsAncestor(ctx, ret.Merged, head)
+		if err != nil {
+			return "", err
+		}
+		if held {
+			return ret.Merged, nil
+		}
+	}
+	return r.Card.BaseCommit, nil
+}
+
 // Facts reads what is recorded of a card, and where its branch is.
 func (rd *Reader) Facts(ctx context.Context, cardID int64) (Facts, error) {
 	r, err := rd.e.db.CardRecords(ctx, cardID)
@@ -158,6 +187,9 @@ func (rd *Reader) Facts(ctx context.Context, cardID int64) (Facts, error) {
 	}
 	f := Facts{Records: r}
 	if f.Head, err = rd.head(ctx, r.Task, r.Card.Branch); err != nil {
+		return Facts{}, err
+	}
+	if f.base, err = rd.base(ctx, r, f.Head); err != nil {
 		return Facts{}, err
 	}
 	byRole := map[string]*RoleFacts{}

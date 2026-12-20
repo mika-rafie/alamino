@@ -120,14 +120,11 @@ func (f Facts) ends() []string {
 }
 
 // Base is the commit the work of the card is counted from: the commit of the
-// default branch the last update from base merged, or else the one the card
-// started from.
+// default branch that the last update from base whose merge the card's
+// branch holds merged, or else the one the card started from (Reader.base).
 func (f Facts) Base() string {
-	base := f.Records.Card.BaseCommit
-	for _, ret := range f.Records.Returns {
-		if ret.Kind == db.ReturnUpdate {
-			base = ret.Merged
-		}
+	if f.base == "" {
+		return f.Records.Card.BaseCommit
 	}
-	return base
+	return f.base
 }

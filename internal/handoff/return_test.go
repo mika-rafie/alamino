@@ -169,3 +169,38 @@ func TestACleanUpdateLeavesTheCardFullyRunAtTheMergeCommitTheAppMade(t *testing.
 		t.Error("a clean update gave the card to a role")
 	}
 }
+
+// The work of a card is counted from a merge of the default branch only
+// once its branch holds it. An update recorded whose branch did not move
+// (the fast-forward after the record failed) leaves the base where it was,
+// and so does a merge the author dropped for a commit of its own, while a
+// conflict still being resolved counts from what it merges.
+func TestTheBaseIsAMergeOfTheDefaultBranchOnlyOnceTheBranchHoldsIt(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	p := packtest.Pack(t, "relay")
+	card := f.card("Relay", "relay")
+	head := down(f, card, p, p.Entry().Name, "first\n")
+	dir := f.e.CardDir(card.ID)
+	merged := gitIn(t, dir, append(identity, "commit-tree", "-p", card.BaseCommit, "-m", "on the default branch", card.BaseCommit+"^{tree}")...)
+	made := gitIn(t, dir, append(identity, "commit-tree", "-p", head, "-p", merged, "-m", "merge", head+"^{tree}")...)
+
+	if err := f.e.Updated(f.ctx, card.ID, head, merged, made); err != nil {
+		t.Fatalf("Updated: %v", err)
+	}
+	if facts := f.facts(card); facts.Base() != card.BaseCommit {
+		t.Errorf("an update whose branch did not move counts from %s, want where the card started %s", facts.Base(), card.BaseCommit)
+	}
+
+	later := gitIn(t, dir, append(identity, "commit-tree", "-p", merged, "-m", "later on the default branch", card.BaseCommit+"^{tree}")...)
+	if err := f.e.Conflicted(f.ctx, card.ID, head, later); err != nil {
+		t.Fatalf("Conflicted: %v", err)
+	}
+	if facts := f.facts(card); facts.Base() != later {
+		t.Errorf("a conflict being resolved counts from %s, want the commit it merges %s", facts.Base(), later)
+	}
+	// The author commits something else without the merge.
+	f.commit(card, "own.txt", "not the merge\n")
+	if facts := f.facts(card); facts.Base() != card.BaseCommit {
+		t.Errorf("a merge the branch dropped counts from %s, want where the card started %s", facts.Base(), card.BaseCommit)
+	}
+}
