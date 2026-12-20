@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -170,5 +172,41 @@ func TestAnUpdateStoppedBeforeItsMergeMergesNothing(t *testing.T) {
 	}
 	if work, err := en.c.cardEnd(ctx, task.ID); err != nil || len(work.work.Records.Returns) != 0 {
 		t.Errorf("a stop before the merge recorded a return: %v", err)
+	}
+}
+
+// A stop that lands once the merge is recorded, when the move of the
+// worktree to it then fails, says the merge was made, with the error of the
+// move: neither that nothing was merged, nor the stop alone.
+func TestAnUpdateStoppedOnceItsMergeIsRecordedSaysWhatWentWrong(t *testing.T) {
+	asPerson(t)
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.origin.Write("docs/later.md", "# Later\n")
+	en.origin.Commit("a change on main")
+	worktree := en.c.home.CardDir(itoa(card.ID))
+	gitDir := gittest.Run(t, worktree, "rev-parse", "--absolute-git-dir")
+	en.c.updated = func(cardID int64) {
+		// The stop StopOpening sends, without its wait for the end of the
+		// update, which runs this.
+		en.c.runs.Lock()
+		en.c.openings[cardID].stop()
+		en.c.runs.Unlock()
+		// A git that holds the index of the worktree keeps it from moving.
+		if err := os.WriteFile(filepath.Join(gitDir, "index.lock"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("the update ended with %v, want the stop", err)
+	}
+	if text := err.Error(); !strings.Contains(text, "stopped once the default branch was merged as") ||
+		!strings.Contains(text, "move the working tree to") || strings.Contains(text, "nothing was merged") {
+		t.Errorf("the update ended with %q, want what was merged and why the worktree did not move", text)
 	}
 }

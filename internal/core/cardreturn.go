@@ -150,14 +150,18 @@ func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenPr
 		}
 		answered = finished
 		// The update has ended before its answer is read, so the answer says
-		// so.
+		// so: what the stop left, from what update answered, and the error
+		// of a step that went wrong meanwhile, which is not the stop.
 		defer func() {
 			if err != nil && run.Err() != nil && !errors.As(err, new(*stopped)) {
 				what := fmt.Sprintf("updating task %d from its base was stopped, and nothing was merged", taskID)
 				if done.Made != "" {
 					what = fmt.Sprintf("updating task %d from its base was stopped once the default branch was merged as %s, and the pull request was not brought up to date", taskID, short(done.Made))
 				}
-				err = &stopped{what: what, stop: run.Err()}
+				if !errors.Is(err, run.Err()) {
+					what += ": " + err.Error()
+				}
+				err = &stopped{what: what, stop: errors.Join(run.Err(), err)}
 			}
 			end()
 		}()
@@ -176,7 +180,9 @@ func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenPr
 
 // update brings the default branch into the card of an open pull request,
 // with its lock held, in the context of its opening (UpdateFromBase). An
-// error once the merge was made is answered with what was merged.
+// error once the merge is recorded is answered with what was merged, and
+// one before it with no merge made (Made is empty): a merge commit that is
+// not recorded is on no branch.
 func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (done Update, err error) {
 	taskID := e.task.ID
 	project, card, head := e.project, *e.card, e.work.Head
@@ -249,14 +255,15 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	if tree == "" {
 		return c.conflicted(kept, e, engine, dir, merged, message, done)
 	}
-	if done.Made, err = repo.CommitMerge(kept, tree, head, merged, message); err != nil {
+	made, err := repo.CommitMerge(kept, tree, head, merged, message)
+	if err != nil {
 		return Update{}, err
 	}
 	// The merge is pushed once it is tested, so it is refused as a branch
 	// that adds a copied file is, before it is recorded or the branch moves:
 	// a merge recorded and refused afterwards would leave a card whose pull
 	// request could neither be brought up to date nor approved.
-	if e.facts.Copied, err = copiedIn(kept, repo, merged, done.Made, e.recipe.Recipe.Copy); err != nil {
+	if e.facts.Copied, err = copiedIn(kept, repo, merged, made, e.recipe.Recipe.Copy); err != nil {
 		return Update{}, err
 	}
 	if err := e.allows(status.UpdateFromBase); err != nil {
@@ -264,11 +271,16 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	}
 	// The merge is recorded before the branch moves: a branch at a commit
 	// no role audited is never taken for a card that went down its pack.
-	if err := engine.Updated(kept, card.ID, head, merged, done.Made); err != nil {
+	if err := engine.Updated(kept, card.ID, head, merged, made); err != nil {
 		return Update{}, err
 	}
-	if err := repo.FastForward(kept, dir, done.Made); err != nil {
-		return Update{}, err
+	// From here the merge is the card's, and every answer says it.
+	done.Made = made
+	if c.updated != nil {
+		c.updated(card.ID)
+	}
+	if err := repo.FastForward(kept, dir, made); err != nil {
+		return done, err
 	}
 	// What was merged is answered with the error too, which says it once
 	// the update was stopped.
