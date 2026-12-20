@@ -251,7 +251,7 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 			}
 			read, err := c.readCard(ctx, r.engine, card)
 			if err != nil {
-				r.tell(card.ID, err)
+				r.tell(ctx, card.ID, err)
 				continue
 			}
 			step := stepOf(read, true)
@@ -270,7 +270,7 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 				} else {
 					err = c.runTurn(ctx, r, read, step)
 				}
-				r.tell(card.ID, err)
+				r.tell(ctx, card.ID, err)
 			}()
 		}
 		if r.opts.UntilIdle && !started && r.idle() {
@@ -316,7 +316,12 @@ func (r *cardRunner) setBusy(cardID int64, busy bool) {
 }
 
 // tell gives Problem what went wrong with a card, once each time it changes.
-func (r *cardRunner) tell(cardID int64, err error) {
+// What goes wrong once the run is stopped is the stop: a git command it
+// ended fails with words of its own, and nothing of it is told.
+func (r *cardRunner) tell(ctx context.Context, cardID int64, err error) {
+	if ctx.Err() != nil {
+		return
+	}
 	text := ""
 	if err != nil {
 		text = err.Error()
