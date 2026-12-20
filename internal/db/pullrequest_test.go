@@ -257,3 +257,45 @@ func TestADatabaseFromBeforePullRequestsKeepsItsSamples(t *testing.T) {
 		t.Errorf("the sample came through as %+v", s)
 	}
 }
+
+func TestTheMergedCardsAreThoseOfClosedTasksWhosePullRequestWasMerged(t *testing.T) {
+	d, p := withProject(t)
+	ctx := context.Background()
+	record := func(title string, merge, close bool) Card {
+		task := addTask(t, d, p.ID, title)
+		card := startCard(t, d, task.ID)
+		sample := sampleFor(t, d, p.ID, card.ID, "head-"+title, "digest", typed)
+		number := int(card.ID) + 10
+		if err := d.RecordPullRequest(ctx, PullRequest{CardID: card.ID, Number: number, Base: "main", OpenedAt: typed,
+			OpenedCommit: "h", ShownCommit: "h", ShownAt: typed, SampleID: sample.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if merge {
+			if err := d.MarkPullRequestMerged(ctx, card.ID, "merged", typed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if close {
+			if err := d.CloseTask(ctx, task.ID, "done", typed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return card
+	}
+	done := record("Merged and done", true, true)
+	record("Merged, not closed yet", true, false)
+	record("Open", false, false)
+	record("Closed without a merge", false, true)
+
+	merged, err := d.MergedCards(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]MergedCard{done.TaskID: {TaskID: done.TaskID, Pack: done.Pack, Number: int(done.ID) + 10}}
+	if len(merged) != 1 || merged[done.TaskID] != want[done.TaskID] {
+		t.Errorf("MergedCards = %+v, want %+v", merged, want)
+	}
+	if other, err := d.MergedCards(ctx, p.ID+1); err != nil || len(other) != 0 {
+		t.Errorf("the merged cards of another project: %+v, %v", other, err)
+	}
+}

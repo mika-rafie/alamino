@@ -129,3 +129,36 @@ func (d *DB) changePullRequest(ctx context.Context, cardID int64, statement stri
 	}
 	return nil
 }
+
+// MergedCard is a card of a closed task whose pull request was merged.
+type MergedCard struct {
+	TaskID int64
+	Pack   string
+	Number int
+}
+
+// MergedCards returns the cards of the closed tasks of one project, or of
+// every project for 0, whose pull request was merged, by the number of the
+// task. It is one query, whatever the number of closed tasks.
+func (d *DB) MergedCards(ctx context.Context, projectID int64) (map[int64]MergedCard, error) {
+	rows, err := d.sql.QueryContext(ctx,
+		`SELECT card.task_id, card.pack, card_pull_request.number
+		 FROM card_pull_request JOIN card ON card.id = card_pull_request.card_id JOIN task ON task.id = card.task_id
+		 WHERE card_pull_request.merged_at != '' AND task.closed_as != '' AND (?1 = 0 OR task.project_id = ?1)`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("read the merged cards: %w", err)
+	}
+	defer rows.Close()
+	merged := map[int64]MergedCard{}
+	for rows.Next() {
+		var m MergedCard
+		if err := rows.Scan(&m.TaskID, &m.Pack, &m.Number); err != nil {
+			return nil, fmt.Errorf("read the merged cards: %w", err)
+		}
+		merged[m.TaskID] = m
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the merged cards: %w", err)
+	}
+	return merged, nil
+}
