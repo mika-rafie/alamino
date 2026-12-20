@@ -665,6 +665,31 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 	return gh, read, nil
 }
 
+// askedEnd is the look of an action that comments on or pushes to the open
+// pull request of a card (underLookedLock): it asks GitHub how the pull
+// request stands, so one merged or closed there is refused for that, and
+// records the end as a show does. The record alone can still say open, as
+// only a show notices what was done on GitHub.
+func (c *Core) askedEnd(ctx context.Context) func(*cardEnd) error {
+	return func(e *cardEnd) error {
+		if e.pr == nil || e.pr.Merged() || e.pr.Closed() {
+			return nil
+		}
+		host, err := c.hostOf(e.project)
+		if err != nil {
+			return err
+		}
+		read, err := host.PR(ctx, e.pr.Number)
+		if err != nil {
+			return err
+		}
+		f := &e.facts
+		f.Merged = read.State == scm.PRStateMerged
+		f.Closed = !f.Merged && read.State == scm.PRStateClosed
+		return c.recordEnd(ctx, e, read)
+	}
+}
+
 // recordEnd records how GitHub says the pull request of a card ended: a
 // merge, which is kept as it was first recorded, or a closing without one,
 // which a pull request opened again on GitHub clears.
@@ -726,7 +751,7 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 	// Close waits for the answer, which is read once the opening ended.
 	answered := func() {}
 	defer func() { answered() }()
-	if err := c.underLock(ctx, taskID, status.OpenPullRequest, func(e cardEnd) (err error) {
+	if err := c.underLookedLock(ctx, taskID, status.OpenPullRequest, c.askedEnd(ctx), func(e cardEnd) (err error) {
 		opening, end, done, err := c.startOpening(ctx, e.card.ID)
 		if err != nil {
 			return err

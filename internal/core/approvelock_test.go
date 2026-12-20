@@ -43,6 +43,8 @@ func TestACardSentBackWhileItIsApprovedIsNotMerged(t *testing.T) {
 			t.Fatal("Approve did not ask GitHub how the pull request stands")
 		}
 	}
+	// Approve waits on GitHub, and what asks GitHub from now on does not.
+	en.fake.Change(func(f *fakegh.Forge) { f.Waits = nil })
 	if _, err := en.c.SendBack(ctx, task.ID, "Keep the old endpoint."); err != nil {
 		t.Fatalf("SendBack while Approve asks GitHub: %v", err)
 	}

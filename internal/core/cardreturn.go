@@ -64,7 +64,7 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 		return SentBack{}, errors.New("the comment is empty: say what the roles are to change")
 	}
 	var sent SentBack
-	if err := c.underLock(ctx, taskID, status.SendBack, func(e cardEnd) (err error) {
+	if err := c.underLookedLock(ctx, taskID, status.SendBack, c.askedEnd(ctx), func(e cardEnd) (err error) {
 		if sent.Undid, err = c.undoStray(ctx, e); err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 // Begun is not told, Stop opening does not stop it, and a stop of ctx does.
 func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenProgress) (Update, error) {
 	var done Update
-	if err := c.underLock(ctx, taskID, status.UpdateFromBase, func(e cardEnd) (err error) {
+	if err := c.underLookedLock(ctx, taskID, status.UpdateFromBase, c.askedEnd(ctx), func(e cardEnd) (err error) {
 		done, err = c.update(ctx, e, progress)
 		return err
 	}); err != nil {
