@@ -118,3 +118,39 @@ func TestThePullRequestOfACardShowsTheHeadItWasBroughtUpTo(t *testing.T) {
 		t.Errorf("no pull request brought up to date: %v, want ErrNotFound", err)
 	}
 }
+
+// The first try of a send back is kept while the comment stays the same,
+// replaced by a try of another comment, and cleared once a send back is
+// recorded.
+func TestTheFirstTryOfASendBackIsKeptUntilOneIsRecorded(t *testing.T) {
+	d, p := withProject(t)
+	ctx := context.Background()
+	card := startCard(t, d, addTask(t, d, p.ID, "Show the total").ID)
+	tried := func(comment string, seen, want int) {
+		t.Helper()
+		got, err := d.SendBackTried(ctx, card.ID, comment, seen)
+		if err != nil || got != want {
+			t.Fatalf("SendBackTried(%q, %d) = %d, %v, want %d", comment, seen, got, err, want)
+		}
+	}
+	tried("Keep the total.", 0, 0)
+	tried("Keep the total.", 1, 0)
+	tried("Drop the total.", 2, 2)
+
+	// An update recorded keeps it, and a send back clears it.
+	for _, n := range []NewReturn{
+		{Kind: ReturnUpdate, Head: "head", Merged: "main", Made: "merge"},
+		{Kind: ReturnSendBack, To: "maker", Comment: "Drop the total.", Head: "head"},
+	} {
+		if err := d.ChangeCard(ctx, card.ID, func(_ CardRecords, c *CardChange) error {
+			_, err := c.Return(n, typed)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n.Kind == ReturnUpdate {
+			tried("Drop the total.", 3, 2)
+		}
+	}
+	tried("Drop the total.", 3, 3)
+}

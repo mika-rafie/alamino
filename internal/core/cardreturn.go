@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/mika-rafie/alamino/internal/clone"
-	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/scm"
 	"github.com/mika-rafie/alamino/internal/status"
@@ -42,6 +41,9 @@ type SentBack struct {
 	PullRequest PullRequest `json:"pullRequest"`
 	// Undid says what the send back undid first, or is empty (undoStray).
 	Undid string `json:"undid"`
+	// FoundPosted says the comment was on the pull request already, from an
+	// earlier try that gh did not confirm, so it was not posted again.
+	FoundPosted bool `json:"foundPosted"`
 }
 
 // SendBack gives the card of an open pull request back to its pack with a
@@ -72,12 +74,21 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 		}
 		// The comment goes first: a person who sees it on GitHub knows why
 		// the card goes down its pack again, and a comment gh refused gives
-		// nothing back. One an earlier try posted is not posted twice.
-		posted, err := postedBefore(ctx, host, e, text)
+		// nothing back. The try is recorded before it is posted, with the
+		// comments of that text the person had then, so a comment of the
+		// same text they wrote themselves stays theirs, and one more since
+		// the first try is the one an earlier try posted, which is not
+		// posted twice.
+		same, err := sameComments(ctx, host, e.pr.Number, text)
 		if err != nil {
 			return err
 		}
-		if !posted {
+		seen, err := c.db.SendBackTried(ctx, e.card.ID, text, same)
+		if err != nil {
+			return err
+		}
+		sent.FoundPosted = same > seen
+		if !sent.FoundPosted {
 			if err := host.Comment(ctx, e.pr.Number, text); err != nil {
 				return fmt.Errorf("gh did not confirm the comment on pull request #%d, so the card was not sent back, and sending it back again posts the comment only if it is not there: %w", e.pr.Number, err)
 			}
@@ -210,31 +221,20 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 	return done, nil
 }
 
-// postedBefore says the comment of a send back is on the pull request of a
-// card already, from an earlier try that gh did not confirm: the person gh
-// is signed in as has more comments of that text on the pull request than
-// the sends back recorded with it. Each send back that was recorded posted
-// its comment first, so one more is a comment no send back recorded.
-func postedBefore(ctx context.Context, host scm.Host, e cardEnd, text string) (bool, error) {
-	comments, err := host.Comments(ctx, e.pr.Number)
+// sameComments counts the comments of a text on a pull request that the
+// person gh is signed in as made.
+func sameComments(ctx context.Context, host scm.Host, number int, text string) (int, error) {
+	comments, err := host.Comments(ctx, number)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	same := func(body string) bool {
-		return strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) == strings.TrimSpace(text)
-	}
-	onGitHub, recorded := 0, 0
+	same := 0
 	for _, body := range comments {
-		if same(body) {
-			onGitHub++
+		if strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) == strings.TrimSpace(text) {
+			same++
 		}
 	}
-	for _, ret := range e.work.Records.Returns {
-		if ret.Kind == db.ReturnSendBack && same(ret.Comment) {
-			recorded++
-		}
-	}
-	return onGitHub > recorded, nil
+	return same, nil
 }
 
 // undoStray aborts a merge in progress in the worktree of a card that no

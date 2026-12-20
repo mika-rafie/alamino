@@ -403,6 +403,11 @@ CREATE TABLE card_setup (
 // change. That handoff is of type task, from no role, as the task the card
 // started with is. An update whose merge was clean gives the card to no role:
 // made is the merge commit the app made then.
+//
+// A send back tried and not recorded, since gh did not confirm its comment,
+// keeps the comment and how many comments of that text the person had on
+// the pull request before its first try, so the next try takes one more for
+// its own and does not post it twice. A send back recorded clears it.
 const cardReturnsStep = `
 CREATE TABLE card_return (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -419,6 +424,11 @@ CREATE TABLE card_return (
 	CHECK ((handoff_id IS NULL) = (made <> ''))
 ) STRICT;
 CREATE INDEX card_return_by_card ON card_return (card_id, id);
+CREATE TABLE send_back_try (
+	card_id INTEGER PRIMARY KEY REFERENCES card (id) ON DELETE CASCADE,
+	comment TEXT NOT NULL CHECK (comment <> ''),
+	seen    INTEGER NOT NULL CHECK (seen >= 0)
+) STRICT;
 `
 
 // migrate applies the steps the database has not seen yet, each in its own

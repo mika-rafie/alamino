@@ -307,11 +307,15 @@ func TestACommentGhDidNotConfirmIsNotPostedTwice(t *testing.T) {
 	}
 
 	en.fake.Change(func(f *fakegh.Forge) { f.Prints = nil })
-	if _, err := en.c.SendBack(ctx, task.ID, comment); err != nil {
+	again, err := en.c.SendBack(ctx, task.ID, comment)
+	if err != nil {
 		t.Fatalf("SendBack again: %v", err)
 	}
 	if got := en.fake.Forge().PR(1).Comments; !slices.Equal(got, []string{comment}) {
 		t.Errorf("the pull request has the comments %q, want the comment once", got)
+	}
+	if !again.FoundPosted {
+		t.Error("the send back tried again does not say it found the comment posted")
 	}
 	library, _ := en.c.packs()
 	p, _ := library.Pack(card.Pack)
@@ -327,5 +331,25 @@ func TestACommentGhDidNotConfirmIsNotPostedTwice(t *testing.T) {
 	}
 	if got := en.fake.Forge().PR(1).Comments; !slices.Equal(got, []string{comment, comment}) {
 		t.Errorf("the pull request has the comments %q, want the comment twice", got)
+	}
+}
+
+// The person wrote the same text on the pull request themselves, before
+// any try of the send back: only a comment of that text more than the
+// first try of this send back found is taken for its own, so the comment is
+// posted.
+func TestACommentThePersonWroteThemselvesDoesNotStandForTheSendBack(t *testing.T) {
+	en, task, _ := relayOpen(t)
+	comment := "Keep the old endpoint."
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).Comments = []string{comment} })
+	sent, err := en.c.SendBack(ctx, task.ID, comment)
+	if err != nil {
+		t.Fatalf("SendBack: %v", err)
+	}
+	if got := en.fake.Forge().PR(1).Comments; !slices.Equal(got, []string{comment, comment}) {
+		t.Errorf("the pull request has the comments %q, want the person's and the send back's", got)
+	}
+	if sent.FoundPosted {
+		t.Error("the send back says it found its comment posted, from a comment the person wrote")
 	}
 }

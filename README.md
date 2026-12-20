@@ -737,6 +737,7 @@ alamino pr update 12
 `alamino pr send-back` posts your comment on the pull request, then gives the card back to the first role of its pack with the comment, and the card goes down the whole pack again on the same branch.
 The comment can also come from a file with `--file`, or from standard input with `-`.
 It reaches `gh` on its standard input and the role as data, and nothing in it is run.
+When `gh` posted a comment and did not confirm it, the card is not sent back, and sending it back again with the same comment finds it and does not post it twice.
 
 `alamino pr update` fetches the default branch into alamino's clone and merges it into the card's branch, unless the branch has it already.
 A clean merge is made in alamino's clone, under the git identity you commit with, then tested and measured like the final commit, pushed, and the pull request shows it, with its title and text written again.

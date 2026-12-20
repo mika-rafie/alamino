@@ -588,6 +588,11 @@ func (c *CardChange) Return(n NewReturn, at time.Time) (int64, error) {
 		c.cardID, n.Kind, handoff, n.Comment, n.Head, n.Merged, n.Made, timeText(at)).Scan(&id); err != nil {
 		return 0, fmt.Errorf("store a return of the card: %w", err)
 	}
+	if n.Kind == ReturnSendBack {
+		if _, err := c.tx.ExecContext(c.ctx, `DELETE FROM send_back_try WHERE card_id = ?`, c.cardID); err != nil {
+			return 0, fmt.Errorf("clear the try of the send back of the card: %w", err)
+		}
+	}
 	return id, nil
 }
 
@@ -663,4 +668,24 @@ func (c *CardChange) Ask(itemID int64, text string, at time.Time) (int64, error)
 		return 0, fmt.Errorf("store a question: %w", err)
 	}
 	return id, nil
+}
+
+// SendBackTried records a try of a send back of a card with a comment,
+// before the comment is posted, with seen the number of comments of that
+// text the person has on the pull request now, and returns that number as
+// the first try of the same comment found it: a try of the same comment
+// kept from before stays, and one of another comment is replaced. A send
+// back recorded clears it (CardChange.Return).
+func (d *DB) SendBackTried(ctx context.Context, cardID int64, comment string, seen int) (int, error) {
+	if _, err := d.sql.ExecContext(ctx,
+		`INSERT INTO send_back_try (card_id, comment, seen) VALUES (?, ?, ?)
+		 ON CONFLICT (card_id) DO UPDATE SET comment = excluded.comment, seen = excluded.seen WHERE comment <> excluded.comment`,
+		cardID, comment, seen); err != nil {
+		return 0, fmt.Errorf("record a try of the send back of card %d: %w", cardID, err)
+	}
+	var first int
+	if err := d.sql.QueryRowContext(ctx, `SELECT seen FROM send_back_try WHERE card_id = ?`, cardID).Scan(&first); err != nil {
+		return 0, fmt.Errorf("read the try of the send back of card %d: %w", cardID, err)
+	}
+	return first, nil
 }

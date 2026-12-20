@@ -181,7 +181,11 @@ func newPRSendBack() *cobra.Command {
 					fmt.Fprintf(out, "%s\n\n", printable(sent.Undid))
 				}
 				pr := sent.PullRequest
-				fmt.Fprintf(out, "Commented on pull request #%d and sent task %d back to its pack. It goes down the pack again where the cards run: in the app, or with alamino card run.\n\n", pr.Number, pr.Task)
+				commented := fmt.Sprintf("Commented on pull request #%d", pr.Number)
+				if sent.FoundPosted {
+					commented = fmt.Sprintf("Found the comment on pull request #%d already, from an earlier try that gh did not confirm, so it was not posted again,", pr.Number)
+				}
+				fmt.Fprintf(out, "%s and sent task %d back to its pack. It goes down the pack again where the cards run: in the app, or with alamino card run.\n\n", commented, pr.Task)
 				return printPullRequest(out, pr)
 			})
 		},

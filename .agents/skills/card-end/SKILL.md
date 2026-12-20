@@ -56,7 +56,10 @@ While it is open, the person can send the card back to its pack with a comment, 
   What GitHub says holds neither back: a conflict is what an update is for.
   Regression: `TestACardIsGivenBackFromItsOpenPullRequestOnlyWhileNothingHasIt`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason`.
 - Send back posts the person's comment with `scm.Host.Comment`, on gh's standard input, and only then records the return (`handoff.Engine.SendBack`): a comment gh did not confirm leaves the card as it was, and says gh did not confirm it, since gh can post a comment and answer with something that is not its address.
-  A comment is not posted twice: when the person gh is signed in as has more comments of that text on the pull request (`scm.Host.Comments`) than the sends back recorded with it, an earlier try posted it (`postedBefore`), and the send back records it without posting again.
+  A comment is not posted twice: each try first counts the comments of that text the person gh is signed in as has on the pull request (`sameComments`, `scm.Host.Comments`) and records that count with the comment before it posts (`db.SendBackTried`, table `send_back_try` of step 11), keeping the count of the first try of the same comment.
+  One more since then is the comment an earlier try posted, so the send back is recorded without posting again and says so (`SentBack.FoundPosted`); one the person wrote themselves before is theirs, and the comment is posted.
+  A send back recorded clears its try in the same transaction (`CardChange.Return`).
+  Regression: `TestACommentGhDidNotConfirmIsNotPostedTwice`, `TestACommentThePersonWroteThemselvesDoesNotStandForTheSendBack`, `TestTheFirstTryOfASendBackIsKeptUntilOneIsRecorded`.
   Regression: `TestACommentGhDidNotConfirmIsNotPostedTwice`.
   The comment reaches the entry role as data (the `handoff` skill), and nothing runs it.
   Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`.
