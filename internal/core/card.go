@@ -70,10 +70,10 @@ func (c *Core) cardOf(ctx context.Context, task db.Task) (*status.CardFacts, err
 	return r.facts(ctx, card), nil
 }
 
-// cardReader reads the facts of cards, with one handoff engine and one
-// library of packs for a whole read.
+// cardReader reads the facts of cards, with one handoff engine, one library
+// of packs and one look at the branches of each clone for a whole read.
 type cardReader struct {
-	engine *handoff.Engine
+	engine *handoff.Reader
 	packs  *pack.Library
 }
 
@@ -82,7 +82,7 @@ func (c *Core) cardReader() (cardReader, error) {
 	if err != nil {
 		return cardReader{}, err
 	}
-	return cardReader{engine: handoff.New(c.db, c.home, packs, c.now), packs: packs}, nil
+	return cardReader{engine: handoff.New(c.db, c.home, packs, c.now).Reader(), packs: packs}, nil
 }
 
 // facts reads what the status of a card is derived from: what the handoff

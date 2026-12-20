@@ -22,6 +22,7 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - `internal/handoff/start.go`: `Start`, `BranchName` and `EnsureWorktree`.
 - `internal/handoff/facts.go`: `Next` and `Turns` (which role runs next, and what a program that starts again resumes), `Facts` (what the status of a card is derived from, with `FullyRun`), `Ask` and `Answer`.
   `internal/handoff/progress.go` reads more from one `Facts`: `Next` (the role that runs next, from the same reading), `HandedOn` (a role's handoff moved the card on down the pack) and `Unanswered` (the questions with no answer yet).
+  `Engine.Reader` reads the facts of many cards with one look at the branches of each project's clone (`clone.BranchHeads`), which a board needs: a git program per project, not two per card (`TestTheBoardLooksAtTheBranchesOfEachProjectOnce`).
 - `internal/handoff/shims.go`: `Helpers` and `WriteShims`, the helper commands as POSIX shell scripts under `paths.HelpersDir()`.
 - `internal/handoff/tool.go`: `Tool` (swarm_tool.sh).
 - `internal/db/card.go`: the tables `card`, `handoff`, `inbox_item`, `handoff_audit` and `card_question` (migration step 8), and `ChangeCard`, the one way they change.

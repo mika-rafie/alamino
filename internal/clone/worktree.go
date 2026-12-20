@@ -179,6 +179,23 @@ func (c Clone) BranchHead(ctx context.Context, branch string) (string, error) {
 	return commit, nil
 }
 
+// BranchHeads returns the commit each branch of the clone is at, by the
+// name of the branch, from one look at its branches.
+func (c Clone) BranchHeads(ctx context.Context) (map[string]string, error) {
+	out, err := git.Run(ctx, c.dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
+	if err != nil {
+		return nil, fmt.Errorf("read the branches of the clone: %w", err)
+	}
+	heads := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		name, commit, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if branch, isBranch := strings.CutPrefix(name, "refs/heads/"); ok && isBranch {
+			heads[branch] = commit
+		}
+	}
+	return heads, nil
+}
+
 // checkBranchName refuses a name git would not take for a branch, or would
 // read as an option.
 func checkBranchName(ctx context.Context, branch string) error {

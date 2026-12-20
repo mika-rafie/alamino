@@ -702,3 +702,47 @@ func TestACardThatCannotBeReadStandsFailedAndTheRestStillReads(t *testing.T) {
 		t.Errorf("alone the task is %+v (err %v), want it failed because of its pack", task.Status, err)
 	}
 }
+
+// gitRuns counts the git programs a function starts, from the trace git
+// writes of each when GIT_TRACE names a file.
+func gitRuns(t *testing.T, do func()) int {
+	t.Helper()
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	do()
+	os.Unsetenv("GIT_TRACE")
+	data, err := os.ReadFile(trace)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "trace: built-in: git ")
+}
+
+// Reading the board looks at the branches of the clone of each project with
+// cards once, whatever the number of its cards, and at nothing for a project
+// with none.
+func TestTheBoardLooksAtTheBranchesOfEachProjectOnce(t *testing.T) {
+	p := newPipeline(t)
+	project(t, p.c, "tools", "/work/tools")
+	add(t, p.c, "tools", "Sharpen the tools")
+	for _, title := range []string{"Holy Hand Grenade", "Count to three", "Relay the grenade"} {
+		p.start(title, "pair")
+	}
+	if runs := gitRuns(t, func() {
+		if _, err := p.c.Board(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+	}); runs != 1 {
+		t.Errorf("reading the board of 3 cards in one project started %d git programs, want 1", runs)
+	}
+	if runs := gitRuns(t, func() {
+		if _, err := p.c.Tasks(ctx, TaskQuery{Project: "tools"}); err != nil {
+			t.Fatal(err)
+		}
+	}); runs != 0 {
+		t.Errorf("listing the tasks of a project with no card started %d git programs, want none", runs)
+	}
+}

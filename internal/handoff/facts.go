@@ -101,16 +101,57 @@ type Facts struct {
 
 // Facts reads what is recorded of a card, and where its branch is.
 func (e *Engine) Facts(ctx context.Context, cardID int64) (Facts, error) {
-	r, err := e.db.CardRecords(ctx, cardID)
+	return e.Reader().Facts(ctx, cardID)
+}
+
+// Reader reads the facts of many cards, as a board does. It looks at the
+// branches of the clone of each project once, whatever the number of its
+// cards, so it is meant for one read and then dropped.
+type Reader struct {
+	e     *Engine
+	heads map[int64]branchHeads
+}
+
+// branchHeads is what one look at the branches of a clone found.
+type branchHeads struct {
+	heads map[string]string
+	err   error
+}
+
+// Reader returns a Reader that has looked at no clone yet.
+func (e *Engine) Reader() *Reader {
+	return &Reader{e: e, heads: map[int64]branchHeads{}}
+}
+
+// head returns the commit the branch of a card is at.
+func (rd *Reader) head(ctx context.Context, task db.Task, branch string) (string, error) {
+	seen, looked := rd.heads[task.ProjectID]
+	if !looked {
+		seen.heads, seen.err = rd.e.cloneOf(task).BranchHeads(ctx)
+		rd.heads[task.ProjectID] = seen
+	}
+	if seen.err != nil {
+		return "", seen.err
+	}
+	head, ok := seen.heads[branch]
+	if !ok {
+		return "", fmt.Errorf("the branch %s of the card is not in the app's clone of its project", branch)
+	}
+	return head, nil
+}
+
+// Facts reads what is recorded of a card, and where its branch is.
+func (rd *Reader) Facts(ctx context.Context, cardID int64) (Facts, error) {
+	r, err := rd.e.db.CardRecords(ctx, cardID)
 	if err != nil {
 		return Facts{}, err
 	}
-	p, err := e.pack(r.Card)
+	p, err := rd.e.pack(r.Card)
 	if err != nil {
 		return Facts{}, err
 	}
 	f := Facts{Records: r}
-	if f.Head, err = e.cloneOf(r.Task).BranchHead(ctx, r.Card.Branch); err != nil {
+	if f.Head, err = rd.head(ctx, r.Task, r.Card.Branch); err != nil {
 		return Facts{}, err
 	}
 	byRole := map[string]*RoleFacts{}
