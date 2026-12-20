@@ -66,6 +66,7 @@ While it is open, the person can send the card back to its pack with a comment, 
   Regression: `TestASendBackPostsTheCommentAndTheCardGoesDownItsWholePackAgain`.
 - Update from base fetches the default branch into the clone and merges it only when the card's branch does not have it.
   It is refused before anything is merged when the default branch tracks a file the recipe copies (`trackedCopy`), since the recipe copies only files git does not track and could not run on the merge.
+  A worktree that is gone is made again first on the card's branch (`handoff.Engine.EnsureWorktree`, as a turn does), with no copied file and no install run, since no role runs then (`TestAnUpdateMakesTheWorktreeOfTheCardWhenItIsGone`).
   The merge is worked out in the clone (`MergeTree`); a clean one is made there under the person's git identity, asked of the status for a copied file it would push (`copiedIn` from the merged commit), then recorded (`handoff.Engine.Updated`) before the worktree moves to it, and the pull request is brought up to date.
   So a merge is never recorded that could leave a card whose pull request can be neither brought up to date nor approved.
   A conflict is left in progress in the worktree, uncommitted, and given to `pack.Author` (`handoff.Engine.Conflicted`); a merge that cannot be recorded is aborted.

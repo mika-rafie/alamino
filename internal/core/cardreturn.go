@@ -154,6 +154,15 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 	if done.UpToDate, err = repo.IsAncestor(ctx, merged, head); err != nil || done.UpToDate {
 		return done, err
 	}
+	engine, err := c.Handoffs()
+	if err != nil {
+		return Update{}, err
+	}
+	// A worktree that is gone is made again on the card's branch, as a turn
+	// does: no role runs now, and the merge is made in it.
+	if err := engine.EnsureWorktree(ctx, card); err != nil {
+		return Update{}, err
+	}
 	if done.Undid, err = c.undoStray(ctx, e); err != nil {
 		return Update{}, err
 	}
@@ -180,10 +189,6 @@ func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (do
 		return Update{}, err
 	}
 	tree, err := repo.MergeTree(ctx, head, merged)
-	if err != nil {
-		return Update{}, err
-	}
-	engine, err := c.Handoffs()
 	if err != nil {
 		return Update{}, err
 	}

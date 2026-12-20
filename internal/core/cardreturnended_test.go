@@ -1,9 +1,11 @@
 package core
 
 import (
+	"os"
 	"testing"
 
 	"github.com/mika-rafie/alamino/internal/fakegh"
+	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
@@ -65,5 +67,31 @@ func TestAPullRequestMergedOnGitHubIsNeitherSentBackNorUpdated(t *testing.T) {
 				t.Errorf("the merge GitHub made is not recorded: %+v", pr)
 			}
 		})
+	}
+}
+
+// The worktree of a card can be gone, removed by hand say, while its pull
+// request is open and no role runs. An update from base makes it again on
+// the card's branch, as a turn does, before it merges into it.
+func TestAnUpdateMakesTheWorktreeOfTheCardWhenItIsGone(t *testing.T) {
+	asPerson(t)
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	card, err := en.c.db.CardOfTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := en.c.home.CardDir(itoa(card.ID))
+	if err := os.RemoveAll(worktree); err != nil {
+		t.Fatal(err)
+	}
+	en.origin.Write("docs/later.md", "# Later\n")
+	merged := en.origin.Commit("a change on main")
+
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
+	if err != nil || done.Merged != merged || done.Made == "" || done.PullRequest.Shown != done.Made {
+		t.Fatalf("UpdateFromBase with the worktree gone = %+v, %v", done, err)
+	}
+	if got := gittest.Run(t, worktree, "rev-parse", "HEAD"); got != done.Made {
+		t.Errorf("the worktree made again is at %s, want the merge %s", got, done.Made)
 	}
 }
