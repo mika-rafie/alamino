@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"text/tabwriter"
 
@@ -17,10 +19,12 @@ import (
 func newPR() *cobra.Command {
 	pr := &cobra.Command{
 		Use:   "pr",
-		Short: "Open, show and approve the pull request of a card",
+		Short: "Open, show, update and approve the pull request of a card",
 		Long: "A task started with a pack becomes a card, which goes down the roles of the pack in\n" +
 			"a worktree under alamino's home. Once its last role handed off, alamino opens its pull\n" +
 			"request on GitHub, shows it, and merges it when you approve it.\n\n" +
+			"While the pull request is open, you can send the card back to its pack with a comment,\n" +
+			"or bring the default branch into it, and then bring the pull request up to date.\n\n" +
 			"alamino reaches GitHub through gh, signed in as you, and pushes the card's branch from\n" +
 			"its own clone. Your checkout is never written to.",
 		Args: cobra.NoArgs,
@@ -28,7 +32,7 @@ func newPR() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	pr.AddCommand(newPROpen(), newPRShow(), newPRApprove())
+	pr.AddCommand(newPROpen(), newPRShow(), newPRSendBack(), newPRUpdate(), newPRApprove())
 	return pr
 }
 
@@ -36,7 +40,7 @@ func newPROpen() *cobra.Command {
 	var asJSON bool
 	open := &cobra.Command{
 		Use:   "open <task>",
-		Short: "Open the pull request of a card that went down its whole pack",
+		Short: "Open the pull request of a card that went down its whole pack, or bring it up to date",
 		Long: "Runs the recipe of the project on the final commit of the card and measures it with\n" +
 			"the quality tools, in a fresh working tree of alamino's clone, and measures the commit\n" +
 			"the card started from too when it was not measured and the tools are set up. Then it\n" +
@@ -44,7 +48,176 @@ func newPROpen() *cobra.Command {
 			"pushes the card's branch from alamino's clone to GitHub, and opens the pull request\n" +
 			"into the default branch.\n\n" +
 			"A branch one of whose commits adds a file the recipe copies from your checkout is not\n" +
-			"pushed, and the command names the file.",
+			"pushed, and the command names the file.\n\n" +
+			"Once the card of an open pull request went down its pack again, after alamino pr\n" +
+			"send-back or a conflict of alamino pr update, the same command brings the pull request\n" +
+			"up to date: it runs the recipe on the new head and measures it, pushes it, and the pull\n" +
+			"request shows it. Its title and text are left as they are.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				out := cmd.OutOrStdout()
+				var (
+					opts   core.MeasureOptions
+					before core.PullRequest
+				)
+				if !asJSON {
+					var err error
+					if before, opts, err = measureProgress(ctx, c, out, id); err != nil {
+						return err
+					}
+				}
+				opened, err := c.OpenPullRequest(ctx, id, opts)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(out, opened)
+				}
+				if before.Number != 0 {
+					fmt.Fprintf(out, "\nPull request #%d of task %d shows %s now: %s\n\n", opened.Number, opened.Task, printable(short(opened.Shown)), printable(opened.URL))
+				} else {
+					fmt.Fprintf(out, "\nOpened pull request #%d of task %d: %s\n\n", opened.Number, opened.Task, printable(opened.URL))
+				}
+				return printPullRequest(out, opened)
+			})
+		},
+	}
+	open.Flags().BoolVar(&asJSON, "json", false, "print the pull request as JSON once it is opened")
+	return open
+}
+
+// measureProgress returns the pull request of a task as recorded, and the
+// options of a measurement that print its commands and its tools to out as
+// they end, in a folder column as wide as the longest folder of the recipe.
+func measureProgress(ctx context.Context, c *core.Core, out io.Writer, id int64) (core.PullRequest, core.MeasureOptions, error) {
+	shown, err := c.PullRequest(ctx, id)
+	if err != nil {
+		return core.PullRequest{}, core.MeasureOptions{}, err
+	}
+	width := 0
+	if r, err := c.Recipe(ctx, shown.Project); err == nil {
+		width = folderWidth(r.Recipe.Folders)
+	}
+	return shown, core.MeasureOptions{
+		Started: func(commit, log string) {
+			fmt.Fprintf(out, "Running the recipe on commit %s in a fresh working tree.\n", printable(short(commit)))
+			fmt.Fprintf(out, "What the commands and the tools print goes to %s.\n\n", printable(log))
+		},
+		Ran: func(command setup.Command) {
+			fmt.Fprintf(out, "  %s\n", commandLine(command, width))
+		},
+		Tool: func(run core.ToolRun) {
+			fmt.Fprintf(out, "  %s\n", toolLine(run, width))
+		},
+	}, nil
+}
+
+// maxCommentRead bounds what alamino pr send-back reads from a file or from
+// standard input. The core refuses a comment past its own length first.
+const maxCommentRead = 1 << 20
+
+func newPRSendBack() *cobra.Command {
+	var (
+		file   string
+		asJSON bool
+	)
+	send := &cobra.Command{
+		Use:   "send-back <task> [comment]",
+		Short: "Send the card of an open pull request back to its pack with a comment",
+		Long: "Posts your comment on the pull request of a card, then gives the card back to the first\n" +
+			"role of its pack with the comment: the card goes down the whole pack again on the same\n" +
+			"branch, and the pull request stays open. Approve waits until the card went down its\n" +
+			"pack again and alamino pr open brought the pull request up to date.\n\n" +
+			"The comment is the second argument, on any number of lines; - reads it from standard\n" +
+			"input, and --file reads it from a file. It reaches gh on its standard input and the role\n" +
+			"as data, and nothing in it is run.\n\n" +
+			"The roles run where the cards run: in the app, or with alamino card run.",
+		Example: "  alamino pr send-back 12 \"Keep the old endpoint working for a release.\"\n" +
+			"  alamino pr send-back 12 - < review.md\n" +
+			"  alamino pr send-back 12 --file review.md",
+		Args: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case len(args) == 2 && file == "", len(args) == 1 && file != "":
+				return nil
+			case len(args) == 2:
+				return errors.New("give the comment once: as the second argument or with --file")
+			}
+			return fmt.Errorf("give the task and the comment, as the second argument, - for standard input, or with --file (%d arguments were given)", len(args))
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := taskNumber(args[0])
+			if err != nil {
+				return err
+			}
+			comment, err := readComment(cmd, args[1:], file)
+			if err != nil {
+				return err
+			}
+			return withCore(cmd, func(ctx context.Context, c *core.Core) error {
+				sent, err := c.SendBack(ctx, id, comment)
+				if err != nil {
+					return err
+				}
+				out := cmd.OutOrStdout()
+				if asJSON {
+					return printJSON(out, sent)
+				}
+				fmt.Fprintf(out, "Commented on pull request #%d and sent task %d back to its pack. It goes down the pack again where the cards run: in the app, or with alamino card run.\n\n", sent.Number, sent.Task)
+				return printPullRequest(out, sent)
+			})
+		},
+	}
+	send.Flags().StringVar(&file, "file", "", "a file that holds the comment (- reads it from standard input)")
+	send.Flags().BoolVar(&asJSON, "json", false, "print the pull request as JSON once the card was sent back")
+	return send
+}
+
+// readComment reads the comment of a send back: the argument given, or what
+// a file holds, or standard input for a dash.
+func readComment(cmd *cobra.Command, args []string, file string) (string, error) {
+	name := file
+	if len(args) == 1 {
+		if args[0] != "-" {
+			return args[0], nil
+		}
+		name = "-"
+	}
+	source, in := "standard input", cmd.InOrStdin()
+	if name != "-" {
+		opened, err := os.Open(name)
+		if err != nil {
+			return "", fmt.Errorf("read the comment: %w", err)
+		}
+		defer opened.Close()
+		source, in = name, opened
+	}
+	text, err := io.ReadAll(io.LimitReader(in, maxCommentRead+1))
+	if err != nil {
+		return "", fmt.Errorf("read the comment from %s: %w", source, err)
+	}
+	if len(text) > maxCommentRead {
+		return "", fmt.Errorf("what %s holds is too long to be a comment", source)
+	}
+	return string(text), nil
+}
+
+func newPRUpdate() *cobra.Command {
+	var asJSON bool
+	update := &cobra.Command{
+		Use:   "update <task>",
+		Short: "Bring the default branch into the card of an open pull request",
+		Long: "Fetches the default branch from origin into alamino's clone and merges it into the\n" +
+			"card's branch, unless the branch has it already. Your checkout is not touched.\n\n" +
+			"A clean merge is made in alamino's clone, then tested and measured as alamino pr open\n" +
+			"does, pushed, and the pull request shows it.\n\n" +
+			"A merge that conflicts is left in the card's worktree and given to the role of the pack\n" +
+			"that writes the change, and the card goes down the pack again from that role. Once it\n" +
+			"went down its pack again, alamino pr open brings the pull request up to date.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])
@@ -55,41 +228,36 @@ func newPROpen() *cobra.Command {
 				out := cmd.OutOrStdout()
 				var opts core.MeasureOptions
 				if !asJSON {
-					// The folder column is as wide as the longest folder of
-					// the commands, which are printed as they end.
-					width := 0
-					shown, err := c.PullRequest(ctx, id)
-					if err != nil {
+					if _, opts, err = measureProgress(ctx, c, out, id); err != nil {
 						return err
 					}
-					if r, err := c.Recipe(ctx, shown.Project); err == nil {
-						width = folderWidth(r.Recipe.Folders)
-					}
-					opts.Started = func(commit, log string) {
-						fmt.Fprintf(out, "Running the recipe on commit %s in a fresh working tree.\n", printable(short(commit)))
-						fmt.Fprintf(out, "What the commands and the tools print goes to %s.\n\n", printable(log))
-					}
-					opts.Ran = func(command setup.Command) {
-						fmt.Fprintf(out, "  %s\n", commandLine(command, width))
-					}
-					opts.Tool = func(run core.ToolRun) {
-						fmt.Fprintf(out, "  %s\n", toolLine(run, width))
-					}
 				}
-				opened, err := c.OpenPullRequest(ctx, id, opts)
+				done, err := c.UpdateFromBase(ctx, id, opts)
 				if err != nil {
 					return err
 				}
 				if asJSON {
-					return printJSON(out, opened)
+					return printJSON(out, done)
 				}
-				fmt.Fprintf(out, "\nOpened pull request #%d of task %d: %s\n\n", opened.Number, opened.Task, printable(opened.URL))
-				return printPullRequest(out, opened)
+				pr := done.PullRequest
+				switch {
+				case done.UpToDate:
+					fmt.Fprintf(out, "The branch of task %d has commit %s of %s already: nothing was merged.\n\n", pr.Task, printable(short(done.Merged)), printable(pr.Base))
+				case len(done.Conflicts) > 0:
+					fmt.Fprintf(out, "Merging commit %s of %s into the branch of task %d conflicts in %s:\n", printable(short(done.Merged)), printable(pr.Base), pr.Task, counted(len(done.Conflicts), "file"))
+					for _, file := range done.Conflicts {
+						fmt.Fprintf(out, "  %s\n", printable(file))
+					}
+					fmt.Fprintf(out, "\nThe merge is left in the card's worktree for %s, and the card goes down its pack again from there, where the cards run: in the app, or with alamino card run.\n\n", printable(done.Role))
+				default:
+					fmt.Fprintf(out, "\nMerged commit %s of %s into the branch of task %d as %s, and pull request #%d shows it now.\n\n", printable(short(done.Merged)), printable(pr.Base), pr.Task, printable(short(done.Made)), pr.Number)
+				}
+				return printPullRequest(out, pr)
 			})
 		},
 	}
-	open.Flags().BoolVar(&asJSON, "json", false, "print the pull request as JSON once it is opened")
-	return open
+	update.Flags().BoolVar(&asJSON, "json", false, "print what the update did, with the pull request, as JSON")
+	return update
 }
 
 func newPRShow() *cobra.Command {
@@ -234,10 +402,7 @@ func printPullRequest(out io.Writer, pr core.PullRequest) error {
 		}
 	}
 	return printControls(out, pr.Status.Controls, func(action status.Action) string {
-		if action == status.Approve {
-			return fmt.Sprintf("alamino pr approve %d", pr.Task)
-		}
-		return fmt.Sprintf("alamino pr open %d", pr.Task)
+		return commandFor(action, pr.Task)
 	})
 }
 

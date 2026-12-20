@@ -364,7 +364,10 @@ func printTask(out io.Writer, task core.Task) error {
 // stepCommands is the command that does each action at a step of the card
 // of a task, with the number of the task to write in.
 var stepCommands = map[status.Action]string{
-	status.Approve: "alamino pr approve %d",
+	status.OpenPullRequest: "alamino pr open %d",
+	status.SendBack:        "alamino pr send-back %d <comment>",
+	status.UpdateFromBase:  "alamino pr update %d",
+	status.Approve:         "alamino pr approve %d",
 }
 
 // commandFor is what a person types to do an action on a task.
