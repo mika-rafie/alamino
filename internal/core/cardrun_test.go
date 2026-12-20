@@ -119,6 +119,12 @@ func preparable(install string) recipe.Recipe {
 
 func newCardRun(t *testing.T, lib *pack.Library, scenario string) *cardRun {
 	t.Helper()
+	return newCardRunWith(t, lib, preparable("echo installed> made.txt"), scenario)
+}
+
+// newCardRunWith is newCardRun with a recipe of its own.
+func newCardRunWith(t *testing.T, lib *pack.Library, r recipe.Recipe, scenario string) *cardRun {
+	t.Helper()
 	c, home := newCore(t)
 	bin := cardPrograms(t)
 	c.UsePacks(lib)
@@ -126,7 +132,7 @@ func newCardRun(t *testing.T, lib *pack.Library, scenario string) *cardRun {
 		types.AgentClaude:  filepath.Join(bin, exe("claude")),
 		types.AgentCopilot: filepath.Join(bin, exe("copilot")),
 	}
-	checkout, _ := confirmed(t, c, preparable("echo installed> made.txt"))
+	checkout, _ := confirmed(t, c, r)
 	// The helper commands of a role call a program that carries the packs
 	// the core carries.
 	program := "alamino"
@@ -739,5 +745,36 @@ func TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted(t *testing.T) {
 	})
 	if card := f.task(task.ID).Card; !card.FullyRun {
 		t.Fatalf("the card ends as %+v, failed %+v", card, card.Failed)
+	}
+}
+
+func TestAFailedPreparationWaitsForARetryAndIsRunAgain(t *testing.T) {
+	f := newCardRunWith(t, nil, preparable("echo ran>> ran.txt && exit 3"), "actions:\n"+handsOff("coder", "cleaner", "feature.txt"))
+	task := f.start("Show the total", "")
+	f.run()
+
+	task = f.task(task.ID)
+	failed, prep := task.Card.Failed, task.Card.Preparation
+	if failed == nil || failed.Role != "" || prep == nil || prep.State != "failed" || failed.Reason != prep.Reason {
+		t.Fatalf("the card ends as %+v, failed %+v, preparation %+v", task.Card, failed, prep)
+	}
+	if want := "1 of the 1 installs of the recipe did not pass. The log of the setup holds what they printed."; prep.Reason != want {
+		t.Errorf("the preparation failed with %q, want %q", prep.Reason, want)
+	}
+	if info, err := os.Stat(prep.Log); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Errorf("the log of the preparation is %v (err %v), want a file its owner alone reads", info, err)
+	}
+	if len(f.calls()) != 0 {
+		t.Error("a role ran in a worktree whose preparation failed")
+	}
+	if _, err := f.c.RetryTask(ctx, task.ID); err != nil {
+		t.Fatalf("RetryTask: %v", err)
+	}
+	f.run()
+	if text, err := os.ReadFile(filepath.Join(task.Card.Worktree, "api", "ran.txt")); err != nil || strings.Count(string(text), "ran") != 2 {
+		t.Errorf("the install ran %q (err %v), want twice", text, err)
+	}
+	if card := f.task(task.ID).Card; card.Failed == nil || card.Preparation.State != "failed" {
+		t.Errorf("the second preparation did not fail as the first: %+v", card)
 	}
 }
