@@ -70,3 +70,10 @@ A send back, or an update from base that conflicts, gives the card an item again
   Regression: `TestTheWindowStartsAnswersAndRetriesATaskAsTheCommandDoes`, `TestATaskIsStartedAndItsCardRunDownThePack`, `TestATaskStartedForJSONIsToldTheNoticeOnTheStandardError`.
 - No program names a role: the roles and their order come from the pack (`TestNoProgramNamesARoleOfAPack`).
 - The person's checkout is only read, as everywhere: the worktree is under the home, and the copies come from the checkout by their exact paths.
+
+## Known limits
+
+- On Windows the helper commands of a role are `#!/bin/sh` scripts (`handoff.WriteShims`), which run only in a shell that reads them, Git for Windows' sh, as the README says.
+  An agent whose shell on Windows is PowerShell, as codex and copilot use, cannot run them, so a role on one of those agents cannot hand on its work there.
+  The packs the programs carry all leave the agent to the app, which gives them claude, whose shell on Windows is Git Bash.
+  Nothing checks it yet, so a pack that names such an agent would fail at its first handoff on Windows.
