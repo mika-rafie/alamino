@@ -36,23 +36,54 @@ const leftGoing = "alamino stopped while it was going on"
 // pull request holds too (lockPullRequest), so one program at a time opens
 // the pull request of a card or ends it. With wait it waits for another
 // program that holds it; without, held is false when another holds it.
-func (c *Core) lockCard(ctx context.Context, cardID int64, wait bool) (unlock func() error, held bool, err error) {
+func (c *Core) lockCard(ctx context.Context, cardID int64, wait bool) (lock *cardLock, held bool, err error) {
 	name := c.home.PullRequestLock(strconv.FormatInt(cardID, 10))
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return nil, false, err
 	}
+	var file *filelock.Lock
 	if wait {
-		lock, err := filelock.Wait(ctx, name)
-		if err != nil {
+		if file, err = filelock.Wait(ctx, name); err != nil {
 			return nil, false, err
 		}
-		return lock.Unlock, true, nil
-	}
-	lock, held, err := filelock.TryLock(name)
-	if err != nil || !held {
+	} else if file, held, err = filelock.TryLock(name); err != nil || !held {
 		return nil, false, err
 	}
-	return lock.Unlock, true, nil
+	return &cardLock{name: name, file: file}, true, nil
+}
+
+// cardLock is the held lock of the end of a card.
+type cardLock struct {
+	name string
+	file *filelock.Lock
+	// ended says the card was cleaned up under the lock, so its file goes
+	// when it is let go, and the folder of the locks does not grow by a
+	// file for each card that ended.
+	ended bool
+}
+
+// Unlock lets the lock go, and removes its file once the card ended.
+//
+// Nothing is left to do under the lock then, so another program that takes
+// it meanwhile only finds the card ended. Where the system lets an open
+// file be removed (Unix), the file goes while the lock is held, so no one
+// can take it between the two. Where it does not (Windows, which refuses it
+// for the holder too), it goes once the lock is let go, and a removal that
+// fails because another program opened it meanwhile is left to the next end
+// of the card or the sweep: that program holds it then, and no file of an
+// ended card is in its way.
+func (l *cardLock) Unlock() error {
+	if !l.ended {
+		return l.file.Unlock()
+	}
+	removed := os.Remove(l.name)
+	if err := l.file.Unlock(); err != nil {
+		return err
+	}
+	if removed != nil && !errors.Is(removed, fs.ErrNotExist) {
+		_ = os.Remove(l.name)
+	}
+	return nil
 }
 
 // dropStarted drops a started task: it closes the task as dropped and
@@ -67,14 +98,14 @@ func (c *Core) lockCard(ctx context.Context, cardID int64, wait bool) (unlock fu
 // Once the task is closed, a cleanup that fails is said with the error, and
 // the sweep finishes it.
 func (c *Core) dropStarted(ctx context.Context, row db.Task, card db.Card) (err error) {
-	unlock, held, err := c.lockCard(ctx, card.ID, false)
+	lock, held, err := c.lockCard(ctx, card.ID, false)
 	if err != nil {
 		return err
 	}
 	if !held {
 		return fmt.Errorf("the pull request of task %d is being opened, or its card ended, by another alamino program: try again once that ends", row.ID)
 	}
-	defer func() { err = errors.Join(err, unlock()) }()
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	// The pull request can have been opened between the look and the lock.
 	if err := c.allowed(ctx, row.ID, status.Drop); err != nil {
 		return err
@@ -104,6 +135,7 @@ func (c *Core) dropStarted(ctx context.Context, row db.Task, card db.Card) (err 
 	if err := c.endCard(ctx, row.ProjectID, card); err != nil {
 		return fmt.Errorf("task %d is dropped, and what its card left was not all removed: %w. The program that runs the cards removes the rest when it sweeps them, and alamino card sweep does now", row.ID, err)
 	}
+	lock.ended = true
 	return nil
 }
 
@@ -180,11 +212,11 @@ func (c *Core) finishEnd(ctx context.Context, e cardEnd, wait bool) (err error) 
 	case !e.pr.Closed():
 		return nil
 	}
-	unlock, held, err := c.lockCard(ctx, e.card.ID, wait)
+	lock, held, err := c.lockCard(ctx, e.card.ID, wait)
 	if err != nil || !held {
 		return err
 	}
-	defer func() { err = errors.Join(err, unlock()) }()
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	release, err := c.endLeftGoing(ctx, *e.card)
 	if err != nil {
 		return err
@@ -207,7 +239,11 @@ func (c *Core) finishEnd(ctx context.Context, e cardEnd, wait bool) (err error) 
 	case err != nil:
 		return err
 	}
-	return c.endCard(ctx, e.project.ID, *e.card)
+	if err := c.endCard(ctx, e.project.ID, *e.card); err != nil {
+		return err
+	}
+	lock.ended = true
+	return nil
 }
 
 // endCard removes what a card that ended leaves behind, whichever way it

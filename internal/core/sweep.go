@@ -88,7 +88,7 @@ func (c *Core) SweepCards(ctx context.Context) (Swept, error) {
 			branches[card.ProjectID] = heads
 		}
 		_, hasBranch := heads[card.Branch]
-		if !hasBranch && !anyThere(c.home.CardDir(id), c.home.CardLock(id)) {
+		if !hasBranch && !anyThere(c.home.CardDir(id), c.home.CardLock(id), c.home.PullRequestLock(id)) {
 			continue
 		}
 		stopped, done, err := c.sweepCard(ctx, card.ProjectID, card.Card)
@@ -130,11 +130,12 @@ func anyThere(names ...string) bool {
 // sweepCard cleans up a card that ended, under the lock of its end. A card
 // another program is ending is left to it, and done is false.
 func (c *Core) sweepCard(ctx context.Context, projectID int64, card db.Card) (stopped int, done bool, err error) {
-	unlock, held, err := c.lockCard(ctx, card.ID, false)
+	lock, held, err := c.lockCard(ctx, card.ID, false)
 	if err != nil || !held {
 		return 0, false, err
 	}
-	defer func() { err = errors.Join(err, unlock()) }()
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
 	stopped, err = c.cleanUp(ctx, projectID, card)
+	lock.ended = err == nil
 	return stopped, err == nil, err
 }

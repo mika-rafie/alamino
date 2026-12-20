@@ -694,3 +694,50 @@ func TestTheReadOfThePullRequestsInReviewTellsNoProblemOfACardThatWaitsForItsTur
 		t.Errorf("the task was closed as %q while a turn of its card runs", row.ClosedAs)
 	}
 }
+
+// The lock of the end of a card goes with the card, so the folder of the
+// locks does not grow by a file for each card that ended: after a drop, an
+// end GitHub reported and a sweep, including one of a card that ended
+// before the lock went with it.
+func TestTheLockOfTheEndOfACardGoesWithTheCard(t *testing.T) {
+	lockOf := func(en *ending, card db.Card) string { return en.c.home.PullRequestLock(itoa(card.ID)) }
+	gone := func(t *testing.T, path string) {
+		t.Helper()
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the lock of the end of the card is still there: %v", err)
+		}
+	}
+	t.Run("drop", func(t *testing.T) {
+		en := newEnding(t, checkable(printsEnv()))
+		task, card := en.prepared("Keep the total")
+		if _, err := en.c.DropTask(ctx, task.ID); err != nil {
+			t.Fatalf("DropTask: %v", err)
+		}
+		gone(t, lockOf(en, card))
+	})
+	t.Run("closed on GitHub", func(t *testing.T) {
+		en, task, _ := approvable(t, checkable(printsEnv()))
+		card, err := en.c.db.CardOfTask(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+		en.show(task.ID)
+		gone(t, lockOf(en, card))
+	})
+	t.Run("sweep", func(t *testing.T) {
+		en := newEnding(t, checkable(printsEnv()))
+		task, card := en.prepared("Keep the total")
+		if _, err := en.c.DropTask(ctx, task.ID); err != nil {
+			t.Fatalf("DropTask: %v", err)
+		}
+		// A card that ended before the lock went with it left the lock.
+		if err := os.WriteFile(lockOf(en, card), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := en.c.SweepCards(ctx); err != nil {
+			t.Fatalf("SweepCards: %v", err)
+		}
+		gone(t, lockOf(en, card))
+	})
+}
