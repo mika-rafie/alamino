@@ -20,7 +20,9 @@ const (
 	// down the pack again from it.
 	UpdateFromBase Action = "update-from-base"
 	// StopOpening stops the opening of the pull request of a card that this
-	// program runs: its measurement, its push and its call to GitHub.
+	// program runs: its measurement, its push and its call to GitHub. It
+	// stops an update of the card from its base that this program runs too,
+	// before its merge or while the pull request is brought up to date.
 	StopOpening Action = "stop-open"
 )
 
@@ -56,9 +58,12 @@ type CardEndFacts struct {
 	// now, and where. One runs at a time, and opening measures.
 	Tools ToolsUse
 	// Opening says this program is opening the pull request of the card
-	// now, or bringing it up to date, seen from what runs and never stored.
-	// It holds the lock of the pull request then, so Updating says so too.
-	Opening bool
+	// now, bringing it up to date or updating the card from its base, seen
+	// from what runs and never stored. It holds the lock of the pull request
+	// then, so Updating says so too. FromBase says it is an update of the
+	// card from its base.
+	Opening  bool
+	FromBase bool
 	// Copied is a file the recipe copies from the person's checkout that a
 	// commit of the card's branch adds or changes, or empty. A copied file
 	// can hold a secret, so such a branch is never pushed.
@@ -128,8 +133,11 @@ type PullRequestStatus struct {
 	AwaitsApproval bool `json:"awaitsApproval"`
 	// Opening says this program is opening the pull request now: it
 	// measures the final commit, pushes the branch or asks GitHub to open
-	// it. Only this program can stop it.
-	Opening bool `json:"opening"`
+	// it, or brings it up to date. FromBase says it updates the card from
+	// its base: it merges the default branch into it, then brings the pull
+	// request up to date. Only this program can stop either.
+	Opening  bool `json:"opening"`
+	FromBase bool `json:"fromBase"`
 	// Controls is every action there is, in the same order every time, each
 	// enabled or disabled with its reason.
 	Controls []Control `json:"controls"`
@@ -168,7 +176,7 @@ func OfPullRequest(f CardEndFacts) PullRequestStatus {
 		s.State, s.Label = PullRequestOpen, "In review"
 		s.AwaitsApproval = true
 	}
-	s.Opening = f.Opening
+	s.Opening, s.FromBase = f.Opening, f.Opening && f.FromBase
 	s.Controls = []Control{openControl(f), approveControl(f), sendBackControl(f), updateControl(f), stopOpeningControl(f)}
 	return s
 }
@@ -188,9 +196,11 @@ func (f CardEndFacts) moved() bool {
 // heldNow is why nothing more is done with the pull request of a card while
 // a program opens it, brings it up to date, sends its card back or updates
 // it from its base, and empty when none does. This program says what it
-// does, since it can stop an opening.
+// does, since it can stop an opening and an update.
 func heldNow(f CardEndFacts) string {
 	switch {
+	case f.Opening && f.FromBase:
+		return "The default branch is being merged into this card, and then its pull request brought up to date."
 	case f.Opening && f.Number != 0:
 		return "The pull request of this card is being brought up to date."
 	case f.Opening:
@@ -366,11 +376,14 @@ func approveControl(f CardEndFacts) Control {
 }
 
 // stopOpeningControl is the control that stops the opening of the pull
-// request of a card, or the bringing of it up to date, which only the
-// program that does it can stop.
+// request of a card, the bringing of it up to date, or the update of the
+// card from its base, which only the program that does it can stop.
 func stopOpeningControl(f CardEndFacts) Control {
 	stop := Control{Action: StopOpening, Label: "Stop opening", Enabled: true}
-	if !f.Opening {
+	switch {
+	case f.Opening && f.FromBase:
+		stop.Label = "Stop the update"
+	case !f.Opening:
 		stop.Enabled, stop.Reason = false, "This program is not opening the pull request of this card."
 	}
 	return stop

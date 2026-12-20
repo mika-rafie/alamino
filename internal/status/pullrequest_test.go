@@ -124,11 +124,28 @@ func TestTheOpeningOfAPullRequestIsStoppedOnlyByTheProgramThatRunsIt(t *testing.
 			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
 			return f
 		}(), true},
+		// So is an update of the card from its base, which this program
+		// stops as it stops an opening.
+		{"updated from its base here", func() CardEndFacts {
+			f := approvable()
+			f.Opening, f.FromBase, f.Updating = true, true, true
+			return f
+		}(), true},
+		// What another program does is never this program's to stop.
+		{"updated from its base elsewhere", func() CardEndFacts {
+			f := approvable()
+			f.FromBase, f.Updating = true, true
+			return f
+		}(), false},
 	} {
 		got := OfPullRequest(c.facts)
 		stop, _ := got.Control(StopOpening)
 		if stop.Enabled != c.enabled || got.Opening != c.enabled {
 			t.Errorf("%s: the status is %+v, want Stop opening enabled %v", c.name, got, c.enabled)
+		}
+		fromBase := c.enabled && c.facts.FromBase
+		if label := map[bool]string{true: "Stop the update", false: "Stop opening"}[fromBase]; stop.Label != label || got.FromBase != fromBase {
+			t.Errorf("%s: the status is %+v, want Stop labelled %q", c.name, got, label)
 		}
 		if !c.enabled && !strings.Contains(stop.Reason, "not opening the pull request of this card") {
 			t.Errorf("%s: Stop opening is disabled because %q", c.name, stop.Reason)
@@ -156,6 +173,11 @@ func TestWhatThisProgramOpensIsSaidOnceByEveryControl(t *testing.T) {
 			f.CardHead, f.Opening, f.Updating, f.Tools = "fedcba", true, true, MeasuringHere
 			return f
 		}(), "The pull request of this card is being brought up to date."},
+		{"updating from its base", func() CardEndFacts {
+			f := approvable()
+			f.Opening, f.FromBase, f.Updating = true, true, true
+			return f
+		}(), "The default branch is being merged into this card, and then its pull request brought up to date."},
 	} {
 		for _, control := range OfPullRequest(c.facts).Controls {
 			if control.Action == StopOpening || control.Action == Approve && c.facts.Number == 0 ||
