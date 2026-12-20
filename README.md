@@ -678,6 +678,7 @@ It is disabled while the head is not that commit, while the pull request conflic
 A pull request with no check is not held back by checks.
 Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
 A merge made on GitHub is found the same way by the next `alamino pr show`.
+Once the merge is done, `alamino pr approve` exits 0 even when what follows it failed: it says what was left, and the next `alamino pr show` finishes it.
 
 | Command | What it does |
 | --- | --- |

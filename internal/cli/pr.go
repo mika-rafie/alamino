@@ -137,7 +137,9 @@ func newPRApprove() *cobra.Command {
 			"the head moved. Then the card's worktree and branch are removed from alamino's clone,\n" +
 			"its last commit is kept under the tag archive/<branch>, and its task is closed as done.\n\n" +
 			"A merge can start a deploy, so the command says what it would merge and merges it only\n" +
-			"with --yes.",
+			"with --yes.\n\n" +
+			"Once the merge is done, the command exits 0 even when what follows it failed, the\n" +
+			"cleanup or the look at GitHub: it says what was left, and alamino pr show finishes it.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])
@@ -166,6 +168,9 @@ func newPRApprove() *cobra.Command {
 				}
 				fmt.Fprintf(out, "Merged pull request #%d into %s as %s: %s\n\n", merged.Number, printable(merged.Base),
 					printable(short(merged.MergeCommit)), printable(shown.Subject))
+				if merged.Unfinished != "" {
+					fmt.Fprintf(out, "%s\n\n", printable(merged.Unfinished))
+				}
 				return printPullRequest(out, merged)
 			})
 		},

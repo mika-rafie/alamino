@@ -60,6 +60,11 @@ type PullRequest struct {
 	// Status is derived from the rest: where the pull request stands, and
 	// every control with whether it is enabled.
 	Status status.PullRequestStatus `json:"status"`
+	// Unfinished says what was left undone after a merge that worked, and
+	// why, and is empty when nothing was: the card's cleanup, the closing
+	// of its task or the look at GitHub that follows. The next
+	// ShowPullRequest finishes it.
+	Unfinished string `json:"unfinished"`
 }
 
 // OnGitHub is what GitHub said of a pull request, read at one moment. All
@@ -751,7 +756,8 @@ func measurementOf(s *Sample) *result.Measurement {
 // when what was approved is not what the pull request is now. A merge that
 // GitHub queued and did not make is an error, and nothing is recorded then.
 // Once it is merged, the merge is recorded, the card is cleaned up
-// (endCard) and its task closed as done.
+// (endCard) and its task closed as done. Once the merge is recorded, a
+// failure of what follows is said in Unfinished and is not an error.
 func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Approval) (PullRequest, error) {
 	e, err := c.cardEnd(ctx, taskID)
 	if err != nil {
@@ -782,7 +788,21 @@ func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Ap
 	if err := c.db.MarkPullRequestMerged(ctx, e.card.ID, commit, c.now()); err != nil {
 		return PullRequest{}, fmt.Errorf("pull request #%d was merged as %s, and recording it failed: %w", e.pr.Number, short(commit), err)
 	}
-	return c.ShowPullRequest(ctx, taskID)
+	// The merge is done and recorded, so what follows failing does not
+	// make the answer an error: the merged pull request is answered with
+	// what was left undone, which the next show finishes.
+	shown, err := c.ShowPullRequest(ctx, taskID)
+	if err == nil {
+		return shown, nil
+	}
+	unfinished := fmt.Sprintf("Pull request #%d was merged as %s, but what follows the merge was not finished: %v. alamino pr show %d finishes it.",
+		e.pr.Number, short(commit), err, taskID)
+	merged, viewErr := c.PullRequest(ctx, taskID)
+	if viewErr != nil {
+		return PullRequest{}, errors.New(unfinished)
+	}
+	merged.Unfinished = unfinished
+	return merged, nil
 }
 
 // finishMerge is what follows the merge of the pull request of a card: the

@@ -46,6 +46,8 @@ The person approves it, the app merges the commit it showed and tested, and the 
   The subject is GitHub's current title with ` (#N)`.
   A merge GitHub queued is `scm.ErrNotMerged`, and nothing is recorded or cleaned up then.
   Regression: `TestApproveMergesTheExactHeadShownAndTheCardIsCleanedUp`, `TestAMergeGitHubQueuedIsNotTakenForDone`.
+- Once `Merge` and `MarkPullRequestMerged` worked, `ApprovePullRequest` answers the merged pull request and no error: a failure of the show, the cleanup or the read of the runs that follows is said in `PullRequest.Unfinished` ("merged as <commit>, but ..."), and `alamino pr approve` prints it and exits 0.
+  Regression: `TestAMergeThatWorkedIsAnsweredAsMergedWhenWhatFollowsFails`, `TestAMergeThatWorkedExitsZeroAndSaysWhatWasLeft`.
 - After a merge, `finishMerge` runs `endCard` and closes the task as done, and `ShowPullRequest` runs it again for a merge it finds recorded, so a merge made on GitHub or a cleanup cut short is finished by the next show.
   Regression: `TestACleanupCutShortIsFinishedByTheNextShow`.
 - `endCard` removes the card's worktree under the home, keeps the branch's last commit under the tag `archive/<branch>` and deletes the branch in the clone, touching only the paths and refs recorded with the card.

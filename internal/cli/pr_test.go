@@ -371,3 +371,36 @@ func TestThePullRequestOfACardIsShownInTheStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestAMergeThatWorkedExitsZeroAndSaysWhatWasLeft(t *testing.T) {
+	dir, _, _ := cardOfShop(t)
+	downThePack(t, dir)
+	ok(t, "pr", "open", "1")
+	// A tag of alamino's clone keeps a commit the card's branch does not
+	// hold, so the cleanup after the merge refuses to move it.
+	home, err := paths.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := home.CloneDir("1")
+	head := gittest.Run(t, bare, "rev-parse", "refs/heads/alamino/1-keep-the-total")
+	stray := gittest.Run(t, bare, "-c", "user.name=Someone", "-c", "user.email=someone@example.invalid",
+		"commit-tree", "-p", head, "-m", "elsewhere", head+"^{tree}")
+	gittest.Run(t, bare, "update-ref", "refs/tags/archive/alamino/1-keep-the-total", stray)
+
+	merged := prSettled(ok(t, "pr", "approve", "1", "--yes"))
+	if !strings.HasPrefix(merged, "Merged pull request #1 into main as COMMIT: api: Keep the total (#1)\n\n"+
+		"Pull request #1 was merged as COMMIT, but what follows the merge was not finished: ") ||
+		!strings.Contains(merged, "alamino pr show 1 finishes it.") {
+		t.Errorf("approve printed\n%s", merged)
+	}
+	// Once what held it back is gone, the next show finishes it.
+	gittest.Run(t, bare, "update-ref", "-d", "refs/tags/archive/alamino/1-keep-the-total")
+	var asJSON core.PullRequest
+	if err := json.Unmarshal([]byte(ok(t, "pr", "show", "1", "--json")), &asJSON); err != nil {
+		t.Fatal(err)
+	}
+	if asJSON.Status.State != "merged" || asJSON.Unfinished != "" {
+		t.Errorf("after the merge the pull request is %+v", asJSON)
+	}
+}

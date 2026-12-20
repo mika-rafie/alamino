@@ -849,3 +849,34 @@ func TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid(t *testi
 		t.Errorf("the card is blamed for scores the tools did not take:\n%s", call.Stdin)
 	}
 }
+
+func TestAMergeThatWorkedIsAnsweredAsMergedWhenWhatFollowsFails(t *testing.T) {
+	en, task, head := approvable(t, checkable(printsEnv()))
+	shown := en.show(task.ID)
+	// A tag of the clone keeps a commit the card's branch does not hold, so
+	// the cleanup after the merge refuses to move it.
+	bare := en.c.home.CloneDir("1")
+	stray := gittest.Run(t, bare, append(slices.Clone(roleIdentity), "commit-tree", "-p", head, "-m", "elsewhere", head+"^{tree}")...)
+	tag := "refs/tags/" + clone.ArchiveTag(shown.Branch)
+	gittest.Run(t, bare, "update-ref", tag, stray)
+	merged, err := en.c.ApprovePullRequest(ctx, task.ID, Approval{Head: shown.Shown, Subject: shown.Subject})
+	if err != nil {
+		t.Fatalf("a merge that worked was answered with an error: %v", err)
+	}
+	if merged.Status.State != status.PullRequestMerged || merged.MergeCommit == "" {
+		t.Errorf("the answer is %+v, want the merged pull request", merged)
+	}
+	if want := "Pull request #1 was merged as " + short(merged.MergeCommit) + ", but "; !strings.HasPrefix(merged.Unfinished, want) ||
+		!strings.Contains(merged.Unfinished, "does not hold") {
+		t.Errorf("what is left is %q, want it to start %q and say why", merged.Unfinished, want)
+	}
+
+	// The next show finishes it.
+	gittest.Run(t, bare, "update-ref", "-d", tag)
+	if again := en.show(task.ID); again.Unfinished != "" || again.Status.State != status.PullRequestMerged {
+		t.Errorf("the next show is %+v", again)
+	}
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDone) {
+		t.Errorf("the task is closed as %q", row.ClosedAs)
+	}
+}
