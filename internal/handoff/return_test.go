@@ -204,3 +204,34 @@ func TestTheBaseIsAMergeOfTheDefaultBranchOnlyOnceTheBranchHoldsIt(t *testing.T)
 		t.Errorf("a merge the branch dropped counts from %s, want where the card started %s", facts.Base(), card.BaseCommit)
 	}
 }
+
+// The author given a conflict hands the card on only with the merge in
+// its commit: a merge it aborted for a commit of its own would send the
+// card down its pack as if it were updated from its base.
+func TestTheAuthorHandsOnAConflictOnlyWithTheMergeInItsCommit(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	p := packtest.Pack(t, "relay")
+	card := f.card("Relay", "relay")
+	head := down(f, card, p, p.Entry().Name, "first\n")
+	dir := f.e.CardDir(card.ID)
+	merged := gitIn(t, dir, append(identity, "commit-tree", "-p", card.BaseCommit, "-m", "on the default branch", card.BaseCommit+"^{tree}")...)
+	if err := f.e.Conflicted(f.ctx, card.ID, head, merged); err != nil {
+		t.Fatalf("Conflicted: %v", err)
+	}
+	author := p.Author().Name
+	next, _ := p.Next(author)
+	s := f.seat(card, author)
+	f.receive(s)
+	f.commit(card, "own.txt", "not the merge\n")
+	_, err := f.e.Send(f.ctx, s, f.draft(card, "handoff.txt", "type: git_handoff\nto: "+next.Name+"\n"))
+	refusal(t, err, 1, "git merge "+merged)
+	if facts := f.facts(card); roleFacts(t, facts, next.Name).Waiting != 0 {
+		t.Errorf("a handoff without the merge gave %s work: %+v", next.Name, roleFacts(t, facts, next.Name))
+	}
+
+	gitIn(t, dir, append(identity, "merge", "--quiet", "--no-edit", merged)...)
+	f.handOff(s, f.draft(card, "handoff.txt", "type: git_handoff\nto: "+next.Name+"\n"))
+	if facts := f.facts(card); roleFacts(t, facts, next.Name).Waiting != 1 || facts.Base() != merged {
+		t.Errorf("with the merge in its commit, the handoff gave %+v from %s", roleFacts(t, facts, next.Name), facts.Base())
+	}
+}
