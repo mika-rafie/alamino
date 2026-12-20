@@ -1,0 +1,763 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/mika-rafie/alamino/internal/clone"
+	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/handoff"
+	"github.com/mika-rafie/alamino/internal/lang"
+	"github.com/mika-rafie/alamino/internal/result"
+	"github.com/mika-rafie/alamino/internal/scm"
+	"github.com/mika-rafie/alamino/internal/scm/github"
+	"github.com/mika-rafie/alamino/internal/setup"
+	"github.com/mika-rafie/alamino/internal/status"
+	"github.com/mika-rafie/alamino/internal/survey"
+	"github.com/mika-rafie/alamino/internal/title"
+)
+
+// PullRequest is the pull request of the card of a task: what the app
+// recorded of it, and what GitHub said of it when it was asked.
+type PullRequest struct {
+	Task    int64  `json:"task"`
+	Project string `json:"project"`
+	// Repo is the repository on GitHub, as owner/name.
+	Repo string `json:"repo"`
+	// Branch is the card's branch, which the pull request merges from. It
+	// is empty for a task that was not started with a pack.
+	Branch string `json:"branch"`
+	// Number is 0 until the app opened a pull request for the card, and URL
+	// is its address on GitHub.
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	// Base is the branch it merges into.
+	Base     string     `json:"base"`
+	OpenedAt *time.Time `json:"openedAt"`
+	// Shown is the head commit the app showed and tested, the only one
+	// Approve merges.
+	Shown string `json:"shown"`
+	// TestRun is the app's own run of the recipe on Shown, with the scores
+	// the quality tools took there, and nil before there is one.
+	TestRun *Sample `json:"testRun"`
+	// Subject is the subject Approve gives the squash commit: the title the
+	// pull request has on GitHub, with its number. It is empty until GitHub
+	// was asked.
+	Subject string `json:"subject"`
+	// MergedAt and MergeCommit are recorded once it was merged, and ClosedAt
+	// when it was last seen closed on GitHub without a merge.
+	MergedAt    *time.Time `json:"mergedAt"`
+	MergeCommit string     `json:"mergeCommit"`
+	ClosedAt    *time.Time `json:"closedAt"`
+	// GitHub is what GitHub says of the pull request now, and nil when it
+	// was not asked.
+	GitHub *OnGitHub `json:"github"`
+	// Status is derived from the rest: where the pull request stands, and
+	// every control with whether it is enabled.
+	Status status.PullRequestStatus `json:"status"`
+}
+
+// OnGitHub is what GitHub said of a pull request, read at one moment. All
+// of it is text from outside.
+type OnGitHub struct {
+	State scm.PRState `json:"state"`
+	Title string      `json:"title"`
+	Body  string      `json:"body"`
+	// Head is the commit the pull request is at.
+	Head      string             `json:"head"`
+	Mergeable scm.MergeableState `json:"mergeable"`
+	// Files are the paths it changes, as GitHub lists them, and
+	// ChangedFiles counts them all.
+	Files        []string `json:"files"`
+	ChangedFiles int      `json:"changedFiles"`
+	// Checks are the checks GitHub reports on Head, while the pull request
+	// is open.
+	Checks []Check `json:"checks"`
+	// Runs are the workflow runs GitHub started for the merge commit, once
+	// it is merged.
+	Runs []WorkflowRun `json:"runs"`
+}
+
+// Check is one check GitHub reports on a commit.
+type Check struct {
+	Name string `json:"name"`
+	// Bucket is pass, fail, pending, cancel or skipping, and State GitHub's
+	// own word for the outcome.
+	Bucket      scm.CheckBucket `json:"bucket"`
+	State       string          `json:"state"`
+	Link        string          `json:"link"`
+	StartedAt   *time.Time      `json:"startedAt"`
+	CompletedAt *time.Time      `json:"completedAt"`
+}
+
+// WorkflowRun is one run of a workflow of GitHub Actions.
+type WorkflowRun struct {
+	ID int64 `json:"id"`
+	// Name is the name of the workflow, and Title what the run shows.
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	Event string `json:"event"`
+	// Status is queued, in_progress, completed and the like, Conclusion is
+	// set once it completed, and Bucket gathers both.
+	Status     string          `json:"status"`
+	Conclusion string          `json:"conclusion"`
+	Bucket     scm.CheckBucket `json:"bucket"`
+	URL        string          `json:"url"`
+	StartedAt  *time.Time      `json:"startedAt"`
+}
+
+// Approval is what a person approved: the head commit and the subject of
+// the squash commit they were shown.
+type Approval struct {
+	Head    string
+	Subject string
+}
+
+// cardEnd is what is read of the card of a task to say where its pull
+// request stands.
+type cardEnd struct {
+	task    db.Task
+	project db.Project
+	// card is nil for a task that was not started with a pack.
+	card *db.Card
+	// pr is nil until the app opened a pull request for the card, and
+	// testRun is the sample of the commit it showed.
+	pr      *db.PullRequest
+	testRun *db.QualitySample
+	// work is what the handoff engine recorded of the card, and recipe the
+	// recipe of the project. Both are read only for a card that has no pull
+	// request and an open task, the one that can be opened.
+	work   *handoff.Facts
+	recipe ProjectRecipe
+	facts  status.PullRequestFacts
+}
+
+// subject names the card in a refusal.
+func (e cardEnd) subject() string { return fmt.Sprintf("task %d", e.task.ID) }
+
+// allows returns nil when the status has the control of an action enabled,
+// and the refusal otherwise.
+func (e cardEnd) allows(action status.Action) error {
+	control, _ := status.OfPullRequest(e.facts).Control(action)
+	if !control.Enabled {
+		return &Refusal{Subject: e.subject(), Control: control}
+	}
+	return nil
+}
+
+// PullRequest returns the pull request of the card of a task as the app
+// recorded it, and what can be done with it, without asking GitHub.
+// ShowPullRequest asks GitHub too.
+func (c *Core) PullRequest(ctx context.Context, taskID int64) (PullRequest, error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	return c.pullRequestView(e, nil)
+}
+
+// cardEnd reads what the status of the pull request of a task's card is
+// derived from, with GitHub not asked.
+func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
+	task, err := c.taskRow(ctx, taskID)
+	if err != nil {
+		return cardEnd{}, err
+	}
+	project, err := c.db.Project(ctx, task.ProjectID)
+	if err != nil {
+		return cardEnd{}, err
+	}
+	e := cardEnd{task: task, project: project}
+	e.facts.TaskClosed = task.ClosedAs != ""
+	card, err := c.db.CardOfTask(ctx, task.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return e, nil
+	}
+	if err != nil {
+		return cardEnd{}, err
+	}
+	e.card = &card
+	e.facts.Started = true
+	e.facts.Running = c.cardRunning(card)
+	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
+	if err != nil {
+		return cardEnd{}, err
+	}
+	if opened {
+		e.pr = &pr
+		e.facts.Number, e.facts.Shown = pr.Number, pr.ShownCommit
+		e.facts.Merged, e.facts.Closed = pr.Merged(), pr.Closed()
+		sample, err := c.db.QualitySample(ctx, pr.SampleID)
+		if err != nil {
+			return cardEnd{}, err
+		}
+		e.testRun = &sample
+		e.facts.CommandsFailed = commandsFailed(sampleOf(sample))
+		return e, nil
+	}
+	if e.facts.TaskClosed {
+		return e, nil
+	}
+	engine, err := c.Handoffs()
+	if err != nil {
+		return cardEnd{}, err
+	}
+	work, err := engine.Facts(ctx, card.ID)
+	if err != nil {
+		return cardEnd{}, err
+	}
+	e.work = &work
+	e.facts.FullyRun = work.FullyRun
+	e.facts.HandedOff = work.Terminal != nil
+	for _, role := range work.Roles {
+		e.facts.Busy = e.facts.Busy || role.Waiting > 0 || role.InProcess > 0
+	}
+	if e.recipe, err = c.recipeOf(ctx, project); err != nil {
+		return cardEnd{}, err
+	}
+	e.facts.RecipeConfirmed = e.recipe.Status.State == status.RecipeConfirmed
+	e.facts.Tools, _ = c.toolsUse()
+	if work.FullyRun {
+		if e.facts.Copied, err = copiedIn(ctx, c.cloneOf(project.ID), card.BaseCommit, work.Head, e.recipe.Recipe.Copy); err != nil {
+			return cardEnd{}, err
+		}
+	}
+	return e, nil
+}
+
+// copiedIn returns the first file the recipe copies that a commit from base
+// to head adds, changes or removes, or empty. Every commit counts and not
+// only the final diff: a push sends each of them, so a file one commit adds
+// and a later one removes still leaves the machine.
+func copiedIn(ctx context.Context, repo clone.Clone, base, head string, copied []string) (string, error) {
+	if len(copied) == 0 {
+		return "", nil
+	}
+	touched, err := repo.Touched(ctx, base, head)
+	if err != nil {
+		return "", err
+	}
+	slices.Sort(touched)
+	for _, file := range touched {
+		if slices.Contains(copied, file) {
+			return file, nil
+		}
+	}
+	return "", nil
+}
+
+// commandsFailed counts the test and lint commands of a run of the recipe
+// that did not pass.
+func commandsFailed(s Sample) int {
+	n := 0
+	for _, command := range s.Detail.Commands {
+		if (command.Step == lang.StepTest || command.Step == lang.StepLint) && command.Outcome != setup.Passed {
+			n++
+		}
+	}
+	return n
+}
+
+// cardRunning says a role of a card runs now. Nothing in this program runs
+// the roles of a card yet, so none does: a card that went down its whole
+// pack does not run again.
+func (c *Core) cardRunning(db.Card) bool { return false }
+
+// roleRun is what was recorded of the runs of one role of a card: the agent
+// it ran with, as resolved for the run, the tokens they spent and the time
+// they took.
+type roleRun struct {
+	agent  string
+	tokens result.Tokens
+	wall   time.Duration
+}
+
+// roleRuns returns what was recorded of the runs of each role of a card, by
+// the name of the role. Nothing in this program runs the roles of a card
+// yet, so nothing is recorded of their runs, and the text of the pull
+// request says so.
+func (c *Core) roleRuns(context.Context, db.Card) (map[string]roleRun, error) {
+	return map[string]roleRun{}, nil
+}
+
+// hostOf is the repository of a project on GitHub. gh runs in the home of
+// the app, which is no checkout.
+func (c *Core) hostOf(project db.Project) (*github.Host, error) {
+	return github.New(project.Host, project.Repo, c.home.Root())
+}
+
+// pullRequestView is the pull request of a card as the command prints it
+// and the window draws it.
+func (c *Core) pullRequestView(e cardEnd, gh *OnGitHub) (PullRequest, error) {
+	v := PullRequest{
+		Task: e.task.ID, Project: e.project.Name, Repo: e.project.Repo, GitHub: gh,
+		Status: status.OfPullRequest(e.facts),
+	}
+	if e.card != nil {
+		v.Branch = e.card.Branch
+	}
+	if e.pr == nil {
+		return v, nil
+	}
+	host, err := c.hostOf(e.project)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	v.Number, v.URL, v.Base = e.pr.Number, host.PRURL(e.pr.Number), e.pr.Base
+	v.OpenedAt, v.Shown = moment(e.pr.OpenedAt), e.pr.ShownCommit
+	v.MergedAt, v.MergeCommit, v.ClosedAt = moment(e.pr.MergedAt), e.pr.MergeCommit, moment(e.pr.ClosedAt)
+	if e.testRun != nil {
+		run := sampleOf(*e.testRun)
+		v.TestRun = &run
+	}
+	if gh != nil {
+		v.Subject = squashSubject(gh.Title, e.pr.Number)
+	}
+	return v, nil
+}
+
+// squashSubject is the subject a squash commit of a pull request gets: its
+// title, with its number as GitHub writes it.
+func squashSubject(title string, number int) string {
+	return fmt.Sprintf("%s (#%d)", title, number)
+}
+
+// ShowPullRequest returns the pull request of the card of a task as GitHub
+// has it now: its state, title, text, head, whether it can be merged and
+// the checks on its head, and once it is merged, the workflow runs GitHub
+// started for the merge commit. What can be done with it is derived from
+// that and from what the app recorded.
+//
+// A merge, or a closing without one, that GitHub reports is recorded, so it
+// is known after a restart and with GitHub out of reach. A merged card is
+// cleaned up (endCard) and its task closed as done, which is nothing when
+// that was done already.
+func (c *Core) ShowPullRequest(ctx context.Context, taskID int64) (PullRequest, error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if e.pr == nil {
+		return c.pullRequestView(e, nil)
+	}
+	host, err := c.hostOf(e.project)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	gh, read, err := c.ask(ctx, host, &e)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if err := c.recordEnd(ctx, &e, read); err != nil {
+		return PullRequest{}, err
+	}
+	if e.pr.Merged() {
+		if err := c.finishMerge(ctx, e); err != nil {
+			return PullRequest{}, err
+		}
+		runs, err := host.WorkflowRuns(ctx, e.pr.MergeCommit)
+		if err != nil {
+			return PullRequest{}, err
+		}
+		gh.Runs = runsView(runs)
+	}
+	return c.pullRequestView(e, gh)
+}
+
+// ask reads the pull request of a card on GitHub, and the checks on its
+// head while it is open, and adds what they say to the facts of its status.
+func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, scm.PullRequest, error) {
+	read, err := host.PR(ctx, e.pr.Number)
+	if err != nil {
+		return nil, scm.PullRequest{}, err
+	}
+	gh := &OnGitHub{
+		State: read.State, Title: read.Title, Body: read.Body, Head: read.HeadCommit, Mergeable: read.Mergeable,
+		Files: read.Files, ChangedFiles: read.ChangedFiles, Checks: []Check{}, Runs: []WorkflowRun{},
+	}
+	if gh.Files == nil {
+		gh.Files = []string{}
+	}
+	f := &e.facts
+	f.Asked, f.Head = true, read.HeadCommit
+	f.Merged = f.Merged || read.State == scm.PRStateMerged
+	f.Closed = !f.Merged && (read.State == scm.PRStateClosed)
+	f.Conflict, f.Behind, f.Unsettled = read.Mergeable.Conflict(), read.Mergeable.Behind(), !read.Mergeable.Resolved()
+	if read.State != scm.PRStateOpen {
+		return gh, read, nil
+	}
+	checks, err := host.Checks(ctx, read.HeadCommit)
+	if err != nil {
+		return nil, scm.PullRequest{}, err
+	}
+	for _, check := range checks {
+		gh.Checks = append(gh.Checks, Check{
+			Name: check.Name, Bucket: check.Bucket, State: check.State, Link: check.Link,
+			StartedAt: moment(check.StartedAt), CompletedAt: moment(check.CompletedAt),
+		})
+		switch check.Bucket {
+		case scm.CheckBucketPending:
+			f.ChecksPending++
+		case scm.CheckBucketFail, scm.CheckBucketCancel:
+			// A check that was cancelled did not pass either.
+			f.ChecksFailing++
+		}
+	}
+	return gh, read, nil
+}
+
+// recordEnd records how GitHub says the pull request of a card ended: a
+// merge, which is kept as it was first recorded, or a closing without one,
+// which a pull request opened again on GitHub clears.
+func (c *Core) recordEnd(ctx context.Context, e *cardEnd, read scm.PullRequest) error {
+	var err error
+	switch {
+	case read.State == scm.PRStateMerged && !e.pr.Merged():
+		err = c.db.MarkPullRequestMerged(ctx, e.card.ID, read.MergeCommit, c.now())
+	case read.State == scm.PRStateClosed && !e.pr.Closed() && !e.pr.Merged():
+		err = c.db.SetPullRequestClosed(ctx, e.card.ID, c.now())
+	case read.State == scm.PRStateOpen && e.pr.Closed():
+		err = c.db.SetPullRequestClosed(ctx, e.card.ID, time.Time{})
+	default:
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pr, _, err := c.db.PullRequestOfCard(ctx, e.card.ID)
+	if err != nil {
+		return err
+	}
+	e.pr = &pr
+	return nil
+}
+
+func runsView(runs []scm.WorkflowRun) []WorkflowRun {
+	list := make([]WorkflowRun, 0, len(runs))
+	for _, run := range runs {
+		list = append(list, WorkflowRun{
+			ID: run.ID, Name: run.Name, Title: run.Title, Event: run.Event, Status: run.Status,
+			Conclusion: run.Conclusion, Bucket: run.Bucket, URL: run.URL, StartedAt: moment(run.StartedAt),
+		})
+	}
+	return list
+}
+
+// OpenPullRequest opens the pull request of a card that went down its whole
+// pack.
+//
+// It runs the recipe on the final commit and measures it there, in a
+// working tree of the app's clone that goes when the measurement ends, and
+// measures the commit the card started from too when no sample of it was
+// taken by the same tools and the tools are set up. Then it writes the
+// title and the text from what was recorded of the card (internal/result),
+// pushes the final commit from the app's clone to the card's branch on
+// origin, and opens the pull request on GitHub into the default branch.
+//
+// It is refused when the status disables it, and so for a branch one of
+// whose commits adds a file the recipe copies: then nothing is pushed.
+func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOptions) (opened PullRequest, err error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if err := e.allows(status.OpenPullRequest); err != nil {
+		return PullRequest{}, err
+	}
+	project, card, head := e.project, *e.card, e.work.Head
+	surveyed, _, err := survey.Stored(project.Survey)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	library, err := c.library()
+	if err != nil {
+		return PullRequest{}, err
+	}
+	p, ok := library.Pack(card.Pack)
+	if !ok {
+		return PullRequest{}, fmt.Errorf("%w: %q", handoff.ErrNoPack, card.Pack)
+	}
+	facts, err := c.tools().Inspect(ctx)
+	if err != nil {
+		return PullRequest{}, err
+	}
+
+	run, release, err := c.lockTools(ctx, &runningTools{use: status.MeasuringHere, projectID: project.ID, project: project.Name})
+	if errors.Is(err, errToolsTaken) {
+		// One started between the look of the status and the lock, so the
+		// refusal is the one the status gives now.
+		e.facts.Tools, _ = c.usedNow()
+		return PullRequest{}, e.allows(status.OpenPullRequest)
+	}
+	if err != nil {
+		return PullRequest{}, err
+	}
+	released := false
+	defer func() {
+		if !released {
+			if err != nil && run.Err() != nil {
+				err = &stopped{what: fmt.Sprintf("opening the pull request of task %d was stopped, and nothing was pushed", taskID), stop: run.Err()}
+			}
+			err = errors.Join(err, release())
+		}
+	}()
+	repo := c.cloneOf(project.ID)
+	changed, err := repo.Between(run, card.BaseCommit, head)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	measured := func(commit string, tools bool) (Sample, error) {
+		return c.measure(run, project, e.recipe.Recipe, surveyed, target{
+			commit: commit, cardID: card.ID, tools: tools,
+			changed: func(context.Context) ([]string, error) { return changed, nil },
+		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
+	}
+	// The scores before are those of the commit the card started from,
+	// whoever measured it with the same tools, and are taken now only when
+	// they were not and the tools can.
+	var before *Sample
+	if kept, ok, err := c.db.SampleOfCommit(run, project.ID, card.BaseCommit, c.tools().Digest()); err != nil {
+		return PullRequest{}, err
+	} else if ok {
+		s := sampleOf(kept)
+		before = &s
+	} else if facts.Ready() {
+		s, err := measured(card.BaseCommit, true)
+		if err != nil {
+			return PullRequest{}, err
+		}
+		before = &s
+	}
+	after, err := measured(head, facts.Ready())
+	if err != nil {
+		return PullRequest{}, err
+	}
+	released = true
+	if err := release(); err != nil {
+		return PullRequest{}, err
+	}
+
+	composed, err := c.compose(ctx, e, p.RoleNames(), p.Author().Name, before, &after)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if err := repo.Push(ctx, card.Branch, head); err != nil {
+		return PullRequest{}, err
+	}
+	host, err := c.hostOf(project)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	number, err := c.createPR(ctx, host, scm.NewPR{Title: composed.Title, Body: composed.Body, Base: project.DefaultBranch, Head: card.Branch}, head)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	now := c.now()
+	if err := c.db.RecordPullRequest(ctx, db.PullRequest{
+		CardID: card.ID, Number: number, Base: project.DefaultBranch,
+		OpenedAt: now, OpenedCommit: head, ShownCommit: head, ShownAt: now, SampleID: after.ID,
+	}); err != nil {
+		return PullRequest{}, fmt.Errorf("pull request #%d was opened, and recording it failed: %w", number, err)
+	}
+	return c.PullRequest(ctx, taskID)
+}
+
+// createPR opens a pull request on GitHub, or takes the one that is open
+// from the same branch at the same commit and into the same base, which a
+// program that stopped after it opened one and before it recorded it left.
+// Another one from the branch is not the app's to take.
+func (c *Core) createPR(ctx context.Context, host scm.Host, pr scm.NewPR, head string) (int, error) {
+	number, open, err := host.OpenPR(ctx, pr.Head)
+	if err != nil {
+		return 0, err
+	}
+	if !open {
+		return host.CreatePR(ctx, pr)
+	}
+	there, err := host.PR(ctx, number)
+	if err != nil {
+		return 0, err
+	}
+	if there.HeadCommit != head || there.Base != pr.Base {
+		return 0, fmt.Errorf("pull request #%d from the branch %s is open on GitHub at another commit or into another branch, and the app did not record it: close it on GitHub first", number, pr.Head)
+	}
+	return number, nil
+}
+
+// compose writes the title and the text of the pull request of a card from
+// what was recorded of it.
+func (c *Core) compose(ctx context.Context, e cardEnd, roles []string, author string, before, after *Sample) (result.PullRequest, error) {
+	card, project := *e.card, e.project
+	repo := c.cloneOf(project.ID)
+	diff, err := repo.Diff(ctx, card.BaseCommit, e.work.Head)
+	if err != nil {
+		return result.PullRequest{}, err
+	}
+	commits, changedBy, err := roleWork(ctx, repo, card, e.work.Records.Handoffs)
+	if err != nil {
+		return result.PullRequest{}, err
+	}
+	runs, err := c.roleRuns(ctx, card)
+	if err != nil {
+		return result.PullRequest{}, err
+	}
+	audits := map[string]int{}
+	for _, role := range e.work.Roles {
+		audits[role.Name] = role.Audits
+	}
+	f := result.Facts{
+		Task:       result.Task{Title: e.task.Title, Text: e.task.Body},
+		Convention: title.Convention{Kind: title.Kind(project.TitleKind), Prefixes: project.TitlePrefixes},
+		Pack:       result.Pack{Name: card.Pack},
+		Author:     author,
+		Before:     measurementOf(before),
+		After:      measurementOf(after),
+	}
+	for _, name := range roles {
+		run := runs[name]
+		f.Roles = append(f.Roles, result.Role{
+			Name: name, Agent: run.agent, Commits: commits[name], Audits: audits[name], Tokens: run.tokens, Wall: run.wall,
+		})
+	}
+	for _, change := range diff {
+		f.Changes = append(f.Changes, result.Change{
+			Path: change.Path, Added: change.Added, Deleted: change.Deleted, Binary: change.Binary, Roles: changedBy[change.Path],
+		})
+	}
+	return result.Compose(f)
+}
+
+// roleWork reads from the git_handoffs of a card which role made which
+// commits of its branch: the roles of a card take turns in its worktree, so
+// the commits from one handoff to the next are those of the role that
+// handed off. It returns how many commits each role made, and the roles
+// whose commits changed each file.
+func roleWork(ctx context.Context, repo clone.Clone, card db.Card, handoffs []db.Handoff) (map[string]int, map[string][]string, error) {
+	commits, changedBy := map[string]int{}, map[string][]string{}
+	from := card.BaseCommit
+	for _, h := range handoffs {
+		if h.Type != db.HandoffGit || h.Commit == from {
+			continue
+		}
+		n, err := repo.Commits(ctx, from, h.Commit)
+		if err != nil {
+			return nil, nil, err
+		}
+		commits[h.Sender] += n
+		files, err := repo.Touched(ctx, from, h.Commit)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, file := range files {
+			if !slices.Contains(changedBy[file], h.Sender) {
+				changedBy[file] = append(changedBy[file], h.Sender)
+			}
+		}
+		from = h.Commit
+	}
+	return commits, changedBy, nil
+}
+
+// measurementOf is a sample as the text of a pull request shows it, or nil.
+func measurementOf(s *Sample) *result.Measurement {
+	if s == nil {
+		return nil
+	}
+	m := &result.Measurement{
+		Commit: s.Commit, Tools: s.Tools, Scores: s.Scores, Survivors: s.Detail.Survivors, Commands: s.Detail.Commands,
+	}
+	for _, run := range s.Detail.Tools {
+		m.Runs = append(m.Runs, result.ToolRun{Tool: run.Tool, Outcome: run.Outcome})
+	}
+	return m
+}
+
+// ApprovePullRequest merges the pull request of the card of a task as one
+// squashed commit, under the subject that was shown, and deletes its
+// branch on GitHub. It merges the head commit the app showed and tested,
+// and GitHub refuses the merge when the head is another by then.
+//
+// It asks GitHub first, and is refused when the status disables Approve, or
+// when what was approved is not what the pull request is now. A merge that
+// GitHub queued and did not make is an error, and nothing is recorded then.
+// Once it is merged, the merge is recorded, the card is cleaned up
+// (endCard) and its task closed as done.
+func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Approval) (PullRequest, error) {
+	e, err := c.cardEnd(ctx, taskID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if e.pr == nil {
+		return PullRequest{}, e.allows(status.Approve)
+	}
+	host, err := c.hostOf(e.project)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	gh, _, err := c.ask(ctx, host, &e)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if err := e.allows(status.Approve); err != nil {
+		return PullRequest{}, err
+	}
+	subject := squashSubject(gh.Title, e.pr.Number)
+	if approval.Head != e.pr.ShownCommit || approval.Subject != subject {
+		return PullRequest{}, fmt.Errorf("what was approved is not what pull request #%d is now, at %s with the subject %q: show it again", e.pr.Number, short(e.pr.ShownCommit), subject)
+	}
+	commit, err := host.Merge(ctx, scm.Approved{Number: e.pr.Number, Head: e.pr.ShownCommit, Base: e.pr.Base, Subject: subject})
+	if err != nil {
+		return PullRequest{}, fmt.Errorf("pull request #%d was not merged: %w", e.pr.Number, err)
+	}
+	if err := c.db.MarkPullRequestMerged(ctx, e.card.ID, commit, c.now()); err != nil {
+		return PullRequest{}, fmt.Errorf("pull request #%d was merged as %s, and recording it failed: %w", e.pr.Number, short(commit), err)
+	}
+	return c.ShowPullRequest(ctx, taskID)
+}
+
+// finishMerge is what follows the merge of the pull request of a card: the
+// card is cleaned up, and its task closed as done. Both can be done again.
+func (c *Core) finishMerge(ctx context.Context, e cardEnd) error {
+	if err := c.endCard(ctx, e.project.ID, *e.card); err != nil {
+		return err
+	}
+	err := c.db.CloseTask(ctx, e.task.ID, string(status.ClosedDone), c.now())
+	if errors.Is(err, db.ErrNotOpen) {
+		return nil
+	}
+	return err
+}
+
+// endCard removes what a card that ended leaves behind, whichever way it
+// ended: its worktree under the home, and its branch in the app's clone,
+// whose last commit stays readable under the tag archive/<branch>, so the
+// samples of its commits keep their commits.
+//
+// It touches only the worktree and the branch recorded with the card. It
+// can be run again, after a crash too: what is gone already is left gone. It
+// is refused while a role of the card runs.
+func (c *Core) endCard(ctx context.Context, projectID int64, card db.Card) error {
+	if c.cardRunning(card) {
+		return fmt.Errorf("a role of card %d is running, so its worktree and its branch are left", card.ID)
+	}
+	repo := c.cloneOf(projectID)
+	if err := repo.RemoveWorktree(ctx, c.home.CardDir(strconv.FormatInt(card.ID, 10))); err != nil {
+		return fmt.Errorf("remove the worktree of card %d: %w", card.ID, err)
+	}
+	if _, _, err := repo.Archive(ctx, card.Branch); err != nil {
+		return err
+	}
+	return repo.DeleteBranch(ctx, card.Branch)
+}
+
+// short is the start of a commit id, as people read one.
+func short(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}

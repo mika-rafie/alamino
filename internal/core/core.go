@@ -15,6 +15,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/agentsession"
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
+	"github.com/mika-rafie/alamino/internal/pack"
 	"github.com/mika-rafie/alamino/internal/paths"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
 	"github.com/mika-rafie/alamino/internal/runenv"
@@ -32,6 +33,9 @@ type Core struct {
 	// toolSources is where a setup of the quality tools fetches from: the
 	// real places, which tests replace with folders of their own.
 	toolSources qualitytools.Sources
+	// packs is the library a card goes down: nil for the packs the programs
+	// carry, which tests replace with fixture packs.
+	packs *pack.Library
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex
