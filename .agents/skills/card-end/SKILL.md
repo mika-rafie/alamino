@@ -57,7 +57,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
   An end cut short after the closing is finished by the next end of the same card or by the sweep.
   Regression: `TestATaskIsClosedOnlyWhileNothingOfItsCardGoesOnAndThenRunsNothing`.
 - Done of a started task is never enabled: the merge says it is done (`doneByMerge`).
-  Drop of a started task is disabled while a turn of its card runs or waits for a slot, while its pull request is open (close it on GitHub, or approve it), and while a merge is recorded and its end was cut short: the ordered `closingHolds` that `CardFacts.closingHeld` in `internal/status/card.go` reads (the `tasks` skill).
+  Drop of a started task is disabled while what is recorded of its card cannot be read, while a turn of its card runs or waits for a slot, while this program opens its pull request (`PullRequestFacts.Opening`; another program that opens it holds the lock, and the drop is refused with that), while its pull request is open (close it on GitHub, or approve it), and while a merge is recorded and its end was cut short: the ordered `closingHolds` that `CardFacts.closingHeld` in `internal/status/card.go` reads (the `tasks` skill).
   Drop never closes a pull request on GitHub.
   A turn or a preparation recorded going on while no program runs the cards was left by a program that stopped: Drop is enabled, and `endLeftGoing` holds `paths.EngineLock`, stops the processes in the worktree and ends what was left as stopped before the closing.
   `closeTask` reads the card through `allowed`, so the core refuses what the status disables.

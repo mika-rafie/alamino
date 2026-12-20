@@ -486,7 +486,7 @@ A role that ends its turns without handing its work on, finishing it or asking a
 The control that moves a card, Answer or Retry, is on the step it is at.
 A card ends when its pull request is merged, when its task is dropped, or when its pull request is closed on GitHub without a merge, which drops its task.
 Its worktree, with the files the recipe copied into it, and its branch in alamino's clone are removed then, the processes still running in the worktree are stopped, and its last commit is kept under the tag `archive/<branch>`.
-A started task is done only by the merge of its pull request, and is not dropped while a turn of its roles runs or waits for a slot, or while its pull request is open.
+A started task is done only by the merge of its pull request, and is not dropped while a turn of its roles runs or waits for a slot, or while its pull request is being opened or is open.
 A turn that alamino left running when it was killed does not hold the drop back: the drop stops what is left of it.
 The program that runs the cards removes what an end cut short left when it starts and every 10 minutes, and `alamino card sweep` does it at once.
 It touches only the worktrees and branches alamino recorded for cards, and a folder under `cards/` that no card is recorded for is listed and left.

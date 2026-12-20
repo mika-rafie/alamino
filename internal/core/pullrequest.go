@@ -271,6 +271,7 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 	card, work := read.card, read.facts
 	f := status.CardEndFacts{
 		Started: true, FullyRun: work.FullyRun, HandedOff: work.Terminal != nil, Busy: busy(work), Running: read.running(),
+		Opening: c.openingHere(card.ID),
 	}
 	pr, opened, err := c.db.PullRequestOfCard(ctx, card.ID)
 	if err != nil {

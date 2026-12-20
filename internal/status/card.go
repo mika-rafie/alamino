@@ -272,6 +272,9 @@ type PullRequestFacts struct {
 	// empty when nothing stopped it. It is read only while State is
 	// NoPullRequest.
 	NotOpened string
+	// Opening says this program is opening the pull request now
+	// (CardEndFacts.Opening). It is read only while State is NoPullRequest.
+	Opening bool
 	// ApproveBlocked is why the pull request cannot be approved now: the
 	// reason of the disabled Approve control, a sentence. It is read only
 	// while State is PullRequestOpen, and an open pull request with no such
@@ -372,6 +375,14 @@ var closingHolds = []func(CardFacts) string{
 			return ""
 		}
 		return "A turn of this task waits for a slot to run, and closing the task would leave the turn with no card: wait for it to end."
+	},
+	func(c CardFacts) string {
+		// The end of the card would remove the worktree and the branch
+		// that the opening measures and pushes.
+		if !c.PullRequest.Opening {
+			return ""
+		}
+		return "The pull request of this card is being opened, and closing the task would end the card under it: stop the opening, or wait for it to end."
 	},
 	func(c CardFacts) string {
 		// The pull request would stay open on GitHub with nothing in the

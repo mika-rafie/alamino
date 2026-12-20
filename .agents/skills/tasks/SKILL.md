@@ -92,7 +92,7 @@ A task is started when it has a card, which goes down the roles of a pack.
   Regression: `TestAStoredTextThatCannotBeReadDisablesStartForItsProjectOnly`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
   A closed task stands where its closing says and has no line, except that a task done by a merge says merged, and a task dropped because its pull request was closed on GitHub says so (`NotMerged`, "Pull request closed").
-  Drop of a task with a card is disabled with the first reason of `closingHolds` in `internal/status/card.go` that holds (`CardFacts.closingHeld`): a turn running, a turn waiting for a slot, its pull request open, its merge recorded and not finished.
+  Drop of a task with a card is disabled with the first reason of `closingHolds` in `internal/status/card.go` that holds (`CardFacts.closingHeld`): its card unreadable, a turn running, a turn waiting for a slot, its pull request being opened by this program, its pull request open, its merge recorded and not finished.
   Done of a task with a card is disabled with those, or else because the merge closes it (`doneByMerge`).
   `closeTask` reads the card through `allowed`, so the core refuses them too, and drops a started task with `dropStarted`.
 - The line has one step per role of the pack, then the pull request, then the approval.

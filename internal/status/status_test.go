@@ -476,6 +476,10 @@ func TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge(t *testing.T
 	const unreadable = "What is recorded of the card of this task cannot be read"
 	broken := working
 	broken.Unreadable = "read the handoffs of card 1: disk I/O error"
+	const opening = "The pull request of this card is being opened"
+	opened := working
+	opened.FullyRun = true
+	opened.PullRequest.Opening = true
 	for name, tc := range map[string]struct {
 		card       CardFacts
 		done, drop string
@@ -489,6 +493,8 @@ func TestAStartedTaskIsDroppedWhenNothingHoldsItAndDoneOnlyByAMerge(t *testing.T
 		"queued":    {withRun(working, RunFacts{Queued: "2 turns are running, and 2 run at a time."}), queued, queued},
 		// Whether a turn runs or its pull request is open is not known.
 		"unreadable": {broken, unreadable, unreadable},
+		// This program opens its pull request, which a drop would end under it.
+		"opening": {opened, opening, opening},
 		// A turn left going on by a program that stopped runs nowhere, and
 		// the drop ends it.
 		"left by a stopped program": {withRun(working, RunFacts{}), byMerge, ""},
