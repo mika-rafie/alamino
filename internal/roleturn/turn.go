@@ -289,7 +289,15 @@ func (r *Runner) run(ctx context.Context, req Request, t *turnState) (Outcome, e
 	// Every process the run left in the worktree goes before the run is
 	// told ended: one that left its process group is found by the folder it
 	// stands in. On Windows the job object of the agent already took them.
-	procreap.SweepRunWorktree("", "roleturn", req.ID, req.Worktree, "role run ended")
+	// What came of it goes to the log of the turn, and nowhere a terminal
+	// shows: a command line is text from outside.
+	victims, err := procreap.SweepRunWorktree("", "roleturn", req.ID, req.Worktree)
+	if err != nil {
+		log.Event("the processes left in the worktree could not be looked at: %v", err)
+	}
+	for _, v := range victims {
+		log.Event("stopped a process left in the worktree: pid %d, %s", v.PID, v.Command)
+	}
 
 	tokens(&out, res, c)
 	if res != nil && res.SessionID != "" {

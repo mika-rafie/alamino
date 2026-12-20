@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,19 +80,19 @@ func writeServerPIDFile(dir string, info ServerPIDInfo) string {
 		return ""
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		slog.Warn("create server pid dir", "dir", dir, "error", err)
+		logs().Warn("create server pid dir", "dir", dir, "error", err)
 		return ""
 	}
 	name := fmt.Sprintf("%s-%d.json", info.Agent, info.PID)
 	path := filepath.Join(dir, name)
 	data, err := json.Marshal(info)
 	if err != nil {
-		slog.Warn("marshal server pid", "error", err)
+		logs().Warn("marshal server pid", "error", err)
 		return ""
 	}
 	tmp, err := os.CreateTemp(dir, name+".tmp-*")
 	if err != nil {
-		slog.Warn("create server pid temp file", "dir", dir, "error", err)
+		logs().Warn("create server pid temp file", "dir", dir, "error", err)
 		return ""
 	}
 	tmpPath := tmp.Name()
@@ -104,15 +103,15 @@ func writeServerPIDFile(dir string, info ServerPIDInfo) string {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		slog.Warn("write server pid temp file", "path", tmpPath, "error", err)
+		logs().Warn("write server pid temp file", "path", tmpPath, "error", err)
 		return ""
 	}
 	if err := tmp.Close(); err != nil {
-		slog.Warn("close server pid temp file", "path", tmpPath, "error", err)
+		logs().Warn("close server pid temp file", "path", tmpPath, "error", err)
 		return ""
 	}
 	if err := replaceServerPIDFile(tmpPath, path); err != nil {
-		slog.Warn("write server pid file", "path", path, "error", err)
+		logs().Warn("write server pid file", "path", path, "error", err)
 		return ""
 	}
 	tmpPath = ""
@@ -140,6 +139,6 @@ func removeServerPIDFile(path string) {
 		return
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		slog.Warn("remove server pid file", "path", path, "error", err)
+		logs().Warn("remove server pid file", "path", path, "error", err)
 	}
 }

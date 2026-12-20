@@ -11,6 +11,7 @@ import (
 	"runtime"
 
 	"github.com/mika-rafie/alamino/frontend"
+	"github.com/mika-rafie/alamino/internal/agent"
 	"github.com/mika-rafie/alamino/internal/buildinfo"
 	"github.com/mika-rafie/alamino/internal/core"
 	"github.com/mika-rafie/alamino/internal/desktop"
@@ -54,6 +55,10 @@ func runApp() error {
 	}
 	defer logFile.Close()
 	log := slog.New(slog.NewTextHandler(logFile, nil))
+	// What the agents and the shell environment say goes to the app's log,
+	// never to a terminal.
+	agent.SetLogger(log)
+	shellenv.SetLogger(log)
 
 	if err := openWindow(home, log); err != nil {
 		log.Error("the app stopped", "error", err.Error())

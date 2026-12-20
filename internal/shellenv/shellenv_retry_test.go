@@ -96,9 +96,8 @@ func TestResolveWithShellRetry_BoundsWaitingForAPermanentlyMissingShell(t *testi
 	probe := &retryProbe{t: t, failures: 1 << 20}
 	probe.install(t)
 	var buf bytes.Buffer
-	oldLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+	SetLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { SetLogger(nil) })
 
 	env, err := ResolveWithShellRetry(5 * time.Second)
 	if err != nil {

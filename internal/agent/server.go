@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,22 +17,22 @@ import (
 )
 
 // managedServerOutput holds the writer used for managed-server stdout and
-// stderr. Defaults to os.Stderr so debug output is visible in normal CLI
-// sessions; a caller that renders to a raw terminal or has no usable stderr
-// should override it.
+// stderr. It discards by default: what a server prints is text from outside,
+// and the standard error of the command-line program is a terminal that
+// would obey it. A caller that keeps it, in a file, sets it.
 var (
 	managedServerOutputMu sync.Mutex
-	managedServerOutput   io.Writer = os.Stderr
+	managedServerOutput   io.Writer = io.Discard
 )
 
 // SetManagedServerOutput routes future managed-server stdout/stderr to w.
-// Passing nil resets to the default (os.Stderr). Only affects servers
+// Passing nil resets to the default (io.Discard). Only affects servers
 // started after this call; already-running servers keep their original fds.
 func SetManagedServerOutput(w io.Writer) {
 	managedServerOutputMu.Lock()
 	defer managedServerOutputMu.Unlock()
 	if w == nil {
-		w = os.Stderr
+		w = io.Discard
 	}
 	managedServerOutput = w
 }
@@ -109,11 +108,11 @@ func startServerWithOptions(ctx context.Context, agentName, bin string, args []s
 		if stdin != nil {
 			_ = stdin.Close()
 		}
-		slog.Warn("managed agent server failed to start", "agent", agentName, "error", err)
+		logs().Warn("managed agent server failed to start", "agent", agentName, "error", err)
 		return nil, fmt.Errorf("start server %s: %w", bin, err)
 	}
 	shellenv.RaiseOOMScore(cmd.Process.Pid)
-	slog.Info("managed agent server started", "agent", agentName, "pid", cmd.Process.Pid)
+	logs().Info("managed agent server started", "agent", agentName, "pid", cmd.Process.Pid)
 
 	pidFile := writeServerPIDFile(currentServerPIDsDir(), ServerPIDInfo{
 		PID:            cmd.Process.Pid,
@@ -133,22 +132,22 @@ func startServerWithOptions(ctx context.Context, agentName, bin string, args []s
 			_ = stdin.Close()
 		}
 		if srv.stopping.Load() {
-			slog.Info("managed agent server stopped", "agent", agentName, "pid", cmd.Process.Pid)
+			logs().Info("managed agent server stopped", "agent", agentName, "pid", cmd.Process.Pid)
 		} else if srv.waitErr != nil {
-			slog.Warn("managed agent server exited", "agent", agentName, "pid", cmd.Process.Pid, "error", srv.waitErr)
+			logs().Warn("managed agent server exited", "agent", agentName, "pid", cmd.Process.Pid, "error", srv.waitErr)
 		} else {
-			slog.Warn("managed agent server exited", "agent", agentName, "pid", cmd.Process.Pid, "error", "unexpected clean exit")
+			logs().Warn("managed agent server exited", "agent", agentName, "pid", cmd.Process.Pid, "error", "unexpected clean exit")
 		}
 		close(srv.exited)
 	}()
 
 	// Wait for health check to pass.
 	if err := srv.waitForHealth(ctx, healthPath); err != nil {
-		slog.Warn("managed agent server startup failed", "agent", agentName, "pid", cmd.Process.Pid, "error", err)
+		logs().Warn("managed agent server startup failed", "agent", agentName, "pid", cmd.Process.Pid, "error", err)
 		srv.shutdown()
 		return nil, err
 	}
-	slog.Info("managed agent server ready", "agent", agentName, "pid", cmd.Process.Pid, "port", port)
+	logs().Info("managed agent server ready", "agent", agentName, "pid", cmd.Process.Pid, "port", port)
 
 	return srv, nil
 }
@@ -256,13 +255,13 @@ func (s *managedServer) shutdown() {
 	case <-time.After(3 * time.Second):
 	}
 
-	slog.Warn("server did not exit gracefully, sending SIGKILL", "pid", s.cmd.Process.Pid)
+	logs().Warn("server did not exit gracefully, sending SIGKILL", "pid", s.cmd.Process.Pid)
 	_ = signalManagedProcess(s.cmd, true)
 
 	select {
 	case <-s.exited:
 		removeServerPIDFile(s.pidFile)
 	case <-time.After(5 * time.Second):
-		slog.Warn("server process did not exit after SIGKILL", "pid", s.cmd.Process.Pid)
+		logs().Warn("server process did not exit after SIGKILL", "pid", s.cmd.Process.Pid)
 	}
 }

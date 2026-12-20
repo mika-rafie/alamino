@@ -54,6 +54,7 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
   That shape is the old layout: a folder of card worktrees one level deep does not match it, so a card's worktree must be named in `Options.Worktrees` until the sweep follows the new layout.
   `internal/roleturn` names it, with the turn's ID as the run, and `stopProcesses` in `internal/core/cardend.go` names the worktree of a card that ends, scoped to it.
 - `SweepRunWorktree` and `SweepRunWorktrees` are scoped to named directories, so they apply no age floor and no active check.
+- They return what they stopped and log nothing, and their caller says it where its owner reads it: a process's command line is outside text, so it never goes to the default logger, which the command-line program prints on its terminal.
 - `pathPrefixes` compares both the cleaned path and `paths.Canonical`, because macOS reports `/private/var` for `/var` and the directory is often already deleted.
 - Off Unix the process table is empty (`proc_other.go`), because Job Objects already contain the whole tree.
 
@@ -71,6 +72,13 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 - `probeLoginShell` adds `-i` only for bash and zsh (`SupportsInteractive`).
 - `resolveUncached` retries only a missing shell binary (`shellBinaryMissing`), and only inside the caller's window.
 - `ResolveWithShellRetry` caches only a successful probe, never the degraded fallback.
+
+## What `agent` and `shellenv` log
+
+- `internal/agent` and `internal/shellenv` log through their own logger (`logger.go`), which discards until a program gives one with `SetLogger`, and never through `slog`'s default logger.
+  The app gives them its log, and the command-line program gives them none, so nothing they say reaches a terminal unprinted.
+- What a managed agent server prints goes to `SetManagedServerOutput`, which discards by default.
+- Regression: `TestNoPackageTheCLIReachesLogsToTheDefaultLogger` in `cmd/alamino` fails on a call of the default logger in any package the command-line program reaches.
 
 ## Log rotation (`internal/logstore`)
 

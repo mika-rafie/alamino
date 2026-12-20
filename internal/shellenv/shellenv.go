@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -157,7 +156,7 @@ func resolveUncached(window time.Duration) ([]string, bool) {
 	resolved, err := probeLoginShell(shell)
 	backoff := shellRetryInitialBackoff
 	for attempt := 1; shellBinaryMissing(err) && backoff <= window; attempt++ {
-		slog.Warn("login shell binary is missing, waiting for it before resolving the login shell environment (no-mistakes issue #143)",
+		logs().Warn("login shell binary is missing, waiting for it before resolving the login shell environment (no-mistakes issue #143)",
 			"shell", shell, "attempt", attempt, "backoff", backoff, "err", err)
 		shellRetrySleep(backoff)
 		window -= backoff
@@ -168,10 +167,10 @@ func resolveUncached(window time.Duration) ([]string, bool) {
 	}
 	switch {
 	case errors.Is(err, errNoEntries):
-		slog.Warn("login shell environment resolution returned no entries; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
+		logs().Warn("login shell environment resolution returned no entries; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
 			"shell", shell)
 	case err != nil:
-		slog.Warn("login shell environment resolution failed; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
+		logs().Warn("login shell environment resolution failed; using a degraded fallback PATH that may omit version-manager dirs (nvm/fnm/volta), so agents may not find tools like pnpm (no-mistakes issue #143)",
 			"shell", shell, "err", err)
 	}
 	if err != nil {
