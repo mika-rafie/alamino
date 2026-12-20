@@ -183,6 +183,34 @@ func TestAPullRequestClosedOnGitHubEndsItsCardAsDropped(t *testing.T) {
 	sameSnapshot(t, "the checkout", before, snapshot(t, en.checkout.Dir))
 }
 
+// A pull request closed on GitHub ended its card and dropped its task. Once
+// reopened and merged there, it is not taken up again: the record keeps the
+// closing, and the task and its pull request both say it was closed.
+func TestAPullRequestMergedOnGitHubAfterItsCardEndedByAClosingIsNotTakenUp(t *testing.T) {
+	en, task, head := approvable(t, checkable(printsEnv()))
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	closed := en.show(task.ID)
+	if closed.Status.State != status.PullRequestClosed || closed.ClosedAt == nil {
+		t.Fatalf("closed on GitHub, the pull request is %+v", closed)
+	}
+
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State, f.PR(1).MergeCommit = "MERGED", head })
+	if got := en.show(task.ID); got.Status.State != status.PullRequestClosed || got.MergedAt != nil || got.ClosedAt == nil {
+		t.Errorf("merged on GitHub after its card ended, the pull request shows %s, merged at %v, closed at %v",
+			got.Status.State, got.MergedAt, got.ClosedAt)
+	}
+	if got := en.pullRequest(task.ID); got.MergedAt != nil || got.ClosedAt == nil || !got.ClosedAt.Equal(*closed.ClosedAt) {
+		t.Errorf("the record holds merged at %v and closed at %v, want the closing as it was at %v", got.MergedAt, got.ClosedAt, closed.ClosedAt)
+	}
+	got, err := en.c.Task(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.State != status.NotMerged || got.Status.Label != "Pull request closed" {
+		t.Errorf("the task is %s, %q, want it said that its pull request was closed", got.Status.State, got.Status.Label)
+	}
+}
+
 func TestATaskIsNotClosedWhileATurnOfItsCardRunsOrWaits(t *testing.T) {
 	c, _ := newCore(t)
 	confirmed(t, c, preparable("exit 0"))

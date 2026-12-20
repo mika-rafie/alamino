@@ -515,10 +515,13 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 	}
 	f := &e.facts
 	f.Asked, f.Head = true, read.HeadCommit
-	f.Merged = f.Merged || read.State == scm.PRStateMerged
-	// A closing recorded once the card ended stays: a pull request reopened
-	// on GitHub after it is not taken up again.
-	f.Closed = !f.Merged && (read.State == scm.PRStateClosed || f.TaskClosed && f.Closed)
+	// The end recorded once the card ended stays: a pull request reopened,
+	// or reopened and merged, on GitHub after a closing ended its card is
+	// not taken up again (recordEnd).
+	if ended := f.TaskClosed && (f.Merged || f.Closed); !ended {
+		f.Merged = f.Merged || read.State == scm.PRStateMerged
+		f.Closed = !f.Merged && read.State == scm.PRStateClosed
+	}
 	f.Conflict, f.Behind, f.Unsettled = read.Mergeable.Conflict(), read.Mergeable.Behind(), !read.Mergeable.Resolved()
 	if read.State != scm.PRStateOpen {
 		return gh, read, nil
@@ -551,11 +554,16 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 func (c *Core) recordEnd(ctx context.Context, e *cardEnd, read scm.PullRequest) error {
 	var err error
 	switch {
+	// A card ends once, so what GitHub reports after its task was closed
+	// changes nothing: a pull request reopened, or reopened and merged,
+	// after a closing ended its card is not taken up again.
+	case e.task.ClosedAs != "":
+		return nil
 	case read.State == scm.PRStateMerged && !e.pr.Merged():
 		err = c.db.MarkPullRequestMerged(ctx, e.card.ID, read.MergeCommit, c.now())
 	case read.State == scm.PRStateClosed && !e.pr.Closed() && !e.pr.Merged():
 		err = c.db.SetPullRequestClosed(ctx, e.card.ID, c.now())
-	case read.State == scm.PRStateOpen && e.pr.Closed() && e.task.ClosedAs == "":
+	case read.State == scm.PRStateOpen && e.pr.Closed():
 		err = c.db.SetPullRequestClosed(ctx, e.card.ID, time.Time{})
 	default:
 		return nil
