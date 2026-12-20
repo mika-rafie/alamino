@@ -51,7 +51,7 @@ Safest local verification sequence after non-trivial changes:
 - Text from outside (task text, pull request text, branch names, agent output) is shown as text and never as markup, and it reaches `git`, `gh` and agents as arguments or on standard input, never spliced into a shell command.
   The one line a shell runs is a command of a setup recipe that a person confirmed.
 - No telemetry, no update check and no analytics client.
-  The programs contact the origin of a registered project, and only to fetch (`internal/clone`).
+  The programs contact the origin of a registered project to fetch, and to push the branch of a card from the app's clone when its pull request is opened (`internal/clone`), and they reach GitHub only through `gh`, for that pull request (`internal/scm`, `card-end` skill).
   The one other place is reached only by the setup of the quality tools a person asks for (`alamino tools setup`, or Quality in the app): PyPI for the two packages pinned by hash in `internal/qualitytools/requirements.txt`, and the release host of the grammars.
   The tools fetch nothing when they measure, though the commands of a confirmed recipe reach what they reach.
   The README's "Security notes" say so, and a change that adds another place updates them.
@@ -68,7 +68,7 @@ Safest local verification sequence after non-trivial changes:
 - The status of a task is derived by `internal/status` from what is recorded, and never stored.
   Its answer holds every control, enabled or disabled with a reason.
   Both programs show that answer, and `internal/core` refuses an action whose control is disabled (`TestTheCoreDoesExactlyWhatTheStatusEnables`).
-  The same package says whether an item of a plan can become a task, and whether a recipe can be confirmed or checked (`TestTheCoreDoesExactlyWhatTheRecipeStatusEnables`).
+  The same package says whether an item of a plan can become a task, whether a recipe can be confirmed or checked (`TestTheCoreDoesExactlyWhatTheRecipeStatusEnables`), and whether the pull request of a card can be opened or approved (`TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`).
   No other package decides a state, a lane or whether something can be done.
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.

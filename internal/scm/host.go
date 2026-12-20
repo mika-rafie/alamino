@@ -135,6 +135,10 @@ type Approved struct {
 	Number int
 	Head   string
 	Base   string
+	// Subject is the subject of the squash commit, as the person was shown
+	// it. When it is empty GitHub writes its own, which for a pull request
+	// of one commit is the subject of that commit and not its title.
+	Subject string
 }
 
 // CheckBucket is the outcome of a check, in the buckets gh uses.
@@ -236,8 +240,9 @@ type Host interface {
 	Checks(ctx context.Context, commit string) ([]Check, error)
 	// Comment comments on a pull request.
 	Comment(ctx context.Context, number int, body string) error
-	// Merge squashes an approved pull request into its base and deletes its
-	// branch, and returns the commit the merge made. It refuses with
+	// Merge squashes an approved pull request into its base, under the
+	// subject that was approved, and deletes its branch, and returns the
+	// commit the merge made. It refuses with
 	// ErrHeadChanged, ErrBaseChanged, ErrNotOpen or ErrConflict, and merges
 	// nothing then.
 	Merge(ctx context.Context, approved Approved) (string, error)

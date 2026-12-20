@@ -7,29 +7,48 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
 
 var (
-	root  string
-	build sync.Once
-	bin   string
-	built error
+	root string
+	// module is a folder of the module the fake is built from: the folder
+	// of the package under test, which go test starts in. environ is the
+	// environment the tests started with. The fake is built with both, so
+	// a test that changes its folder or its HOME still builds it, with the
+	// caches of the person who runs the tests.
+	module  string
+	environ []string
+	build   sync.Once
+	bin     string
+	built   error
 )
 
 // Main runs the tests of a package that installs the fake gh, and removes
 // the fake when they end. Call it from TestMain.
 func Main(m *testing.M) {
+	os.Exit(With(m.Run))
+}
+
+// With is Main for a package whose TestMain prepares more, such as
+// gittest.With: it runs the tests, given as run (m.Run, or a function that
+// calls it), with the fake gh ready to install, removes the fake when they
+// end, and returns their exit code.
+func With(run func() int) int {
 	dir, err := os.MkdirTemp("", "alamino-fakegh-")
 	if err != nil {
 		panic(err)
 	}
 	root = dir
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
+	defer os.RemoveAll(dir)
+	if module, err = os.Getwd(); err != nil {
+		panic(err)
+	}
+	environ = os.Environ()
+	return run()
 }
 
 // Fake is the fake gh of one test and the forge it answers for.
@@ -54,7 +73,8 @@ func Install(t testing.TB, host, repo string) *Fake {
 		}
 		bin = filepath.Join(root, "bin")
 		cmd := exec.Command("go", "build", "-o", filepath.Join(bin, name), "github.com/mika-rafie/alamino/cmd/fakeagent")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		cmd.Dir = module
+		cmd.Env = append(slices.Clone(environ), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			built = &buildError{err: err, out: string(out)}
 		}
@@ -80,6 +100,13 @@ type buildError struct {
 
 func (e *buildError) Error() string {
 	return "fakegh: build the fake gh: " + e.err.Error() + "\n" + e.out
+}
+
+// Over makes the forge answer for a git repository on this machine, which
+// stands in for the one on GitHub: what is pushed there is on the forge.
+func (f *Fake) Over(repository string) {
+	f.t.Helper()
+	f.Change(func(forge *Forge) { forge.Git = repository })
 }
 
 // Forge reads the forge as the fake left it.

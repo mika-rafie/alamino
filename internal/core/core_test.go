@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/mika-rafie/alamino/internal/agentsession"
+	"github.com/mika-rafie/alamino/internal/fakegh"
 	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/paths"
 )
 
 func TestMain(m *testing.M) {
-	gittest.Main(m)
+	os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))
 }
 
 // clock is the time every test's core tells.

@@ -124,7 +124,7 @@ type command struct {
 var valueFlags = map[string]bool{
 	"repo": true, "head": true, "base": true, "title": true, "body-file": true,
 	"state": true, "json": true, "limit": true, "commit": true, "hostname": true,
-	"match-head-commit": true, "method": true, "input": true,
+	"match-head-commit": true, "method": true, "input": true, "subject": true,
 }
 
 var boolFlags = map[string]bool{
@@ -380,8 +380,23 @@ func (s *session) merge() int {
 		fmt.Fprintf(s.stdout, "! Pull request %s#%d will be added to the merge queue for %s when ready\n", s.forge.Repo, pr.Number, pr.Base)
 		return 0
 	}
+	// GitHub names a squash after the pull request unless it is told a
+	// subject.
+	subject, told := s.call.values["subject"]
+	if !told {
+		subject = fmt.Sprintf("%s (#%d)", pr.Title, pr.Number)
+	}
+	if s.forge.Git != "" {
+		commit, err := s.forge.squash(pr, subject, b["delete-branch"])
+		if err != nil {
+			return s.fail("fake gh: %v", err)
+		}
+		pr.MergeCommit = commit
+	} else {
+		pr.MergeCommit = Commit("squash " + s.forge.Branches[pr.Base] + " " + pr.HeadCommit)
+	}
 	pr.State = "MERGED"
-	pr.MergeCommit = Commit("squash " + s.forge.Branches[pr.Base] + " " + pr.HeadCommit)
+	pr.MergeSubject = subject
 	s.forge.Branches[pr.Base] = pr.MergeCommit
 	if b["delete-branch"] {
 		delete(s.forge.Branches, pr.Head)

@@ -37,7 +37,7 @@ A measurement (`alamino quality measure`, or Measure in the app) runs them on a 
 - `internal/lang/coverage.go`: `CoverageReports`, the one list of the places crapper reads coverage reports from, the unit an LCOV report is of, and `CoverageReport.Named`, which turns the name a report gives a file into its path (from the report's unit for a relative LCOV path, by the module a `go.mod` names for a cover profile).
 - `internal/clone/clone.go`: `Changed`, the files a commit changed against its first parent, which mutator changes by default.
 - `internal/status/status.go`: `OfMeasurement`, whether a project can be measured.
-- `internal/core/measure.go`: `Quality`, `MeasureQuality`, `StopMeasurement`, `Sample`, and the order of a measurement.
+- `internal/core/measure.go`: `Quality`, `MeasureQuality`, `StopMeasurement`, `Sample`, and the order of a measurement in `measure`, which the end of a card calls too for its final commit and its base (the `card-end` skill).
 - `internal/db/quality.go` and step 7 of `internal/db/migrate.go`: the `quality_sample` table.
 - `internal/cli/quality.go`: `alamino quality measure` and `alamino quality show`.
 - `frontend/src/Quality.tsx` and `frontend/src/toolruns.ts`: the Quality screen of the app, which shows what `tools status` and `quality show` give, and follows a setup and the measurements step by step; `internal/bridge` passes them on (`desktop-window` skill).

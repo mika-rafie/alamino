@@ -9,7 +9,7 @@ metadata:
 # GitHub
 
 GitHub is the one outside service besides fetching, reached through `gh` with the person's own login, and only for a project's own repository.
-Nothing calls this code yet: the pull request step of phase 3 will, and that change updates the README's "Security notes" to say the programs reach GitHub through `gh`.
+Its one caller is the end of a card (`internal/core/pullrequest.go`, the `card-end` skill), which opens, reads and merges the pull request of a card, and the README's "Security notes" say the programs reach GitHub through `gh`.
 
 ## Owners
 
@@ -27,7 +27,7 @@ Nothing calls this code yet: the pull request step of phase 3 will, and that cha
 - `PR`: `gh api --hostname=<host> graphql -f query=<pullRequestQuery> -f owner=<owner> -f name=<name> -F number=<n> [-f cursor=<c>]`, a page of 100 files at a time.
 - `Checks`: `gh api --hostname=<host> graphql -f query=<checksQuery> -f owner=<owner> -f name=<name> -f oid=<commit> [-f cursor=<c>]`, then `WorkflowRuns`.
 - `Comment`: `gh pr comment <n> --repo=<repo> --body-file=-`, with the body on standard input.
-- `Merge`: `PR`, then `gh pr merge <n> --repo=<repo> --squash --delete-branch --match-head-commit=<head>`, then `PR` again.
+- `Merge`: `PR`, then `gh pr merge <n> --repo=<repo> --squash --delete-branch --match-head-commit=<head> [--subject=<subject>]`, then `PR` again.
 - `WorkflowRuns`: `gh run list --repo=<repo> --commit=<commit> --limit=101 --json=...`.
 
 `<repo>` is `owner/name` on github.com and `host/owner/name` on any other host.
@@ -59,7 +59,8 @@ Nothing calls this code yet: the pull request step of phase 3 will, and that cha
 
 ## The fake gh
 
-- `fakegh.Main` from `TestMain`, then `fakegh.Install(t, host, repo)` in a test: it builds `cmd/fakeagent` as `gh` once per test process and puts it first on the PATH.
+- `fakegh.Main` from `TestMain`, or `fakegh.With` inside `gittest.With` for a package that runs git too, then `fakegh.Install(t, host, repo)` in a test: it builds `cmd/fakeagent` as `gh` once per test process, from the folder and environment the tests started with, and puts it first on the PATH.
+- `Fake.Over(dir)` makes the forge answer for a git repository on this machine: its branches are read from it on every call, and a merge writes the squash commit there and deletes the branch, so a test sees a push and a merge as GitHub would.
 - The forge is a JSON file (`fakegh.Forge`) the fake reads and writes on every call.
   A test changes it with `Fake.Change` to push (`Forge.Push`), close a pull request, set a conflict, add checks or runs, make a command fail (`Forge.Fail`), land a push just before a merge (`PR.PushBeforeMerge`) or give the base a merge queue (`PR.MergeQueue`).
 - `Fake.Calls` and `Fake.Last` return what each call was given: arguments, standard input, folder and the gh and git variables of its environment.

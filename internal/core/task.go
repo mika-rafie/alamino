@@ -260,7 +260,7 @@ func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (T
 	if err != nil {
 		return Task{}, err
 	}
-	if err := allowed(row, action); err != nil {
+	if err := c.allowed(ctx, row, action); err != nil {
 		return Task{}, err
 	}
 	err = c.db.CloseTask(ctx, id, string(closings[action]), c.now())
@@ -270,7 +270,7 @@ func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (T
 		if row, err = c.taskRow(ctx, id); err != nil {
 			return Task{}, err
 		}
-		if err := allowed(row, action); err != nil {
+		if err := c.allowed(ctx, row, action); err != nil {
 			return Task{}, err
 		}
 		return Task{}, fmt.Errorf("task %d was changed by another program: try again", id)
@@ -282,10 +282,14 @@ func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (T
 }
 
 // allowed returns nil when the status of a task has the control of an action
-// enabled, and the refusal otherwise. No control of a task depends on its
-// card yet, so the card is not read here.
-func allowed(row db.Task, action status.Action) error {
-	control, known := statusOf(row, nil).Control(action)
+// enabled, and the refusal otherwise. The status is the one the task shows,
+// with what its card says.
+func (c *Core) allowed(ctx context.Context, row db.Task, action status.Action) error {
+	card, err := c.cardOf(ctx, row)
+	if err != nil {
+		return err
+	}
+	control, known := statusOf(row, card).Control(action)
 	if !known {
 		return fmt.Errorf("%q is not something that can be done with a task", action)
 	}
@@ -363,7 +367,7 @@ func (c *Core) band(ctx context.Context, project db.Project, cards started) (Pro
 		if i, onBoard := at[task.Status.Lane]; onBoard {
 			band.Lanes[i].Tasks = append(band.Lanes[i].Tasks, task)
 		}
-		if cards[row.ID] != nil {
+		if cards[row.ID] != nil && row.ClosedAs == "" {
 			band.Cards = append(band.Cards, task)
 		}
 	}

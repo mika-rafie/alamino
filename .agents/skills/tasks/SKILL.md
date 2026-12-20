@@ -72,16 +72,20 @@ A task is started when it has a card, which goes down the roles of a pack.
 On `main` a card is made only through the handoff engine (`Engine.Start`): no command or screen starts one yet.
 
 - The facts are plain values that default to nothing.
-  `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) and `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) are left at their zero value by `cardFacts` until the changes that run cards and end them set them there.
+  `CardFacts.Run` (`RunFacts`: a turn running here or elsewhere, why the next turn waits for a slot, the last failed turn and why, why the worktree could not be prepared) is left at its zero value by `cardFacts` until the change that runs cards sets it there.
+  `CardFacts.PullRequest` (`PullRequestFacts`: none, open, merged or closed, its number, why it could not be opened, why Approve is disabled) is `status.CardEndFacts.Summary` of the records, read by `pullRequestSummary` without asking GitHub (the `card-end` skill).
+- A closed task whose pull request was merged gets `CardFacts` of its pack and its merged pull request only, from one query of every such card (`db.MergedCards`), so it says merged and no closed task costs a read of its own.
 - A card whose records cannot be read (its branch missing from the clone, a pack this program does not carry) is read as `CardFacts.Unreadable`, with why, and stands failed at the start of its line; every other card and project still reads.
   `started` reads only the cards of the project asked for, and the Board reads every project's cards, since Attention lists them all.
   Regression: `TestACardThatCannotBeReadStandsFailedAndTheRestStillReads`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
   A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
+  Done and Drop are disabled while the card's pull request is open (`CardFacts.closingHeld`), and `closeTask` reads the card to refuse them too.
 - The line has one step per role of the pack, then the pull request, then the approval.
   The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.
-  Only the step the card is at may hold an enabled control; none holds one yet, since Start, Answer, Retry and Approve come with the changes that do them.
+  Only the step the card is at may hold an enabled control.
+  The approve step always holds Approve, enabled only while the card waits there for approval, and `alamino task show` lists the controls of the step the card is at, with the command that does each; Answer and Retry come with the changes that do them.
   Regression: `TestAStartedTaskStandsWhereItsCardDoes`, `TestWhateverIsRecordedTheLineAndTheStatusAgree`, `TestACardMovesThroughTheLanesAndTheStepsOfItsPack`, `TestTheLineIsTheSameAfterTheProgramStartsAgain`.
 - A band's lanes come from the packs of its open cards, which `status.Lanes` chooses and orders by name, one pack after the other: a role is of its pack, so two packs never share a lane, even for roles of one name.
   Regression: `TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach`.

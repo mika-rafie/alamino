@@ -1,15 +1,16 @@
 // Package status derives where a task stands and what can be done with it,
 // what can be done with an item of a plan, where the setup recipe of a
-// project stands, where the quality tools stand, and whether a project can be
-// measured.
+// project stands, where the quality tools stand, whether a project can be
+// measured, and where the pull request of a card stands.
 //
 // A status is never stored. It is worked out from the records the app keeps,
 // so it cannot drift from them. The status of a started task, with its lane
-// among the roles of its pack and its line of steps, is in card.go. The window and the alamino command both show
-// what Of, OfPlanItem, OfRecipe, OfTools and OfMeasurement return, and the core
-// refuses an action
-// whose control they disabled, so the screen, the command and the guard all
-// follow one rule.
+// among the roles of its pack and its line of steps, is in card.go, and where
+// the pull request of a card stands in pullrequest.go. The window and the
+// alamino command both show what Of, OfPlanItem, OfRecipe, OfTools,
+// OfMeasurement and OfPullRequest return, and the core refuses an action whose
+// control they disabled, so the screen, the command and the guard all follow
+// one rule.
 package status
 
 import (

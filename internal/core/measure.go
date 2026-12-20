@@ -21,6 +21,7 @@ import (
 	"github.com/mika-rafie/alamino/internal/lang"
 	"github.com/mika-rafie/alamino/internal/quality"
 	"github.com/mika-rafie/alamino/internal/qualitytools"
+	"github.com/mika-rafie/alamino/internal/recipe"
 	"github.com/mika-rafie/alamino/internal/setup"
 	"github.com/mika-rafie/alamino/internal/status"
 	"github.com/mika-rafie/alamino/internal/survey"
@@ -238,17 +239,49 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		return Sample{}, err
 	}
 	// A measurement that was stopped fails for that reason, whatever step it
-	// was in, and a tree it could not remove is said too. The run is told
-	// ended last of all, once its tree is gone, so a core that is closing
-	// waits for the tree to go.
-	var left error
+	// was in. The run is told ended last of all, once its tree is gone, so a
+	// core that is closing waits for the tree to go.
 	defer func() {
 		if err != nil && ctx.Err() != nil {
 			err = &stopped{what: fmt.Sprintf("the measurement of %s was stopped, and nothing of it is kept", row.Name), stop: ctx.Err()}
 		}
-		err = errors.Join(err, left, release())
+		err = errors.Join(err, release())
 	}()
 
+	repo := c.cloneOf(row.ID)
+	commit, err := repo.Head(ctx, row.DefaultBranch)
+	if err != nil {
+		return Sample{}, fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
+	}
+	return c.measure(ctx, row, current.Recipe, surveyed, target{
+		commit:  commit,
+		changed: func(ctx context.Context) ([]string, error) { return repo.Changed(ctx, commit) },
+		tools:   true,
+	}, opts)
+}
+
+// target is a commit a measurement measures, and what for.
+type target struct {
+	commit string
+	// cardID is the card the commit is measured for, and 0 for the head of
+	// the default branch.
+	cardID int64
+	// changed lists the files the measured change added or changed, of which
+	// mutator changes those the tools measure when no file is named.
+	changed func(ctx context.Context) ([]string, error)
+	// tools says the quality tools run after the recipe. Without them the
+	// measurement is the app's own run of the recipe, and takes no score.
+	tools bool
+	// log is the file what the commands and the tools print goes to, and
+	// empty for the log of the project's measurements (MeasureLog).
+	log string
+}
+
+// measure measures a commit of a project, with the tools held by this
+// program (lockTools), and stores what it found. It makes a working tree of
+// the clone at the commit, copies the files of the recipe there, runs the
+// recipe and then the tools, and removes the tree however it ends.
+func (c *Core) measure(ctx context.Context, row db.Project, r recipe.Recipe, surveyed survey.Survey, t target, opts MeasureOptions) (sample Sample, err error) {
 	id := strconv.FormatInt(row.ID, 10)
 	if err := os.MkdirAll(c.home.MeasuresDir(), 0o700); err != nil {
 		return Sample{}, err
@@ -264,22 +297,20 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err := repo.RemoveWorktree(ctx, tree); err != nil {
 		return Sample{}, err
 	}
-	commit, err := repo.Head(ctx, row.DefaultBranch)
-	if err != nil {
-		return Sample{}, fmt.Errorf("the repository of %s has not been fetched yet: refresh the project: %w", row.Name, err)
-	}
-	if err := repo.AddWorktree(ctx, tree, commit); err != nil {
+	if err := repo.AddWorktree(ctx, tree, t.commit); err != nil {
 		return Sample{}, err
 	}
+	// The tree goes, with the copied files in it, however the measurement
+	// ends, and a tree that could not be removed is said.
 	defer func() {
 		if removeErr := repo.RemoveWorktree(context.WithoutCancel(ctx), tree); removeErr != nil {
-			left = fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr)
+			err = errors.Join(err, fmt.Errorf("the working tree of the measurement is left at %s: %w", tree, removeErr))
 		}
 	}()
 	// What the tools are given is known from the commit and its fresh
 	// tree before anything runs, so a file named for mutation that is not
 	// measured is refused at once.
-	listing, err := repo.Files(ctx, commit)
+	listing, err := repo.Files(ctx, t.commit)
 	if err != nil {
 		return Sample{}, err
 	}
@@ -288,32 +319,35 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		return Sample{}, err
 	}
 	var mutate []string
-	if !opts.NoMutation {
-		if mutate, err = toMutate(ctx, repo.Changed, commit, files, opts.Mutate); err != nil {
+	if t.tools && !opts.NoMutation {
+		if mutate, err = toMutate(ctx, t.changed, t.commit, files, opts.Mutate); err != nil {
 			return Sample{}, err
 		}
 	}
-	if err := repo.SetExcluded(current.Recipe.Copy); err != nil {
+	if err := repo.SetExcluded(r.Copy); err != nil {
 		return Sample{}, err
 	}
-	if err := setup.Copy(row.Checkout, tree, current.Recipe.Copy); err != nil {
+	if err := setup.Copy(row.Checkout, tree, r.Copy); err != nil {
 		return Sample{}, fmt.Errorf("the files of the recipe of %s cannot be copied from %s: %w", row.Name, row.Checkout, err)
 	}
 
-	logFile := c.home.MeasureLog(id)
+	logFile := t.log
+	if logFile == "" {
+		logFile = c.home.MeasureLog(id)
+	}
 	log, err := c.openLog(logFile)
 	if err != nil {
 		return Sample{}, err
 	}
 	defer log.Close()
 	if opts.Started != nil {
-		opts.Started(commit, logFile)
+		opts.Started(t.commit, logFile)
 	}
 
 	// The project's own commands come first: the installs make the tree
 	// ready for the tests the tools run, and the lint is the project's own
 	// word on its code before the tools have theirs.
-	commands, err := setup.Run(ctx, tree, current.Recipe, setup.Options{Log: log, Running: opts.Running, Ran: opts.Ran})
+	commands, err := setup.Run(ctx, tree, r, setup.Options{Log: log, Running: opts.Running, Ran: opts.Ran})
 	if err != nil {
 		return Sample{}, fmt.Errorf("the measurement of %s was stopped, and nothing of it is kept: %w", row.Name, err)
 	}
@@ -375,8 +409,18 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		functions  []quality.Function
 		duplicates []quality.Duplicate
 		forms      []quality.Form
+		coverage   map[string]quality.Count
 	)
-	if len(files) > 0 {
+	if !t.tools {
+		for _, tool := range []string{qualitytools.Crapper, qualitytools.Dryer, qualitytools.Mutator} {
+			skipped := ToolRun{Tool: tool, Outcome: setup.Skipped, Note: "the quality tools are not set up"}
+			detail.Tools = append(detail.Tools, skipped)
+			if opts.Tool != nil {
+				opts.Tool(skipped)
+			}
+		}
+	}
+	if t.tools && len(files) > 0 {
 		if _, err := ran(qualitytools.Crapper, nil, listed, crapperTimeout, func() error {
 			found, err := readReport(tree, ".metrics/crap.edn", quality.ReadCRAP)
 			if err == nil {
@@ -408,9 +452,12 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		}
 	}
 
-	coverage, err := coverageOf(tree, files)
-	if err != nil {
-		return Sample{}, err
+	// The coverage is a score of the tools too: without them it is not
+	// taken, though a test may have written a report.
+	if t.tools {
+		if coverage, err = coverageOf(tree, files); err != nil {
+			return Sample{}, err
+		}
 	}
 	scores := quality.Score(functions, duplicates, forms, coverage)
 	detail.Worst = quality.Worst(functions, detailLimit)
@@ -430,8 +477,14 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 	if err != nil {
 		return Sample{}, fmt.Errorf("keep the sample: %w", err)
 	}
+	// A run of the recipe without the tools names no tools, so it is never
+	// taken for a measurement by them and compared with one.
+	digest := ""
+	if t.tools {
+		digest = tools.Digest()
+	}
 	stored := db.QualitySample{
-		ProjectID: row.ID, Commit: commit, MeasuredAt: c.now(), Tools: tools.Digest(),
+		ProjectID: row.ID, CardID: t.cardID, Commit: t.commit, MeasuredAt: c.now(), Tools: digest,
 		Functions: toColumn(scores.Functions), CRAPWorst: scores.CRAPWorst, CRAPAbove: toColumn(scores.CRAPAbove),
 		Duplicates: toColumn(scores.Duplicates), Coverage: scores.Coverage,
 		TestsPassed: testsPassed, TestsFailed: testsFailed, Detail: text,
@@ -440,20 +493,17 @@ func (c *Core) MeasureQuality(ctx context.Context, project string, opts MeasureO
 		killed, survived := int64(scores.Mutation.Killed), int64(scores.Mutation.Survived)
 		stored.MutantsKilled, stored.MutantsSurvived = &killed, &survived
 	}
-	if _, err = c.db.AddQualitySample(ctx, stored); err != nil {
+	added, err := c.db.AddQualitySample(ctx, stored)
+	if err != nil {
 		return Sample{}, err
 	}
 	// The sample is returned as it is read back, so it is the one the
 	// command shows, to the precision and in the zone the database keeps.
-	// The lock of the tools says no other measurement stored one since.
-	kept, err := c.db.QualitySamples(ctx, row.ID, 1)
+	kept, err := c.db.QualitySample(ctx, added)
 	if err != nil {
 		return Sample{}, err
 	}
-	if len(kept) == 0 {
-		return Sample{}, fmt.Errorf("the sample of %s was not kept", row.Name)
-	}
-	return sampleOf(kept[0]), nil
+	return sampleOf(kept), nil
 }
 
 // StopMeasurement stops the measurement of a project that this program
@@ -495,17 +545,14 @@ func measuredFiles(listing fs.FS, tree string, s survey.Survey) ([]string, error
 	defer root.Close()
 	measured := []string{}
 	err = fs.WalkDir(listing, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !s.Measured(name) {
+		if err != nil || entry.IsDir() {
 			return err
 		}
-		head, err := headOf(root, name)
-		if err != nil {
-			return err
-		}
-		if !survey.Generated(head) {
+		ok, err := measuredFile(root.FS(), name, s)
+		if ok {
 			measured = append(measured, name)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the files to measure: %w", err)
@@ -514,21 +561,57 @@ func measuredFiles(listing fs.FS, tree string, s survey.Survey) ([]string, error
 	return measured, nil
 }
 
-// headOf reads the first bytes of a file, as many as survey.Generated
-// looks at.
-func headOf(root *os.Root, name string) ([]byte, error) {
-	file, err := root.Open(filepath.FromSlash(name))
+// mutatedAt is what a measurement of a commit for a change mutates, read
+// from the files of the commit with nothing checked out: the files of the
+// change that are at the commit and that the tools measure there, as
+// measuredFiles and toMutate choose them.
+func mutatedAt(listing fs.FS, changed []string, s survey.Survey) ([]string, error) {
+	mutate := []string{}
+	for _, name := range changed {
+		info, err := fs.Stat(listing, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			continue
+		}
+		ok, err := measuredFile(listing, name, s)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			mutate = append(mutate, name)
+		}
+	}
+	slices.Sort(mutate)
+	return slices.Compact(mutate), nil
+}
+
+// measuredFile says the tools measure a file: the survey counts it, and the
+// first bytes of the file, read from files, do not say it was generated.
+func measuredFile(files fs.FS, name string, s survey.Survey) (bool, error) {
+	if !s.Measured(name) {
+		return false, nil
+	}
+	file, err := files.Open(name)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, survey.GeneratedHead))
+	head, err := io.ReadAll(io.LimitReader(file, survey.GeneratedHead))
+	if err != nil {
+		return false, err
+	}
+	return !survey.Generated(head), nil
 }
 
 // toMutate is what mutator changes: the files named, or the measured files
-// the commit changed. A file named that is not measured is refused, since
+// the measured change added or changed. A file named that is not measured is refused, since
 // it would be mutated against no test.
-func toMutate(ctx context.Context, changed func(context.Context, string) ([]string, error), commit string, measured, named []string) ([]string, error) {
+func toMutate(ctx context.Context, changed func(context.Context) ([]string, error), commit string, measured, named []string) ([]string, error) {
 	if len(named) > 0 {
 		var mutate []string
 		for _, file := range named {
@@ -541,7 +624,7 @@ func toMutate(ctx context.Context, changed func(context.Context, string) ([]stri
 		slices.Sort(mutate)
 		return slices.Compact(mutate), nil
 	}
-	files, err := changed(ctx, commit)
+	files, err := changed(ctx)
 	if err != nil {
 		return nil, err
 	}

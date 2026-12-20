@@ -16,7 +16,7 @@ Nothing calls it yet: the handoff engine, the board, the status line and the rol
 ## Owners
 
 - `internal/pack/config.go`: `ParseConfig`, the grammar of `swarmforge.conf`, `Role`, `Receive`, `Propagation`, `DefaultAgent`, `WorktreeMaster`, `WorktreeNone` and `ConfigError`.
-- `internal/pack/pack.go`: `Open` and `Library`, the layout of a library (`SharedDir`, `PacksDir` and the names of a pack's files), and `Pack` with its roles in order, `Entry`, `Next`, `Last`, `CopiesBack`, `RolePrompt`, `Constitution` and `Articles`.
+- `internal/pack/pack.go`: `Open` and `Library`, the layout of a library (`SharedDir`, `PacksDir` and the names of a pack's files), and `Pack` with its roles in order, `Entry`, `Next`, `Last`, `CopiesBack`, `Author`, `RolePrompt`, `Constitution` and `Articles`.
 - `internal/pack/sources.go`: `Sources`, the folder of swarm-forge each part of the library is copied from and its pinned commit, `Upstream` and `Fork`.
 - `internal/pack/builtin.go`: `Builtin`, the library embedded from `internal/pack/builtin`.
 - `internal/pack/builtin`: the packs as `go run ./build vendorpacks` wrote them, with a `README.md` of where they come from and a `MANIFEST` of the git blob of each file, never edited by hand.
@@ -52,6 +52,8 @@ Nothing calls it yet: the handoff engine, the board, the status line and the rol
 - A library is read whole or refused, with the file that is wrong.
 - `CopiesBack` follows the sender's propagation: nothing for `forward-only`, the role before for `back-one`, every role before for `back-all`, never a role after.
   Regression: `TestTheCopiesBackFollowThePropagationOfTheSender`.
+- `Author` is the role that writes the change a task asks for, which the text of a pull request needs and no program may name: the role just before the first role that sends its commits back, and the role a card starts with when no role does.
+  Regression: `TestTheAuthorIsTheRoleBeforeTheFirstThatSendsItsCommitsBack`.
 
 ## The text of a role run
 

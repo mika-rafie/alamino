@@ -22,6 +22,7 @@ metadata:
   A test that needs one of them sets it again with `t.Setenv`, as `setSafeBareRepositoryExplicit` does.
   Do the same in any new package whose tests run git.
 - `internal/gittest` holds the same isolation as `gittest.Main`, for a new package: `internal/clone`, `internal/core` and `internal/cli` call it from their `TestMain`.
+  A package that installs the fake gh too wraps one in the other: `os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))`.
 - No test reads the sessions of whoever runs it.
   `newCore` in `internal/core` gives the agents a home of its own (`Core.sessions`), and `useHome` in `internal/cli` does it through the environment: the home folder, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
   A new test that opens a core or runs the command goes through one of the two.
