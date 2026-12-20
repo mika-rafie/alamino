@@ -334,7 +334,7 @@ func TestATurnBeyondTheCapWaitsWithItsReason(t *testing.T) {
 	if got := []string{turns[0].ID, turns[1].ID, turns[2].ID}; !slices.Equal(got, []string{"turn-a", "turn-b", "turn-c"}) {
 		t.Fatalf("Turns() = %v, want the running turn, then the queued ones in order", got)
 	}
-	if turns[1].State != Queued || turns[1].Reason != "queued: the cap of 1 role run at one time is reached" {
+	if turns[1].State != Queued || turns[1].Reason != "1 turn of a role runs at one time, and one is running." {
 		t.Errorf("the second turn is %s with the reason %q", turns[1].State, turns[1].Reason)
 	}
 	if turns[2].State != Queued || !strings.Contains(turns[2].Reason, "1 other waits before this one") {

@@ -65,7 +65,7 @@ type Turn struct {
 	Worktree string
 	Agent    types.AgentName
 	State    State
-	// Reason says why a queued turn waits.
+	// Reason says why a queued turn waits, in sentences.
 	Reason string
 	// Since is when the turn entered its state.
 	Since time.Time
@@ -198,18 +198,17 @@ func (r *Runner) acquire(ctx context.Context, t *turnState) error {
 }
 
 func queueReason(max, ahead int) string {
-	runs := "role runs"
+	reason := fmt.Sprintf("%d turns of roles run at one time, and %d are running", max, max)
 	if max == 1 {
-		runs = "role run"
+		reason = "1 turn of a role runs at one time, and one is running"
 	}
-	reason := fmt.Sprintf("queued: the cap of %d %s at one time is reached", max, runs)
 	switch ahead {
 	case 0:
-		return reason
+		return reason + "."
 	case 1:
-		return reason + ", and 1 other waits before this one"
+		return reason + ". 1 other waits before this one."
 	default:
-		return fmt.Sprintf("%s, and %d others wait before this one", reason, ahead)
+		return fmt.Sprintf("%s. %d others wait before this one.", reason, ahead)
 	}
 }
 
