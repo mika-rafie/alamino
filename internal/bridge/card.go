@@ -242,10 +242,13 @@ func (s *Service) ApprovePullRequest(ctx context.Context, task int64, head, subj
 // the pull request, on gh's standard input, then given to the first role of
 // the pack as data. The core checks the comment, refuses an empty one, and
 // refuses it all when the status disables Send back.
+//
+// It is not cut by the page going away, as an opening or an update is not:
+// a comment posted on the pull request is then given to the role too.
 func (s *Service) SendBack(ctx context.Context, task int64, comment string) (core.SentBack, error) {
 	c, err := s.opened()
 	if err != nil {
 		return core.SentBack{}, err
 	}
-	return c.SendBack(ctx, task, comment)
+	return c.SendBack(context.WithoutCancel(ctx), task, comment)
 }

@@ -245,3 +245,33 @@ func TestTheWindowStopsTheUpdateItStarted(t *testing.T) {
 		t.Error("the merge of the stopped update is not the card's")
 	}
 }
+
+// A send back is not cut by the page going away, as an update or an opening
+// is not: a comment posted with its card not sent back would be said on the
+// pull request and done nowhere.
+func TestASendBackIsNotCutByThePageGoingAway(t *testing.T) {
+	useHome(t)
+	service, c, fake := startedShop(t, "echo installed> made.txt", nil)
+	ctx := context.Background()
+	card, err := c.Task(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downThePack(t, c, card.Card.Worktree)
+	if _, err := service.OpenPullRequest(ctx, 1); err != nil {
+		t.Fatalf("OpenPullRequest: %v", err)
+	}
+
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	sent, err := service.SendBack(gone, 1, "Keep the old endpoint.")
+	if err != nil {
+		t.Fatalf("SendBack with the page gone: %v", err)
+	}
+	if got := fake.Forge().PR(1).Comments; !slices.Equal(got, []string{"Keep the old endpoint."}) {
+		t.Errorf("the pull request has the comments %q, want the comment once", got)
+	}
+	if control, _ := sent.PullRequest.Status.Control(status.SendBack); control.Enabled {
+		t.Errorf("after the send back Send back is %+v, want it disabled while a role has the card", control)
+	}
+}
