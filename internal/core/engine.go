@@ -147,19 +147,21 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 	c.setCardsHere(true)
 	defer c.setCardsHere(false)
 
+	r, err := c.newCardRunner(opts)
+	if err != nil {
+		return err
+	}
 	// This program alone runs turns now, so a turn recorded as going on was
 	// left by a program that stopped. It ends as stopped, and is resumed.
 	// A program that was killed could not stop the agent of such a turn, or
 	// the installs of such a preparation, which work on in the card's
-	// worktree: they are stopped first, so nothing runs there twice at once.
-	if err := c.stopWhatWasLeft(ctx); err != nil {
+	// worktree: they are stopped now, and the step that follows stops what
+	// is still there before it starts, and waits for a retry when it cannot
+	// (cardStep.clear), so nothing runs there twice at once.
+	if err := r.stopWhatWasLeft(ctx, c); err != nil {
 		return err
 	}
 	if _, err := c.db.EndGoingRoleTurns(ctx, string(roleturn.Stopped), "alamino stopped while the turn was going on", c.now()); err != nil {
-		return err
-	}
-	r, err := c.newCardRunner(opts)
-	if err != nil {
 		return err
 	}
 	r.sweep(ctx, c)
@@ -170,15 +172,17 @@ func (c *Core) RunCards(ctx context.Context, opts CardOptions) (err error) {
 // stopWhatWasLeft stops the processes that stand in the worktree of each
 // card with a turn or a preparation recorded as going on, which a program
 // that stopped left. Only the program that runs the cards calls it, once it
-// holds the lock of the run, so nothing of its own runs there yet.
-func (c *Core) stopWhatWasLeft(ctx context.Context) error {
+// holds the lock of the run, so nothing of its own runs there yet. A
+// worktree whose processes cannot be looked at is told to Problem, and the
+// run goes on: the next step of that card tries again before it starts.
+func (r *cardRunner) stopWhatWasLeft(ctx context.Context, c *Core) error {
 	cards, err := c.db.CardsGoingOn(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range cards {
-		if _, err := stopProcesses(c.home.CardDir(strconv.FormatInt(id, 10))); err != nil {
-			return err
+		if _, err := c.stopIn(c.home.CardDir(strconv.FormatInt(id, 10))); err != nil {
+			r.tell(ctx, id, fmt.Errorf("what a program that stopped left running in its worktree could not be stopped, so its next step waits for a retry if it still cannot be: %w", err))
 		}
 	}
 	return nil

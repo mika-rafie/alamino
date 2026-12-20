@@ -49,7 +49,9 @@ func (c *Core) prepare(ctx context.Context, card db.Card) error {
 	// record of this one keeps it, a refusal included: the clone passes over
 	// what the records list, and a copy it forgot could end up in a commit.
 	var before []string
+	again := false
 	if last, err := c.db.CardSetup(ctx, card.ID); err == nil {
+		again = true
 		_ = json.Unmarshal(last.Copied, &before)
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return err
@@ -82,10 +84,17 @@ func (c *Core) prepare(ctx context.Context, card db.Card) error {
 	if err != nil {
 		return err
 	}
+	tree := e.CardDir(card.ID)
+	// A setup that runs again follows one a program that stopped left, or
+	// one that failed, whose installs may still run in the worktree.
+	if again {
+		if _, err := c.stopIn(tree); err != nil {
+			return stoppedOr(ctx, func() error { return fail(copied, notCleared("setup", err)) })
+		}
+	}
 	if err := e.EnsureWorktree(ctx, card); err != nil {
 		return stoppedOr(ctx, func() error { return fail(copied, fmt.Sprintf("The worktree of the card cannot be made: %v", err)) })
 	}
-	tree := e.CardDir(card.ID)
 	if err := removeCopies(ctx, tree, before); err != nil {
 		return stoppedOr(ctx, func() error { return fail(copied, err.Error()) })
 	}

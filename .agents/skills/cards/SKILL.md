@@ -50,8 +50,11 @@ A send back, or an update from base that conflicts, gives the card an item again
   Regression: `TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted`.
 - A turn left going on by a program that stopped ends as stopped when the cards run again, and is resumed on the same item, which is done once.
   `Core.Close` stops the run and waits for it, and the runner sweeps the worktree, so no process is left.
-  A program that was killed stops nothing, and its agent works on in the worktree: `RunCards` stops the processes in the worktree of every card with a turn or a preparation recorded going on (`stopWhatWasLeft`, `db.CardsGoingOn`) before it ends them, so the turn run again never shares the worktree with the one left.
-  Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`, `TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped`.
+  A program that was killed stops nothing, and its agent works on in the worktree: `RunCards` stops the processes in the worktree of every card with a turn or a preparation recorded going on (`stopWhatWasLeft`, `db.CardsGoingOn`) before it ends them, and tells `CardOptions.Problem` of a worktree it could not look at, and the run goes on.
+  The guarantee is the step's: a turn that follows one that did not end as `ended` (stopped, failed, timed out, or left going on) stops what stands in the worktree before anything runs there (`cardStep.clear`), and so does a preparation that runs again.
+  When the processes cannot be looked at, the step fails with `notCleared` as its reason and waits for a Retry, which tries again, while the other cards run: two agents, or an agent and an install, never work in one worktree.
+  On a system where `ps` cannot run, that holds every such card, as a drop there fails too.
+  Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`, `TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped`, `TestACardWhoseWorktreeCannotBeClearedWaitsAndTheOthersRun`, `TestAPreparationThatRunsAgainDoesNotStartWhenItsWorktreeCannotBeCleared` (the `stopping` hook stands in for a stop that fails).
 - A card whose task is closed runs nothing: the database records no turn and no preparation for it, and a turn or a preparation that finds it closed ends without one.
   A card that ends between the read of the list of the cards and the read of the card, whose branch can then be gone, is passed over with no problem told (`tellUnlessEnded`).
   Regression: `TestACardThatEndsWhileTheRunReadsItIsPassedOverQuietly`, which ends the card from the `reading` hook.

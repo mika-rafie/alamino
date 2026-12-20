@@ -53,6 +53,10 @@ type Core struct {
 	// endLeftGoing took is let go, and what it returns is joined to the
 	// answer. Only tests set it, to make letting go fail.
 	releasing func() error
+	// stopping stops the processes that stand in the worktree of a card in
+	// the place of stopProcesses, and returns how many it stopped. Only
+	// tests set it, to make the stop fail.
+	stopping func(dir string) (int, error)
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex
