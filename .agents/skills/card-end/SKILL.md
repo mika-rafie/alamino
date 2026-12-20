@@ -31,6 +31,8 @@ The person approves it, the app merges the commit it showed and tested, and the 
   A run without the tools stores an empty tools digest, so it is never taken for a measurement by them, and the text compares no score with it.
   The base is the sample of the card's base commit by the same tools, whoever took it, taken now only when it is missing and the tools are ready, and "not taken" otherwise.
   A card's samples carry `card_id` and are not in the project's history (`QualitySamples`).
+  The base and the final commit are measured into logs of their own (`paths.CardMeasureLog`), apart from each other and from the project's `MeasureLog`.
+  Regression: `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`.
   Regression: `TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady`.
 - The branch is pushed from the app's clone to origin, never from or into the person's checkout, and only after the measurement.
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.

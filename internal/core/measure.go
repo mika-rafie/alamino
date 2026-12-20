@@ -272,6 +272,9 @@ type target struct {
 	// tools says the quality tools run after the recipe. Without them the
 	// measurement is the app's own run of the recipe, and takes no score.
 	tools bool
+	// log is the file what the commands and the tools print goes to, and
+	// empty for the log of the project's measurements (MeasureLog).
+	log string
 }
 
 // measure measures a commit of a project, with the tools held by this
@@ -328,7 +331,10 @@ func (c *Core) measure(ctx context.Context, row db.Project, r recipe.Recipe, sur
 		return Sample{}, fmt.Errorf("the files of the recipe of %s cannot be copied from %s: %w", row.Name, row.Checkout, err)
 	}
 
-	logFile := c.home.MeasureLog(id)
+	logFile := t.log
+	if logFile == "" {
+		logFile = c.home.MeasureLog(id)
+	}
 	log, err := c.openLog(logFile)
 	if err != nil {
 		return Sample{}, err

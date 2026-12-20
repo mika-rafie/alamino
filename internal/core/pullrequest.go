@@ -581,9 +581,11 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 	if err != nil {
 		return PullRequest{}, err
 	}
-	measured := func(commit string, tools bool) (Sample, error) {
+	// The base and the final commit are measured into logs of their own,
+	// so the second does not write over the first.
+	measured := func(commit string, tools bool, which string) (Sample, error) {
 		return c.measure(run, project, e.recipe.Recipe, surveyed, target{
-			commit: commit, cardID: card.ID, tools: tools,
+			commit: commit, cardID: card.ID, tools: tools, log: c.home.CardMeasureLog(strconv.FormatInt(card.ID, 10), which),
 			changed: func(context.Context) ([]string, error) { return changed, nil },
 		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
 	}
@@ -597,13 +599,13 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		s := sampleOf(kept)
 		before = &s
 	} else if facts.Ready() {
-		s, err := measured(card.BaseCommit, true)
+		s, err := measured(card.BaseCommit, true, "base")
 		if err != nil {
 			return PullRequest{}, err
 		}
 		before = &s
 	}
-	after, err := measured(head, facts.Ready())
+	after, err := measured(head, facts.Ready(), "final")
 	if err != nil {
 		return PullRequest{}, err
 	}

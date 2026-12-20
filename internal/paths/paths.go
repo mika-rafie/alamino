@@ -150,6 +150,14 @@ func (p *Paths) MeasureLog(projectID string) string {
 	return filepath.Join(p.root, "logs", "measure-"+projectID+".log")
 }
 
+// CardMeasureLog holds what the commands and the tools printed when one
+// commit of a card was last measured to open its pull request: which is
+// "base" for the commit the card started from and "final" for its final
+// commit, so neither measurement writes over the other.
+func (p *Paths) CardMeasureLog(cardID, which string) string {
+	return filepath.Join(p.root, "logs", "card-"+cardID+"-"+which+".log")
+}
+
 // QualityDir holds what the measurements of one project keep from one to
 // the next outside its working tree: the record mutator compares a run with,
 // and the list of the files a tool is given.

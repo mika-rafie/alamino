@@ -766,7 +766,10 @@ func TestAnErrorOfGitHubOrOfThePushNamesNoHomeAndNoCredentials(t *testing.T) {
 	})
 }
 
-func TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady(t *testing.T) {
+// withTools is newEnding with the quality tools set up, as the fake tools
+// that record how they were run in the folder it returns.
+func withTools(t *testing.T, r recipe.Recipe) (en *ending, record string) {
+	t.Helper()
 	toolstest.Python(t)
 	c, _ := newCore(t)
 	sources := toolstest.Sources(t)
@@ -775,12 +778,17 @@ func TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady(t *testing.
 	if _, err := c.SetUpTools(ctx, SetupProgress{}); err != nil {
 		t.Fatalf("SetUpTools: %v", err)
 	}
-	record := t.TempDir()
+	record = t.TempDir()
 	t.Setenv(toolstest.RecordVariable, record)
-	checkout, origin := confirmed(t, c, checkable(printsEnv()))
+	checkout, origin := confirmed(t, c, r)
 	fake := fakegh.Install(t, "github.com", "acme/shop")
 	fake.Over(origin.Dir)
-	en := &ending{t: t, c: c, checkout: checkout, origin: origin, fake: fake}
+	return &ending{t: t, c: c, checkout: checkout, origin: origin, fake: fake}, record
+}
+
+func TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady(t *testing.T) {
+	en, record := withTools(t, checkable(printsEnv()))
+	c, origin, fake := en.c, en.origin, en.fake
 	base := origin.Git("rev-parse", "main")
 
 	// open opens the pull request of a task and counts the runs of crapper.
@@ -878,5 +886,25 @@ func TestAMergeThatWorkedIsAnsweredAsMergedWhenWhatFollowsFails(t *testing.T) {
 	}
 	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDone) {
 		t.Errorf("the task is closed as %q", row.ClosedAs)
+	}
+}
+
+func TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn(t *testing.T) {
+	en, _ := withTools(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	head := en.fullyRun(card, nil)
+	logs := map[string]string{}
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Started: func(commit, log string) { logs[commit] = log }}); err != nil {
+		t.Fatalf("OpenPullRequest: %v", err)
+	}
+	base, final := logs[card.BaseCommit], logs[head]
+	if base == "" || final == "" || base == final {
+		t.Fatalf("the logs are %q", logs)
+	}
+	for commit, log := range logs {
+		text, err := os.ReadFile(log)
+		if err != nil || !strings.Contains(string(text), "installed") {
+			t.Errorf("the log of %s, %s, holds %q, %v", commit, log, text, err)
+		}
 	}
 }
