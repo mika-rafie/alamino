@@ -25,7 +25,7 @@ While it is open, the person can send the card back to its pack with a comment, 
 - `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `WorkState`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
 - `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
 - `internal/bridge/card.go`: `ShowPullRequest`, `OpenPullRequest`, `StopOpening` and `ApprovePullRequest` for the window, with the steps of an opening sent as `OpenEvent`; `frontend/src/PullRequests.tsx` is the Pull requests screen and `frontend/src/opens.ts` follows an opening (the `desktop-window` skill).
-  The window has no Send back or Update from base yet: their controls are in the status it shows, and pressing one says it is not done from there.
+  The window has no Send back or Update from base yet: their controls are in the status, and `Controls` leaves them out of what it draws (`notDrawnYet`) until a follow-up adds their calls.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.MergedCards` for the merged cards of closed tasks (the `tasks` skill).
 
 ## Invariants

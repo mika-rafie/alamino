@@ -323,6 +323,26 @@ describe("The card in the task panel", () => {
     expect(within(ofTask).getAllByRole("button").map((button) => button.textContent)).toEqual(["Done", "Drop"]);
   });
 
+  it("leaves Send back and Update from base out of the line, which a follow-up adds", async () => {
+    const approve: Control = { action: "approve", label: "Approve", enabled: true, reason: "" };
+    const sendBack: Control = { action: "send-back", label: "Send back", enabled: true, reason: "" };
+    const update: Control = { action: "update-from-base", label: "Update from base", enabled: true, reason: "" };
+    renderPanel(
+      card(6, "Show the total", {
+        state: "in-review",
+        label: "In review",
+        lane: "done",
+        steps: line(roles.length + 1, "current", "In review", "", [approve, sendBack, update]),
+        waits: [],
+      }),
+    );
+
+    const atStep = await screen.findByRole("group", { name: "What can be done at the step Approve" });
+    expect(within(atStep).getAllByRole("button").map((button) => button.textContent)).toEqual(["Approve"]);
+    expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update from base" })).toBeNull();
+  });
+
   it("shows what of it waits on the person, a question as typed", async () => {
     const { container } = renderPanel(asking);
 
