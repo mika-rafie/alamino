@@ -102,15 +102,27 @@ func startCards(c *core.Core, log *slog.Logger) {
 	}
 	c.StartCards(core.CardOptions{
 		Program: program,
-		Problem: func(card int64, err error) {
-			log.Error("a card could not go on", "card", card, "error", err.Error())
-		},
+		Problem: cardProblem(log),
 		Swept: func(swept core.Swept) {
 			log.Info("swept the cards that ended", "removed", swept.Ended, "stopped", swept.Stopped, "left", swept.Left, "unowned", swept.Unowned)
 		},
 	}, func(err error) {
 		log.Error("the roles of the started tasks stopped running", "error", err.Error())
 	})
+}
+
+// cardProblem logs what went wrong with a card, and what went wrong with
+// the run of the cards as a whole, which the core tells as the card 0: the
+// read of the pull requests in review, or the sweep of the cards that
+// ended.
+func cardProblem(log *slog.Logger) func(card int64, err error) {
+	return func(card int64, err error) {
+		if card == 0 {
+			log.Error("the run of the cards could not read the pull requests in review or sweep the cards that ended", "error", err.Error())
+			return
+		}
+		log.Error("a card could not go on", "card", card, "error", err.Error())
+	}
 }
 
 // cliProgram is the alamino command-line program, which every release puts
