@@ -26,6 +26,7 @@ var migrations = []migration{
 	{name: "quality samples", sql: qualitySampleStep},
 	{name: "cards and handoffs", sql: cardsStep},
 	{name: "pull requests of cards", sql: cardPullRequestStep},
+	{name: "role turns", sql: roleTurnsStep},
 }
 
 // A project is a GitHub repository the person registered from a checkout of
@@ -319,6 +320,74 @@ CREATE TABLE card_pull_request (
 	closed_at     TEXT NOT NULL DEFAULT '',
 	CHECK ((merged_at = '') = (merge_commit = '')),
 	CHECK (merged_at = '' OR closed_at = '')
+) STRICT;
+`
+
+// A role turn is one call of the agent of a role on an inbox item of a card:
+// the first run of the item, or a resume of it for the audit step, for the
+// answer to a question, or because the item was left unfinished. It is
+// queued until it starts, going on until it ends, and how it ended is the
+// kind the role runner gives, with the runner's own reason. Nothing the
+// agent said is stored: that is in the live log the run names.
+//
+// agent, model and effort are the agent as it was resolved for the call, and
+// session is the session a later call resumes. The tokens of the call and of
+// its session so far are kept apart, because an agent that counts the whole
+// session needs the second to tell the first of the next call.
+// tokens_reported is 0 when the agent reported none, which means unknown and
+// not zero. retried_at is when a person asked for the step to be run again
+// after this call.
+//
+// A card setup is the last run of the confirmed recipe in the worktree of a
+// card, one row per card: whether it passed, why not in the program's own
+// words, and what came of each command as JSON, never what one printed.
+const roleTurnsStep = `
+CREATE TABLE role_turn (
+	id                            INTEGER PRIMARY KEY AUTOINCREMENT,
+	card_id                       INTEGER NOT NULL REFERENCES card (id) ON DELETE CASCADE,
+	role                          TEXT NOT NULL,
+	item_id                       INTEGER NOT NULL REFERENCES inbox_item (id) ON DELETE CASCADE,
+	step                          TEXT NOT NULL CHECK (step IN ('work', 'audit', 'answer', 'continue', 'resume', 'retry')),
+	question_id                   INTEGER REFERENCES card_question (id) ON DELETE SET NULL,
+	agent                         TEXT NOT NULL,
+	model                         TEXT NOT NULL DEFAULT '',
+	effort                        TEXT NOT NULL DEFAULT '',
+	run                           TEXT NOT NULL,
+	session                       TEXT NOT NULL DEFAULT '',
+	resumed                       INTEGER NOT NULL DEFAULT 0 CHECK (resumed IN (0, 1)),
+	fresh                         INTEGER NOT NULL DEFAULT 0 CHECK (fresh IN (0, 1)),
+	queued_at                     TEXT NOT NULL,
+	started_at                    TEXT NOT NULL DEFAULT '',
+	ended_at                      TEXT NOT NULL DEFAULT '',
+	kind                          TEXT NOT NULL DEFAULT '' CHECK (kind IN ('', 'ended', 'failed', 'timed-out', 'stopped')),
+	reason                        TEXT NOT NULL DEFAULT '',
+	tokens_reported               INTEGER NOT NULL DEFAULT 0 CHECK (tokens_reported IN (0, 1)),
+	input_tokens                  INTEGER NOT NULL DEFAULT 0,
+	output_tokens                 INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens             INTEGER NOT NULL DEFAULT 0,
+	cache_creation_tokens         INTEGER NOT NULL DEFAULT 0,
+	reasoning_tokens              INTEGER NOT NULL DEFAULT 0,
+	session_input_tokens          INTEGER NOT NULL DEFAULT 0,
+	session_output_tokens         INTEGER NOT NULL DEFAULT 0,
+	session_cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+	session_cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+	session_reasoning_tokens      INTEGER NOT NULL DEFAULT 0,
+	wall_ms                       INTEGER NOT NULL DEFAULT 0,
+	queued_ms                     INTEGER NOT NULL DEFAULT 0,
+	retried_at                    TEXT NOT NULL DEFAULT '',
+	CHECK ((ended_at = '') = (kind = ''))
+) STRICT;
+CREATE INDEX role_turn_by_card ON role_turn (card_id, id);
+CREATE TABLE card_setup (
+	card_id    INTEGER PRIMARY KEY REFERENCES card (id) ON DELETE CASCADE,
+	started_at TEXT NOT NULL,
+	ended_at   TEXT NOT NULL,
+	passed     INTEGER NOT NULL CHECK (passed IN (0, 1)),
+	reason     TEXT NOT NULL DEFAULT '',
+	commands   TEXT NOT NULL DEFAULT '[]',
+	copied     TEXT NOT NULL DEFAULT '[]',
+	retried_at TEXT NOT NULL DEFAULT '',
+	CHECK (passed = 0 OR (reason = '' AND ended_at <> ''))
 ) STRICT;
 `
 

@@ -39,6 +39,7 @@ function task(changes: Partial<Task> = {}): Task {
     createdAt: "2026-12-16T09:00:00Z",
     closedAt: null,
     from: null,
+    card: null,
     status: open,
     ...changes,
   };

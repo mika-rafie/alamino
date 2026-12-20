@@ -54,6 +54,14 @@ type LaneInfo struct {
 type Action string
 
 const (
+	// Start starts a task with a pack: it becomes a card that goes down the
+	// roles of the pack.
+	Start Action = "start"
+	// Answer answers the question a role of a started task asked.
+	Answer Action = "answer"
+	// Retry runs again the step of a started task that failed: the
+	// preparation of its worktree, or the turn of a role.
+	Retry Action = "retry"
 	// MarkDone closes a task as done.
 	MarkDone Action = "done"
 	// Drop closes a task that will not be done.
@@ -88,9 +96,32 @@ const (
 // status.
 type Facts struct {
 	Closed Closing
+	// Start is what starting the task with a pack needs, for a task that
+	// has no card.
+	Start StartFacts
 	// Card is what is recorded of the card of the task, and nil for a task
 	// that was not started.
 	Card *CardFacts
+}
+
+// StartFacts is what starting a task with a pack needs.
+type StartFacts struct {
+	// Pack is the pack asked for, and PackCarried says this program carries
+	// it.
+	Pack        string
+	PackCarried bool
+	// Surveyed says the structure of the project was read, which the
+	// article a role is given is written from.
+	Surveyed bool
+	// DefaultBranchKnown says the default branch of the project's origin is
+	// known, which a card starts from.
+	DefaultBranchKnown bool
+	// RecipeConfirmed says a person confirmed the recipe of the project as
+	// it is, which makes the worktree of a card ready.
+	RecipeConfirmed bool
+	// Unreadable is why what the project stored that starting needs, its
+	// survey or its recipe, cannot be read, and empty when it can.
+	Unreadable string
 }
 
 // Status is where a task stands and what can be done with it.
@@ -116,6 +147,9 @@ var actions = []struct {
 	action Action
 	label  string
 }{
+	{Start, "Start"},
+	{Answer, "Answer"},
+	{Retry, "Retry"},
 	{MarkDone, "Done"},
 	{Drop, "Drop"},
 }
@@ -129,8 +163,62 @@ func ofTask(f Facts) Status {
 	case ClosedDropped:
 		return closed(Dropped, "Dropped", NoLane, "This task was dropped.")
 	default:
-		return Status{State: Backlog, Label: "Backlog", Lane: BacklogLane, Controls: controls("")}
+		return Status{State: Backlog, Label: "Backlog", Lane: BacklogLane, Controls: openControls(f)}
 	}
+}
+
+// StartWithoutRecipe is why a task of a project whose recipe is not
+// confirmed cannot start.
+const StartWithoutRecipe = "A project without a confirmed recipe cannot be measured and cannot start a card."
+
+// openControls returns every control of an open task.
+//
+// A task starts once, with a pack this program carries, in a project whose
+// structure was read, whose default branch is known and whose recipe a
+// person confirmed, since the worktree of its card is made ready with the
+// recipe's commands. A started task is closed only when nothing of its card
+// holds it open (closingHeld).
+func openControls(f Facts) []Control {
+	list := controls("")
+	disable := func(action Action, reason string) {
+		for i := range list {
+			if list[i].Action == action {
+				list[i].Enabled, list[i].Reason = false, reason
+			}
+		}
+	}
+	if card := f.Card; card != nil {
+		disable(Start, fmt.Sprintf("This task was started with the %s pack.", card.Pack))
+		if len(card.Questions) == 0 {
+			disable(Answer, "No role of this task waits for an answer.")
+		}
+		switch failed, _ := card.failedStep(); {
+		case failed == "":
+			disable(Retry, "No step of this task failed.")
+		case card.Run.Running != NotRunning:
+			disable(Retry, "A turn of this task is running.")
+		}
+		if why := card.closingHeld(); why != "" {
+			disable(MarkDone, why)
+			disable(Drop, why)
+		}
+		return list
+	}
+	disable(Answer, "This task was not started, so no role asked anything.")
+	disable(Retry, "This task was not started, so no step of it failed.")
+	switch s := f.Start; {
+	case s.Unreadable != "":
+		disable(Start, s.Unreadable)
+	case !s.Surveyed:
+		disable(Start, "The structure of this project was not read: refresh the project first.")
+	case !s.DefaultBranchKnown:
+		disable(Start, "The default branch of this project is not known: refresh the project first.")
+	case !s.RecipeConfirmed:
+		disable(Start, StartWithoutRecipe)
+	case !s.PackCarried:
+		disable(Start, fmt.Sprintf("This program does not carry the pack %q.", s.Pack))
+	}
+	return list
 }
 
 // closed is the status of a task nothing more can be done with.

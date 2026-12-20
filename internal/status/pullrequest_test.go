@@ -100,15 +100,21 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 	}
 }
 
+// owned is why a task with a card cannot be closed when nothing else holds
+// it.
+const owned = "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
+
 func TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed(t *testing.T) {
 	for _, p := range packs(t) {
 		for _, c := range []struct {
 			state  PullRequestState
-			reason string // empty for enabled
+			reason string
 		}{
-			{NoPullRequest, ""},
+			// Every card owns its worktree until the cleanup of a card
+			// exists, and an open pull request is said first.
+			{NoPullRequest, owned},
 			{PullRequestOpen, "Pull request #7 of this card is open: approve it, or close it on GitHub and show it, before the task is closed."},
-			{PullRequestClosed, ""},
+			{PullRequestClosed, owned},
 		} {
 			fully := with(card(p, len(p.Roles), ""), func(f *CardFacts) {
 				f.FullyRun = true
@@ -117,7 +123,7 @@ func TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed(t *testing.T) {
 			s := Of(Facts{Card: &fully})
 			for _, action := range []Action{MarkDone, Drop} {
 				got, _ := s.Control(action)
-				if got.Enabled != (c.reason == "") || got.Reason != c.reason {
+				if got.Enabled || got.Reason != c.reason {
 					t.Errorf("%s, pull request %q: %s is %+v, want the reason %q", p.Name, c.state, action, got, c.reason)
 				}
 			}
@@ -220,9 +226,9 @@ func TestTheApproveStepHoldsTheApproveControl(t *testing.T) {
 			if got.Action != Approve || got.Enabled != c.enable || got.Reason != c.reason {
 				t.Errorf("%s/%s: Approve is %+v, want enabled %v because %q", p.Name, c.name, got, c.enable, c.reason)
 			}
-			// Only the step the card is at holds an enabled control.
+			// Only the step the card is at holds controls, besides Approve.
 			for _, step := range s.Steps[:len(s.Steps)-1] {
-				if len(step.Controls) != 0 {
+				if (step.State == StepDone || step.State == StepNotReached) && len(step.Controls) != 0 {
 					t.Errorf("%s/%s: the step %s holds %+v", p.Name, c.name, step.ID, step.Controls)
 				}
 			}

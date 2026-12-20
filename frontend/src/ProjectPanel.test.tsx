@@ -45,6 +45,7 @@ function openTask(id: number): Task {
     createdAt: "2026-12-16T09:00:00Z",
     closedAt: null,
     from: null,
+    card: null,
     status: { state: "backlog", label: "Backlog", lane: "backlog", controls: [], steps: [], waits: [] },
   };
 }

@@ -73,6 +73,9 @@ Safest local verification sequence after non-trivial changes:
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
+- The roles of a started task run only in the run of the cards of `internal/core` (`RunCards`), which one program runs at a time by the engine lock: the app while it is open, or `alamino card run`.
+  What follows a turn is read from what the role recorded with its helper commands, every automatic resume is bounded, and a turn stores how it went, never what its agent said.
+  Owner: `cards` skill.
 - A pack's roles and their order come from `internal/pack`, and no program names a role (`TestNoProgramNamesARoleOfAPack`).
   The packs copied from swarm-forge under `internal/pack/builtin` are written only by `go run ./build vendorpacks` and never edited by hand (`TestTheVendoredPacksAreWhatTheStepWrote`).
   Owner: `packs` skill.
@@ -80,7 +83,7 @@ Safest local verification sequence after non-trivial changes:
   No other package names a language or a tool.
 - A setup recipe is proposed when it is read, from the stored survey and the app's clone, and stored only once a person changes or confirms it.
   It names each file to copy by its exact path.
-  `internal/setup` is the one package that runs a line with a shell, and `internal/core` calls it only for a recipe confirmed as it is, by the fingerprint of what was shown, in a working tree under the home that goes when the check ends.
+  `internal/setup` is the one package that runs a line with a shell, and `internal/core` calls it only for a recipe confirmed as it is, by the fingerprint of what was shown, in a working tree under the home: one that goes when a check or a measurement ends, or the worktree of a card under `cards/<id>`, which its preparation makes ready and which goes when the card ends.
   What a command prints goes to an owner-only log and never to the database.
   Owner: `recipe` skill.
 - What the command prints from outside (a person's text, a file name, a workflow's name, an error that quotes one) goes through `printable` in `internal/cli/text.go`, so a terminal obeys none of it.

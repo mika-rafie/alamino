@@ -118,9 +118,9 @@ type Step struct {
 	// that comes from outside the app, such as why a turn failed.
 	Note string `json:"note"`
 	// Controls is what can be done at the step, each enabled or disabled
-	// with its reason. Only the step the card is at holds an enabled one.
-	// The approve step holds Approve; answering a question and running a
-	// turn again come with the changes that do them.
+	// with its reason. Only the step the card is at holds the task's Start,
+	// Answer and Retry, as the task's own controls say them, and the approve
+	// step holds Approve.
 	Controls []Control `json:"controls"`
 }
 
@@ -193,9 +193,9 @@ type FailedTurn struct {
 	Reason string
 }
 
-// RunFacts is what the runner of role turns knows of a card. The zero value
-// says nothing runs, nothing is queued and nothing failed, which is all that
-// is recorded until the runner of cards fills these.
+// RunFacts is what the runner of role turns knows of a card, as
+// internal/core reads it from the turns and the preparation it recorded. The
+// zero value says nothing runs, nothing is queued and nothing failed.
 type RunFacts struct {
 	// Running says whether a turn of the card is running now, and where.
 	Running Running
@@ -212,6 +212,37 @@ type RunFacts struct {
 	// such as a command of the recipe that failed, and empty when it was
 	// prepared or is not yet.
 	Preparation string
+	// Resumes is how often in a row the role that runs next was resumed on
+	// its item without a person asking, when its next turn would be one more
+	// such resume, and nil otherwise.
+	Resumes *Resumes
+}
+
+// Resumes is the resumes in a row the program that runs the cards made on
+// its own on the item of a role: of a role that did not finish its turn, of
+// a handoff the audit gate challenged, or of a run that was stopped.
+type Resumes struct {
+	Role string
+	// Count is how many were made, and Bound how many are made before the
+	// role is said to have failed.
+	Count int
+	Bound int
+}
+
+// Failure is the turn of a role that failed, as the status says it: the
+// last turn of the card when it ended in failure, or the next resume of a
+// role resumed as often in a row as the bound allows, which is not made.
+// It is nil when neither holds. The program that runs the cards runs no
+// turn of a card while it is not nil, and Retry runs one anew.
+func (r RunFacts) Failure() *FailedTurn {
+	if r.Failed != nil {
+		return r.Failed
+	}
+	if s := r.Resumes; s != nil && s.Count >= s.Bound {
+		return &FailedTurn{Role: s.Role, Reason: fmt.Sprintf(
+			"The %s role was resumed %d times in a row on its item and did not hand it off, complete it or ask a question.", s.Role, s.Count)}
+	}
+	return nil
 }
 
 // PullRequestState is where the pull request of a card stands.
@@ -292,8 +323,8 @@ type CardFacts struct {
 // A closed task has no line: its card has ended, and its closing says where
 // it stands. Only a merged pull request says more.
 //
-// The card of an open task can hold back its closing (closingHeld), and
-// then Done and Drop are disabled with why.
+// The card of an open task holds back its closing (closingHeld), and Done
+// and Drop say why.
 func Of(f Facts) Status {
 	s := ofTask(f)
 	s.Steps, s.Waits = []Step{}, []Wait{}
@@ -306,21 +337,44 @@ func Of(f Facts) Status {
 		}
 		return s
 	}
-	at := place(*f.Card)
+	at := place(*f.Card, stepControls(s.Controls))
 	s.State, s.Label, s.Lane, s.Steps, s.Waits = at.state, at.label, at.lane, at.steps, at.waits
-	if why := f.Card.closingHeld(); why != "" {
-		s.Controls = controls(why)
-	}
 	return s
 }
 
-// closingHeld says why the task of an open card cannot be closed, and is
-// empty when it can. A task whose pull request is open is not closed: the
-// pull request would stay open on GitHub with nothing in the app to merge
-// it or clean up after it.
-func (c CardFacts) closingHeld() string {
-	if c.PullRequest.State == PullRequestOpen {
+// closingHolds are why the task of an open card cannot be closed, in the
+// order the first that holds is given. They are one rule: a task with a card
+// is not closed until the cleanup of a dropped card exists, and each says
+// what closing would leave behind. Each reads only the facts of the card.
+var closingHolds = []func(CardFacts) string{
+	func(c CardFacts) string {
+		if c.Run.Running == NotRunning {
+			return ""
+		}
+		return "A turn of this task is running, and closing the task would leave the turn with no card."
+	},
+	func(c CardFacts) string {
+		// The pull request would stay open on GitHub with nothing in the
+		// app to merge it or clean up after it.
+		if c.PullRequest.State != PullRequestOpen {
+			return ""
+		}
 		return fmt.Sprintf("%s of this card is open: approve it, or close it on GitHub and show it, before the task is closed.", c.PullRequest.name())
+	},
+	func(CardFacts) string {
+		// Every card owns its worktree and the turns of its roles until the
+		// cleanup of a card exists.
+		return "A started task cannot be closed yet, because its worktree and the turns of its roles would be left with no owner."
+	},
+}
+
+// closingHeld says why the task of an open card cannot be closed, the first
+// of closingHolds that holds, and is empty when none does.
+func (c CardFacts) closingHeld() string {
+	for _, hold := range closingHolds {
+		if why := hold(c); why != "" {
+			return why
+		}
 	}
 	return ""
 }
@@ -334,8 +388,25 @@ type placed struct {
 	waits []Wait
 }
 
-// place derives where an open card stands.
-func place(c CardFacts) placed {
+// cardActions are the controls of a task that act on its card, which the
+// step the card is at holds.
+var cardActions = []Action{Start, Answer, Retry}
+
+// stepControls returns the controls of a task that act on its card, in the
+// order of the task's controls.
+func stepControls(task []Control) []Control {
+	held := []Control{}
+	for _, control := range task {
+		if slices.Contains(cardActions, control.Action) {
+			held = append(held, control)
+		}
+	}
+	return held
+}
+
+// place derives where an open card stands. The step it is at holds the
+// controls given, and every other step none.
+func place(c CardFacts, controls []Control) placed {
 	steps := make([]Step, 0, len(c.Roles)+2)
 	for _, role := range c.Roles {
 		steps = append(steps, Step{ID: "role/" + role.Name, Kind: RoleStep, Label: role.Name})
@@ -453,6 +524,9 @@ func place(c CardFacts) placed {
 		}
 		steps[i].StateLabel = stepStates[steps[i].State]
 		steps[i].Controls = []Control{}
+		if i == behind {
+			steps[i].Controls = slices.Clone(controls)
+		}
 	}
 	// Approve is at its step whatever the card does, enabled only while
 	// the card is there and nothing recorded holds it back.
@@ -473,13 +547,7 @@ func (c CardFacts) turn(holder string) (state State, label string, mark StepStat
 	for _, q := range c.Questions {
 		waits = append(waits, Wait{Kind: WaitQuestion, Label: "Question", What: q.Role + " asks a question.", Text: q.Text, Question: q.ID})
 	}
-	failed, why := "", ""
-	switch {
-	case c.Run.Preparation != "":
-		failed, why = "The worktree of the card could not be prepared", c.Run.Preparation
-	case holder != "" && c.Run.Failed != nil && c.Run.Failed.Role == holder:
-		failed, why = "The last turn of "+holder+" failed", c.Run.Failed.Reason
-	}
+	failed, why := c.failedStep()
 	running := c.Run.Running != NotRunning
 	if failed != "" && !running {
 		waits = append(waits, Wait{Kind: WaitFailed, Label: "Failed", What: failed + ".", Text: why})
@@ -504,6 +572,25 @@ func (c CardFacts) turn(holder string) (state State, label string, mark StepStat
 		return Queued, "Queued", StepCurrent, c.Run.Queued, waits
 	}
 	return Queued, "Queued", StepCurrent, "No turn of " + holder + " is running.", waits
+}
+
+// failedStep says what step of the card failed and why: the preparation of
+// its worktree, or the last turn of the role that has the card. Both are
+// empty when none did. Retry runs that step again.
+func (c CardFacts) failedStep() (failed, why string) {
+	holder := c.holder()
+	switch {
+	case c.Unreadable != "":
+		return "", ""
+	case c.Run.Preparation != "":
+		return "The worktree of the card could not be prepared", c.Run.Preparation
+	case holder == "":
+		return "", ""
+	}
+	if failure := c.Run.Failure(); failure != nil && failure.Role == holder {
+		return "The last turn of " + holder + " failed", failure.Reason
+	}
+	return "", ""
 }
 
 // holder is the role that has the card: the one that runs next, when it is

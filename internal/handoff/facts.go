@@ -13,6 +13,9 @@ import (
 type Turn struct {
 	Card db.Card
 	Role string
+	// Item is the number of the inbox item the role runs for: the first it
+	// has in process, or else the first that waits for it.
+	Item int64
 	// Resume says the role has work in process: it was stopped before it
 	// finished, and runs again on the same work.
 	Resume bool
@@ -36,10 +39,10 @@ func (e *Engine) Next(ctx context.Context, cardID int64) (Turn, bool, error) {
 // next is Next for the records of a card as they were read.
 func next(r db.CardRecords) (Turn, bool) {
 	if busy := inProcess(r, ""); len(busy) > 0 {
-		return Turn{Card: r.Card, Role: busy[0].Role, Resume: true}, true
+		return Turn{Card: r.Card, Role: busy[0].Role, Item: busy[0].ID, Resume: true}, true
 	}
 	if next := waiting(r, ""); len(next) > 0 {
-		return Turn{Card: r.Card, Role: next[0].Role}, true
+		return Turn{Card: r.Card, Role: next[0].Role, Item: next[0].ID}, true
 	}
 	return Turn{}, false
 }

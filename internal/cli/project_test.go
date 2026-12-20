@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,10 +15,21 @@ import (
 	"github.com/mika-rafie/alamino/internal/gittest"
 )
 
+// asProgram makes this test binary the alamino command when it is started
+// with it set. alamino card run gives the helper commands of a role the
+// program it runs as, which in a test is this binary.
+const asProgram = "ALAMINO_CLI_TEST_AS_PROGRAM"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(asProgram) != "" {
+		os.Exit(Run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// The command prints moments in the time of the place it runs in.
 	time.Local = time.UTC
-	os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))
+	os.Exit(gittest.With(func() int {
+		defer removeAgents()
+		return fakegh.With(m.Run)
+	}))
 }
 
 // useHome gives the command a home of its own for one test, and keeps the

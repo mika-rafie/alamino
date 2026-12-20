@@ -29,6 +29,25 @@ type Scenario struct {
 type Action struct {
 	Match string `yaml:"match"`
 
+	// Env, Exists and Missing narrow when the action matches, beyond the
+	// prompt: every variable of Env has the value given, every path of
+	// Exists is there under CWD, and no path of Missing is. A role of a
+	// pack is told who it is by a variable and what it did by what is in
+	// its worktree, so a scenario can answer each call of a card without
+	// reading the words of a prompt.
+	Env     map[string]string `yaml:"env,omitempty"`
+	Exists  []string          `yaml:"exists,omitempty"`
+	Missing []string          `yaml:"missing,omitempty"`
+
+	// RunFirst and Run are commands the action runs in CWD as an agent
+	// would, each the name of a program on PATH and its arguments: RunFirst
+	// before the edits, Run after the git calls. A role runs its helper
+	// commands so. What a command prints and the code it ends with are
+	// appended to the file FAKEAGENT_RUNS names, and a command that fails
+	// does not stop the action: an agent reads the failure and goes on.
+	RunFirst [][]string `yaml:"run_first,omitempty"`
+	Run      [][]string `yaml:"run,omitempty"`
+
 	// Structured is the JSON body returned in the structured-output slot
 	// (claude/grok result.structured_output, opencode.info.structured, or the
 	// agent_message.text payload for codex). Encoded back to JSON when
@@ -60,6 +79,10 @@ type Action struct {
 	// DelayMS pauses before responding, for tests that need an observable
 	// active run.
 	DelayMS int `yaml:"delay_ms,omitempty"`
+
+	// DelayAfterMS pauses once the commands of Run ran, before the agent
+	// ends, for tests that look at what a run did while it still runs.
+	DelayAfterMS int `yaml:"delay_after_ms,omitempty"`
 
 	// Background names an environment variable that gives a file. Before
 	// anything else the action starts a process that outlives the agent and
@@ -114,11 +137,36 @@ func defaultScenario() *Scenario {
 // can serve as the catch-all.
 func (s *Scenario) Match(prompt string) Action {
 	for _, a := range s.Actions {
-		if a.Match == "" || strings.Contains(prompt, a.Match) {
+		if (a.Match == "" || strings.Contains(prompt, a.Match)) && a.holds() {
 			return a
 		}
 	}
 	return Action{Text: "no matching scenario"}
+}
+
+// holds says the conditions of an action besides its prompt are met: its
+// variables, and the paths that are or are not under CWD.
+func (a Action) holds() bool {
+	for name, value := range a.Env {
+		if os.Getenv(name) != value {
+			return false
+		}
+	}
+	there := func(path string) bool {
+		_, err := os.Stat(filepath.FromSlash(path))
+		return err == nil
+	}
+	for _, path := range a.Exists {
+		if !there(path) {
+			return false
+		}
+	}
+	for _, path := range a.Missing {
+		if there(path) {
+			return false
+		}
+	}
+	return true
 }
 
 // applyEdits mutates files under CWD (which is the worktree alamino
@@ -150,6 +198,9 @@ func applyActionInDir(wd string, action Action) error {
 	if action.DelayMS > 0 {
 		time.Sleep(time.Duration(action.DelayMS) * time.Millisecond)
 	}
+	if err := runCommandsInDir(wd, action.RunFirst); err != nil {
+		return err
+	}
 	if err := applyEditsInDir(wd, action.Edits); err != nil {
 		return err
 	}
@@ -159,7 +210,16 @@ func applyActionInDir(wd string, action Action) error {
 	if err := runGitInDir(wd, action.Git); err != nil {
 		return err
 	}
-	return writeEnvFiles(action.EnvFiles)
+	if err := runCommandsInDir(wd, action.Run); err != nil {
+		return err
+	}
+	if err := writeEnvFiles(action.EnvFiles); err != nil {
+		return err
+	}
+	if action.DelayAfterMS > 0 {
+		time.Sleep(time.Duration(action.DelayAfterMS) * time.Millisecond)
+	}
+	return nil
 }
 
 // writeEnvFiles writes each text to the file its environment variable names.

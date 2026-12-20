@@ -253,6 +253,9 @@ func TestACardStartsOnABranchOfTheCloneWithItsTaskWaitingForTheEntryRole(t *test
 	if err != nil || !ok || turn.Role != "maker" || turn.Resume {
 		t.Errorf("Next = %+v, %v, %v, want maker", turn, ok, err)
 	}
+	if items := f.records(card).Items; len(items) != 1 || turn.Item != items[0].ID {
+		t.Errorf("Next names item %d, want the task's item of %+v", turn.Item, items)
+	}
 
 	// A task has one card, and a pack the program does not carry starts
 	// none.
@@ -305,6 +308,30 @@ func TestAWorktreeThatWentMissingComesBackWithWhatWasCommitted(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "unsaved.txt")); err != nil {
 		t.Errorf("a worktree that was there lost a file: %v", err)
+	}
+}
+
+// The program that starts a card and the one that runs the cards both make
+// sure the worktree is there, and may do so at the same moment.
+func TestTwoThatMakeTheWorktreeOfACardAtOnceMakeItOnce(t *testing.T) {
+	f := newFixture(t, packtest.Library(t))
+	card := f.card("Make it once", "pair")
+	worked := f.commit(card, "work.txt", "work\n")
+	dir := f.e.CardDir(card.ID)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 4)
+	for range cap(errs) {
+		go func() { errs <- f.e.EnsureWorktree(f.ctx, card) }()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Errorf("EnsureWorktree: %v", err)
+		}
+	}
+	if got := gitIn(t, dir, "rev-parse", "HEAD"); got != worked {
+		t.Errorf("the worktree is at %s, want %s", got, worked)
 	}
 }
 

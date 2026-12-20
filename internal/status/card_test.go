@@ -595,7 +595,10 @@ func TestTheStepsAndTheWaitsAreNeverWrittenAsNull(t *testing.T) {
 		}
 	}
 	text, _ := json.Marshal(Of(Facts{Card: &started}).Steps[0])
-	if want := `{"id":"role/` + p.Roles[0] + `","kind":"role","label":"` + p.Roles[0] + `","state":"current","stateLabel":"Current","note":"No turn of ` + p.Roles[0] + ` is running.","controls":[]}`; string(text) != want {
+	if want := `{"id":"role/` + p.Roles[0] + `","kind":"role","label":"` + p.Roles[0] + `","state":"current","stateLabel":"Current","note":"No turn of ` + p.Roles[0] + ` is running.","controls":[` +
+		`{"action":"start","label":"Start","enabled":false,"reason":"This task was started with the ` + started.Pack + ` pack."},` +
+		`{"action":"answer","label":"Answer","enabled":false,"reason":"No role of this task waits for an answer."},` +
+		`{"action":"retry","label":"Retry","enabled":false,"reason":"No step of this task failed."}]}`; string(text) != want {
 		t.Errorf("a step is written as\n%s\nwant\n%s", text, want)
 	}
 }

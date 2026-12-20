@@ -11,7 +11,8 @@ metadata:
 `internal/result` writes the title and the text of the pull request a fully run card opens, from what was recorded of the card and nothing else.
 It is pure: no database, no git, no agent call.
 `compose` in `internal/core/pullrequest.go` fills its `Facts` from the records and hands what it returns to `CreatePR` of `internal/scm` (the `card-end` and `github` skills).
-Nothing records a role's agent, tokens or wall time yet, and no summary is drafted, so the text says those are not recorded and lists the changed files.
+A role's agent, tokens and wall time come from the turns the runner of cards recorded (`roleRuns`), and a role with no ended turn says those are not recorded.
+No summary is drafted, so the text lists the changed files.
 
 ## Owners
 

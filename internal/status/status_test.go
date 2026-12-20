@@ -2,15 +2,41 @@ package status
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
+// ready is what starting a task with the default pack needs, all there.
+var ready = StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, DefaultBranchKnown: true, RecipeConfirmed: true}
+
+// The cards of a started two-pack task: one its first role works on, one
+// whose last turn failed, one whose worktree could not be prepared, one a
+// role asks a question on, and one whose failed turn runs again elsewhere.
+var (
+	working   = CardFacts{Pack: "two-pack", Roles: []RoleFacts{{Name: "coder"}, {Name: "cleaner"}}, Next: "coder"}
+	failing   = withRun(working, RunFacts{Failed: &FailedTurn{Role: "coder", Reason: "The agent exited with code 1."}})
+	unready   = withRun(working, RunFacts{Preparation: "1 of the 1 installs of the recipe did not pass."})
+	asking    = CardFacts{Pack: "two-pack", Roles: working.Roles, Next: "coder", Questions: []Question{{ID: 3, Role: "coder", Text: "How many?"}}}
+	rerunning = withRun(working, RunFacts{Running: RunningElsewhere, Failed: failing.Run.Failed})
+)
+
+func withRun(c CardFacts, run RunFacts) CardFacts {
+	c.Run = run
+	return c
+}
+
 // every is the facts of every kind of task there is.
 var every = map[string]Facts{
-	"open":    {Closed: NotClosed},
-	"done":    {Closed: ClosedDone},
-	"dropped": {Closed: ClosedDropped},
+	"open":             {Closed: NotClosed},
+	"ready to start":   {Start: ready},
+	"started":          {Start: ready, Card: &working},
+	"started, failed":  {Card: &failing},
+	"started, unready": {Card: &unready},
+	"started, asking":  {Card: &asking},
+	"done":             {Closed: ClosedDone},
+	"dropped":          {Closed: ClosedDropped},
 }
 
 func TestAnOpenTaskIsInTheBacklogAndCanBeClosedEitherWay(t *testing.T) {
@@ -54,7 +80,7 @@ func TestAClosedTaskHasNoEnabledControlAndSaysWhy(t *testing.T) {
 // A screen draws the controls it is given, so the list must be the same for
 // every task: a control that came and went would move the others.
 func TestEveryStatusListsEveryControlInTheSameOrder(t *testing.T) {
-	want := []Action{MarkDone, Drop}
+	want := []Action{Start, Answer, Retry, MarkDone, Drop}
 	for name, facts := range every {
 		var got []Action
 		for _, c := range Of(facts).Controls {
@@ -81,13 +107,13 @@ func TestAControlIsEnabledOrSaysWhyItIsNot(t *testing.T) {
 
 func TestATaskOnTheBoardIsInALaneTheBoardHas(t *testing.T) {
 	var lanes []Lane
-	for _, lane := range Lanes() {
+	for _, lane := range Lanes(working) {
 		if lane.Label == "" {
 			t.Errorf("the lane %q has no label", lane.ID)
 		}
 		lanes = append(lanes, lane.ID)
 	}
-	if want := []Lane{BacklogLane, DoneLane}; !slices.Equal(lanes, want) {
+	if want := []Lane{BacklogLane, RoleLane("two-pack", "coder"), RoleLane("two-pack", "cleaner"), DoneLane}; !slices.Equal(lanes, want) {
 		t.Errorf("the lanes are %v, want %v", lanes, want)
 	}
 	for name, facts := range every {
@@ -357,5 +383,134 @@ func TestAProjectIsMeasuredOnlyWithItsToolsAndItsConfirmedRecipe(t *testing.T) {
 		`{"use":"","measured":"","controls":[{"action":"measure","label":"Measure","enabled":true,"reason":""},`+
 			`{"action":"stop-measurement","label":"Stop the measurement","enabled":false,"reason":"No measurement of this project is running."}]}` {
 		t.Errorf("a measurement status is written as %s (err %v)", text, err)
+	}
+}
+
+func TestATaskStartsOnceWithWhatAStartNeeds(t *testing.T) {
+	if c, _ := Of(Facts{Start: ready}).Control(Start); !c.Enabled {
+		t.Errorf("a task with everything a start needs cannot start: %s", c.Reason)
+	}
+	for name, tc := range map[string]struct {
+		facts  Facts
+		reason string
+	}{
+		"not surveyed":     {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, DefaultBranchKnown: true, RecipeConfirmed: true}}, "structure of this project was not read"},
+		"no default":       {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, RecipeConfirmed: true}}, "default branch"},
+		"not confirmed":    {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, Surveyed: true, DefaultBranchKnown: true}}, StartWithoutRecipe},
+		"a pack not there": {Facts{Start: StartFacts{Pack: "nine-pack", Surveyed: true, DefaultBranchKnown: true, RecipeConfirmed: true}}, `"nine-pack"`},
+		"unreadable":       {Facts{Start: StartFacts{Pack: "two-pack", PackCarried: true, DefaultBranchKnown: true, Unreadable: "The recipe cannot be read."}}, "The recipe cannot be read."},
+		"started":          {Facts{Start: ready, Card: &working}, "started with the two-pack pack"},
+		"closed":           {Facts{Closed: ClosedDone, Start: ready}, "already done"},
+	} {
+		c, _ := Of(tc.facts).Control(Start)
+		if c.Enabled || !strings.Contains(c.Reason, tc.reason) {
+			t.Errorf("%s: Start is %+v, want it disabled because of %q", name, c, tc.reason)
+		}
+	}
+}
+
+func TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt(t *testing.T) {
+	enabled := func(f Facts, action Action) bool {
+		c, _ := Of(f).Control(action)
+		return c.Enabled
+	}
+	for name, tc := range map[string]struct {
+		facts         Facts
+		answer, retry bool
+	}{
+		"not started":          {Facts{Start: ready}, false, false},
+		"working":              {Facts{Card: &working}, false, false},
+		"asking":               {Facts{Card: &asking}, true, false},
+		"a turn failed":        {Facts{Card: &failing}, false, true},
+		"not prepared":         {Facts{Card: &unready}, false, true},
+		"running again":        {Facts{Card: &rerunning}, false, false},
+		"failed, passed":       {Facts{Card: ptr(withRun(working, RunFacts{Failed: &FailedTurn{Role: "cleaner", Reason: "old"}}))}, false, false},
+		"resumed to the bound": {Facts{Card: ptr(withRun(working, RunFacts{Resumes: &Resumes{Role: "coder", Count: 5, Bound: 5}}))}, false, true},
+		"resumed below it":     {Facts{Card: ptr(withRun(working, RunFacts{Resumes: &Resumes{Role: "coder", Count: 4, Bound: 5}}))}, false, false},
+	} {
+		if got := enabled(tc.facts, Answer); got != tc.answer {
+			t.Errorf("%s: Answer is enabled=%v, want %v", name, got, tc.answer)
+		}
+		if got := enabled(tc.facts, Retry); got != tc.retry {
+			t.Errorf("%s: Retry is enabled=%v, want %v", name, got, tc.retry)
+		}
+	}
+}
+
+// The status, not the program that runs the cards, says that a role resumed
+// on its own as often as the bound allows failed, and why.
+func TestARoleResumedAsOftenAsTheBoundAllowsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		count  int
+		failed bool
+	}{{0, false}, {4, false}, {5, true}, {6, true}} {
+		run := RunFacts{Resumes: &Resumes{Role: "coder", Count: tc.count, Bound: 5}}
+		failure := run.Failure()
+		if (failure != nil) != tc.failed {
+			t.Errorf("%d resumes of 5: the failure is %+v, want failed=%v", tc.count, failure, tc.failed)
+			continue
+		}
+		if failure == nil {
+			continue
+		}
+		want := fmt.Sprintf("The coder role was resumed %d times in a row on its item and did not hand it off, complete it or ask a question.", tc.count)
+		if failure.Role != "coder" || failure.Reason != want {
+			t.Errorf("the failure is %+v, want the coder with %q", failure, want)
+		}
+		st := Of(Facts{Card: ptr(withRun(working, run))})
+		if st.State != Failed || len(st.Waits) != 1 || st.Waits[0].Kind != WaitFailed || st.Waits[0].Text != want {
+			t.Errorf("the status of the card is %+v, want it failed with %q", st, want)
+		}
+	}
+	if (RunFacts{}).Failure() != nil {
+		t.Error("a card nothing is recorded of failed")
+	}
+}
+
+// A task with a card cannot be closed until the cleanup of a card comes. Of
+// the reasons, the first that holds is given: a turn that runs, then the
+// worktree and the turns every card owns.
+func TestAStartedTaskCannotBeClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		card CardFacts
+		want string
+	}{
+		"waiting":   {working, "no owner"},
+		"failed":    {failing, "no owner"},
+		"asking":    {asking, "no owner"},
+		"unready":   {unready, "no owner"},
+		"running":   {withRun(working, RunFacts{Running: RunningHere}), "A turn of this task is running"},
+		"elsewhere": {rerunning, "A turn of this task is running"},
+	} {
+		for _, action := range []Action{MarkDone, Drop} {
+			if c, _ := Of(Facts{Card: &tc.card}).Control(action); c.Enabled || !strings.Contains(c.Reason, tc.want) {
+				t.Errorf("%s: %s is %+v, want it refused with %q", name, action, c, tc.want)
+			}
+		}
+	}
+}
+
+// The step a card is at holds the controls of the task that act on the
+// card, as the task says them, so the window draws them at the step.
+func TestTheStepACardIsAtHoldsItsStartAnswerAndRetry(t *testing.T) {
+	for name, card := range map[string]CardFacts{"working": working, "failed": failing, "unready": unready, "asking": asking} {
+		s := Of(Facts{Card: &card})
+		var want []Control
+		for _, action := range []Action{Start, Answer, Retry} {
+			c, _ := s.Control(action)
+			want = append(want, c)
+		}
+		for _, step := range s.Steps {
+			switch {
+			case step.Kind == ApproveStep:
+				// The approve step holds Approve, whatever the card does.
+			case step.State == StepNotReached || step.State == StepDone:
+				if len(step.Controls) != 0 {
+					t.Errorf("%s: the step %s, %s, holds %+v", name, step.ID, step.State, step.Controls)
+				}
+			case !slices.Equal(step.Controls, want):
+				t.Errorf("%s: the step %s holds %+v, want %+v", name, step.ID, step.Controls, want)
+			}
+		}
 	}
 }

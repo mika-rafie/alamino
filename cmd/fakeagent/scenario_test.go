@@ -73,6 +73,16 @@ func TestApplyActionStagesFiles(t *testing.T) {
 	}
 }
 
+func TestApplyActionWaitsAfterItsCommands(t *testing.T) {
+	start := time.Now()
+	if err := applyActionInDir(t.TempDir(), Action{DelayAfterMS: 20}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < 20*time.Millisecond {
+		t.Error("the action did not wait after its commands")
+	}
+}
+
 func TestApplyActionHonorsDelay(t *testing.T) {
 	start := time.Now()
 	if err := applyActionInDir(t.TempDir(), Action{DelayMS: 20}); err != nil {

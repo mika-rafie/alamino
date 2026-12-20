@@ -324,7 +324,7 @@ func (c *Core) measure(ctx context.Context, row db.Project, r recipe.Recipe, sur
 			return Sample{}, err
 		}
 	}
-	if err := repo.SetExcluded(r.Copy); err != nil {
+	if err := c.exclude(ctx, row, r.Copy); err != nil {
 		return Sample{}, err
 	}
 	if err := setup.Copy(row.Checkout, tree, r.Copy); err != nil {

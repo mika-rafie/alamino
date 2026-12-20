@@ -68,6 +68,11 @@ You can
   Done  alamino task done 1
   Drop  alamino task drop 1
 
+You cannot
+  Start   A project without a confirmed recipe cannot be measured and cannot start a card.
+  Answer  This task was not started, so no role asked anything.
+  Retry   This task was not started, so no step of it failed.
+
 Show the total.
 Leave `+"`api/app/main.py`"+` alone.
 `)

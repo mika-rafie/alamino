@@ -52,6 +52,7 @@ function card(id: number, title: string, status: Omit<Status, "controls">): Task
     createdAt: "2026-12-16T09:00:00Z",
     closedAt: null,
     from: null,
+    card: null,
     status: { ...status, controls: taskControls },
   };
 }
@@ -66,8 +67,8 @@ const asking = card(2, "Show the total in the cart", {
 
 /** A step whose control the Go side disabled, with its reason. */
 const retry: Control = {
-  // An action this window has no call for yet, as the change that runs turns will add.
-  action: "retry" as unknown as Control["action"],
+  // An action this window has no call for yet.
+  action: "retry",
   label: "Retry",
   enabled: false,
   reason: "The window cannot run a turn again yet.",
@@ -311,6 +312,16 @@ describe("The card in the task panel", () => {
     expect(within(warden).getByText("The last turn of warden failed: the agent ended with status 2.")).toBeTruthy();
     // In the panel every reason is written out.
     expect(within(warden).getByText(retry.reason).className).toBe("controls-reason");
+  });
+
+  it("draws a control the step its card is at holds at that step only", async () => {
+    // The Go side gives the task's Retry to the step the card is at too.
+    renderPanel({ ...failing, status: { ...failing.status, controls: [...taskControls, retry] } });
+
+    const atStep = await screen.findByRole("group", { name: "What can be done at the step warden" });
+    expect(within(atStep).getAllByRole("button").map((button) => button.textContent)).toEqual(["Retry"]);
+    const ofTask = screen.getByRole("group", { name: "What can be done with task 3" });
+    expect(within(ofTask).getAllByRole("button").map((button) => button.textContent)).toEqual(["Done", "Drop"]);
   });
 
   it("shows what of it waits on the person, a question as typed", async () => {

@@ -44,6 +44,7 @@ const started: Task = {
   createdAt: "2026-12-16T09:00:00Z",
   closedAt: null,
   from: null,
+  card: null,
   status: {
     state: "waiting",
     label: "Waiting on you",

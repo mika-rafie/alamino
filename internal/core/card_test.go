@@ -40,6 +40,16 @@ func fixturePacks(t *testing.T, c *Core) {
 	c.packs = func() (*pack.Library, error) { return library, nil }
 }
 
+// closeStarted records a started task as closed. Closing a started task is
+// refused until the change that cleans up its card, so the test records the
+// closing as that change will.
+func (p *pipeline) closeStarted(id int64, closing status.Closing) {
+	p.t.Helper()
+	if err := p.c.db.CloseTask(ctx, id, string(closing), p.c.now()); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func newPipeline(t *testing.T) *pipeline {
 	t.Helper()
 	c, home := newCore(t)
@@ -452,9 +462,7 @@ func TestAProjectWhoseCardsGoDownTwoPacksHasTheLanesOfEach(t *testing.T) {
 	}
 
 	// The lanes of a pack go when its last card is closed.
-	if _, err := p.c.DropTask(ctx, relayed.ID); err != nil {
-		t.Fatal(err)
-	}
+	p.closeStarted(relayed.ID, status.ClosedDropped)
 	if got, want := laneIDs(p.board().Projects[0]), []string{"backlog", "pair/maker", "pair/checker", "done"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after the relay card was dropped the lanes are %q, want %q", got, want)
 	}
@@ -523,12 +531,8 @@ func TestAttentionListsWhatWaitsAcrossTheProjects(t *testing.T) {
 	}
 
 	// A closed task has ended its card: it has no line, and waits on nobody.
-	if _, err := p.c.DropTask(ctx, first.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.c.MarkTaskDone(ctx, second.ID); err != nil {
-		t.Fatal(err)
-	}
+	p.closeStarted(first.ID, status.ClosedDropped)
+	p.closeStarted(second.ID, status.ClosedDone)
 	if got, want := listed(), []string{"tools Sharpen the tools: Which tool?"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("after the tasks were closed Attention is %q, want %q", got, want)
 	}
@@ -586,14 +590,19 @@ func TestABoardWithACardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
 	if len(read.Attention) != 1 || read.Attention[0].Wait.Text != question {
 		t.Errorf("the question is written as %+v, want %q", read.Attention, question)
 	}
-	// An open task that was typed has no closing and no plan: the only nulls.
-	if got := strings.Count(string(text), "null"); got != 4 {
-		t.Errorf("the board holds %d nulls, want the closing and the origin of the task, in its lane and among the cards:\n%s", got, text)
+	// An open task that was typed has no closing and no plan, and its card
+	// was not prepared and has no turn: the only nulls.
+	if got := strings.Count(string(text), "null"); got != 10 {
+		t.Errorf("the board holds %d nulls, want the closing, the origin, the preparation, the turn and the next turn of the task, in its lane and among the cards:\n%s", got, text)
 	}
 	steps := read.Projects[0].Cards[0].Status.Steps
 	if len(steps) != 4 || !reflect.DeepEqual(steps[0], map[string]any{
 		"id": "role/maker", "kind": "role", "label": "maker", "state": "waiting", "stateLabel": "Waiting on you",
-		"note": "1 question waits for your answer.", "controls": []any{},
+		"note": "1 question waits for your answer.", "controls": []any{
+			map[string]any{"action": "start", "label": "Start", "enabled": false, "reason": "This task was started with the pair pack."},
+			map[string]any{"action": "answer", "label": "Answer", "enabled": true, "reason": ""},
+			map[string]any{"action": "retry", "label": "Retry", "enabled": false, "reason": "No step of this task failed."},
+		},
 	}) {
 		t.Errorf("the steps are written as %+v", steps)
 	}

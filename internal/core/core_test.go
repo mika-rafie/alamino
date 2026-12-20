@@ -17,7 +17,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(gittest.With(func() int { return fakegh.With(m.Run) }))
+	os.Exit(gittest.With(func() int {
+		defer removePrograms()
+		return fakegh.With(m.Run)
+	}))
 }
 
 // clock is the time every test's core tells.

@@ -33,6 +33,9 @@ type Task struct {
 	// it is enabled, the line of steps of its card, and what of it waits on
 	// the person.
 	Status status.Status `json:"status"`
+	// Card is the card of a started task, and nil for a task that was not
+	// started or is closed.
+	Card *Card `json:"card"`
 }
 
 // NewTask is what a person gives to add a task.
@@ -148,7 +151,7 @@ func (c *Core) AddTask(ctx context.Context, n NewTask) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return taskView(row, project.Name, nil, nil), nil
+	return c.viewTask(ctx, row, project.Name, nil, nil, c.starts())
 }
 
 // Task returns the task with a number.
@@ -169,7 +172,7 @@ func (c *Core) Task(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return taskView(row, project.Name, origins[id], card), nil
+	return c.viewTask(ctx, row, project.Name, origins[id], card, c.starts())
 }
 
 // origins returns where the tasks that were made from an item of a plan
@@ -237,8 +240,13 @@ func (c *Core) Tasks(ctx context.Context, q TaskQuery) ([]Task, error) {
 		return nil, err
 	}
 	tasks := make([]Task, 0, len(rows))
+	starts := c.starts()
 	for _, row := range rows {
-		tasks = append(tasks, taskView(row, names[row.ProjectID], origins[row.ID], cards[row.ID]))
+		task, err := c.viewTask(ctx, row, names[row.ProjectID], origins[row.ID], cards[row.ID], starts)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
 	}
 	return tasks, nil
 }
@@ -256,21 +264,14 @@ func (c *Core) DropTask(ctx context.Context, id int64) (Task, error) {
 // closeTask does one of the actions that close a task, when the status of
 // the task has its control enabled.
 func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (Task, error) {
-	row, err := c.taskRow(ctx, id)
-	if err != nil {
+	if err := c.allowed(ctx, id, action); err != nil {
 		return Task{}, err
 	}
-	if err := c.allowed(ctx, row, action); err != nil {
-		return Task{}, err
-	}
-	err = c.db.CloseTask(ctx, id, string(closings[action]), c.now())
+	err := c.db.CloseTask(ctx, id, string(closings[action]), c.now())
 	if errors.Is(err, db.ErrNotOpen) {
 		// The other program closed it between the two statements. The answer
 		// is the one a person would have got a moment later.
-		if row, err = c.taskRow(ctx, id); err != nil {
-			return Task{}, err
-		}
-		if err := c.allowed(ctx, row, action); err != nil {
+		if err := c.allowed(ctx, id, action); err != nil {
 			return Task{}, err
 		}
 		return Task{}, fmt.Errorf("task %d was changed by another program: try again", id)
@@ -279,24 +280,6 @@ func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (T
 		return Task{}, err
 	}
 	return c.Task(ctx, id)
-}
-
-// allowed returns nil when the status of a task has the control of an action
-// enabled, and the refusal otherwise. The status is the one the task shows,
-// with what its card says.
-func (c *Core) allowed(ctx context.Context, row db.Task, action status.Action) error {
-	card, err := c.cardOf(ctx, row)
-	if err != nil {
-		return err
-	}
-	control, known := statusOf(row, card).Control(action)
-	if !known {
-		return fmt.Errorf("%q is not something that can be done with a task", action)
-	}
-	if !control.Enabled {
-		return &Refusal{Subject: fmt.Sprintf("task %d", row.ID), Control: control}
-	}
-	return nil
 }
 
 // Board returns the board of every project, or of the one named, and what
@@ -362,8 +345,12 @@ func (c *Core) band(ctx context.Context, project db.Project, cards started) (Pro
 		at[lane.ID] = i
 	}
 	// A task goes where its status says. This function never decides a lane.
+	starts := c.starts()
 	for _, row := range append(open, done...) {
-		task := taskView(row, project.Name, origins[row.ID], cards[row.ID])
+		task, err := c.viewTask(ctx, row, project.Name, origins[row.ID], cards[row.ID], starts)
+		if err != nil {
+			return ProjectBoard{}, err
+		}
 		if i, onBoard := at[task.Status.Lane]; onBoard {
 			band.Lanes[i].Tasks = append(band.Lanes[i].Tasks, task)
 		}
@@ -409,16 +396,30 @@ func (c *Core) ProjectAt(ctx context.Context, path string) (Project, error) {
 	return Project{}, fmt.Errorf("%w: the repository at %s is not a registered project", ErrNoProjectHere, root)
 }
 
-// statusOf derives the status of a task from its closing and from what is
-// recorded of its card, which is nil for a task that was not started or
-// that is closed.
-func statusOf(row db.Task, card *status.CardFacts) status.Status {
-	return status.Of(status.Facts{Closed: status.Closing(row.ClosedAs), Card: card})
+// viewTask writes a task as the command prints it and the window draws it,
+// with the status its facts give and the card of a started task.
+func (c *Core) viewTask(ctx context.Context, row db.Task, project string, from *TaskOrigin, card *taskCard, starts *startsOf) (Task, error) {
+	start, err := starts.of(ctx, row, card)
+	if err != nil {
+		return Task{}, err
+	}
+	return taskView(row, project, from, card, start), nil
 }
 
-func taskView(row db.Task, project string, from *TaskOrigin, card *status.CardFacts) Task {
-	return Task{
+// statusOf derives the status of a task from its closing, from what is
+// recorded of its card, which is nil for a task that was not started or
+// that is closed, and from what starting it needs.
+func statusOf(row db.Task, card *status.CardFacts, start status.StartFacts) status.Status {
+	return status.Of(status.Facts{Closed: status.Closing(row.ClosedAs), Card: card, Start: start})
+}
+
+func taskView(row db.Task, project string, from *TaskOrigin, card *taskCard, start status.StartFacts) Task {
+	task := Task{
 		ID: row.ID, Project: project, Title: row.Title, Body: row.Body, CreatedAt: row.CreatedAt,
-		ClosedAt: moment(row.ClosedAt), From: from, Status: statusOf(row, card),
+		ClosedAt: moment(row.ClosedAt), From: from, Status: statusOf(row, card.statusFacts(), start),
 	}
+	if card != nil {
+		task.Card = card.view
+	}
+	return task
 }

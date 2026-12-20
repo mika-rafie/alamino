@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	"github.com/mika-rafie/alamino/internal/atomicfile"
 	"github.com/mika-rafie/alamino/internal/paths"
+	"github.com/mika-rafie/alamino/internal/shim"
 )
 
 // Helper is a helper command the role files name, and the arguments of the
@@ -46,50 +45,16 @@ func WriteShims(home *paths.Paths, program string) (string, error) {
 		return "", fmt.Errorf("make the folder of the helper commands: %w", err)
 	}
 	for _, h := range Helpers {
-		if err := writeFile(filepath.Join(dir, h.Name), shim(h, home.Root(), program)); err != nil {
+		if err := shim.Write(filepath.Join(dir, h.Name), script(h, home.Root(), program)); err != nil {
 			return "", err
 		}
 	}
 	return dir, nil
 }
 
-// shim is the script of one helper command.
-func shim(h Helper, home, program string) string {
-	return "#!/bin/sh\n" +
-		"# Written by alamino: " + h.Name + ", a helper command of a role, answered by the alamino program.\n" +
-		"ALAMINO_HOME=" + shellQuote(shellPath(home)) + "\n" +
-		"export ALAMINO_HOME\n" +
-		"exec " + shellQuote(shellPath(program)) + " " + strings.Join(h.Args, " ") + ` "$@"` + "\n"
-}
-
-// shellPath writes a path as the shell of Git for Windows reads it, with
-// forward slashes, which the programs of Windows read too.
-func shellPath(path string) string {
-	if runtime.GOOS == "windows" {
-		return filepath.ToSlash(path)
-	}
-	return path
-}
-
-// shellQuote writes a text as one word of a POSIX shell, read as written.
-func shellQuote(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
-}
-
-// writeFile writes a script whole, readable and runnable by its owner only:
-// next to its place first, then moved over it, so a role never runs half of
-// one.
-func writeFile(path, text string) error {
-	next := path + ".next"
-	if err := os.WriteFile(next, []byte(text), 0o700); err != nil {
-		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
-	}
-	if err := os.Chmod(next, 0o700); err != nil {
-		os.Remove(next)
-		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
-	}
-	if err := atomicfile.Replace(next, path); err != nil {
-		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
-	}
-	return nil
+// script is the script of one helper command.
+func script(h Helper, home, program string) string {
+	return shim.Header(h.Name+", a helper command of a role, answered by the alamino program.") +
+		shim.Export("ALAMINO_HOME", shim.Path(home)) +
+		"exec " + shim.Quote(shim.Path(program)) + " " + strings.Join(h.Args, " ") + ` "$@"` + "\n"
 }

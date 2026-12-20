@@ -504,8 +504,9 @@ func TestWorkInProcessSurvivesARestartAndIsDoneOnce(t *testing.T) {
 	f.e = New(reopened, f.home, packtest.Library(t), f.e.now)
 
 	turns, err := f.e.Turns(f.ctx)
-	if err != nil || len(turns) != 1 || turns[0].Role != "maker" || !turns[0].Resume || turns[0].Card.ID != card.ID {
-		t.Fatalf("Turns = %+v, %v, want maker to resume", turns, err)
+	if err != nil || len(turns) != 1 || turns[0].Role != "maker" || !turns[0].Resume || turns[0].Card.ID != card.ID ||
+		turns[0].Item != first.Items[0].ID {
+		t.Fatalf("Turns = %+v, %v, want maker to resume item %d", turns, err, first.Items[0].ID)
 	}
 	again := f.receive(f.seat(card, "maker"))
 	if !again.Resumed || again.Items[0].ID != first.Items[0].ID {

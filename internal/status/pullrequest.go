@@ -29,7 +29,8 @@ type CardEndFacts struct {
 	FullyRun  bool
 	HandedOff bool
 	Busy      bool
-	// Running says a turn of a role of the card runs now.
+	// Running says a turn or the preparation of the card is recorded as
+	// going on, or the card waits to run one again.
 	Running bool
 	// RecipeConfirmed says a person confirmed the recipe of the project as
 	// it is: the app runs its commands on the final commit before it opens
@@ -128,12 +129,12 @@ func openControl(f CardEndFacts) Control {
 		reason = fmt.Sprintf("This card has its pull request already: #%d.", f.Number)
 	case f.TaskClosed:
 		reason = "This task is closed."
-	case f.Running:
-		reason = "A role of this card is running."
 	case !f.FullyRun && !f.HandedOff:
 		reason = "The card has not gone down its whole pack: its last role has not handed off yet."
 	case !f.FullyRun && f.Busy:
 		reason = "The card has not gone down its whole pack: a role has work waiting or in process."
+	case f.Running:
+		reason = "A role of this card is running."
 	case !f.FullyRun:
 		reason = "The branch of the card has a commit after its last role handed off, which no role audited."
 	case f.Copied != "":

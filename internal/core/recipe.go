@@ -60,8 +60,8 @@ type ProjectRecipe struct {
 var RecipeNotice = []string{
 	"Confirming lets alamino run the commands of this recipe with a shell, as you, in working trees of the project that it makes under its own folder.",
 	"The files it copies there from your checkout can hold secrets, and whatever works in such a tree can read them.",
-	"Today that is the commands of the recipe, when you ask for a check or a measurement, and the tests the quality tools run while they measure.",
-	"When the role pipeline lands it is also its agents, which run with their permission checks bypassed: the same exposure as an agent working in your own checkout.",
+	"That is the commands of the recipe, when you ask for a check or a measurement or start a task, and the tests the quality tools run while they measure.",
+	"It is also the agents of the roles of a started task, which run with their permission checks bypassed: the same exposure as an agent working in your own checkout.",
 	"A change to the recipe asks for the confirmation again.",
 }
 
@@ -349,7 +349,7 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	}
 	read, ok, err := recipe.Stored(setup.Recipe)
 	if err != nil {
-		return nil, fmt.Errorf("project %s: %w", row.Name, err)
+		return nil, fmt.Errorf("project %s: %w", row.Name, &unreadableError{err})
 	}
 	if !ok {
 		return nil, nil
@@ -360,6 +360,14 @@ func (c *Core) storedRecipe(ctx context.Context, row db.Project) (*ProjectRecipe
 	view.Check = c.checkOf(row.ID, setup.Check, setup.CheckedAt)
 	return &view, nil
 }
+
+// unreadableError is a text a project stored that this program cannot
+// read, such as a recipe that is not one, as against a failure to read the
+// database.
+type unreadableError struct{ err error }
+
+func (e *unreadableError) Error() string { return e.err.Error() }
+func (e *unreadableError) Unwrap() error { return e.err }
 
 // proposedRecipe makes the recipe the program proposes for a project, from
 // the stored survey and the files of the commit that was surveyed.

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"runtime"
 
 	"github.com/mika-rafie/alamino/frontend"
 	"github.com/mika-rafie/alamino/internal/buildinfo"
@@ -77,6 +79,7 @@ func openWindow(home *paths.Paths, log *slog.Logger) error {
 				log.Error("the data of alamino could not be opened", "error", err.Error())
 				return nil, fmt.Errorf("alamino could not open its data: %w", err)
 			}
+			startCards(data, log)
 			return data, nil
 		},
 	})
@@ -85,4 +88,45 @@ func openWindow(home *paths.Paths, log *slog.Logger) error {
 	}
 	log.Info("the app started", "version", buildinfo.String())
 	return app.Run()
+}
+
+// startCards runs the roles of the started tasks while the app is open. It
+// is called once this program is known to be the only app running, and the
+// core stops the run when it closes. A command-line program that runs them
+// already goes on, and the app takes over once it ends.
+func startCards(c *core.Core, log *slog.Logger) {
+	program, err := cliProgram()
+	if err != nil {
+		log.Error("the roles of the started tasks do not run", "error", err.Error())
+		return
+	}
+	c.StartCards(core.CardOptions{
+		Program: program,
+		Problem: func(card int64, err error) {
+			log.Error("a card could not go on", "card", card, "error", err.Error())
+		},
+	}, func(err error) {
+		log.Error("the roles of the started tasks stopped running", "error", err.Error())
+	})
+}
+
+// cliProgram is the alamino command-line program, which every release puts
+// beside the app. The helper commands of a role call it.
+func cliProgram() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	name := "alamino"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	program := filepath.Join(filepath.Dir(self), name)
+	if _, err := os.Stat(program); err != nil {
+		return "", fmt.Errorf("the alamino program is not beside the app: %w", err)
+	}
+	return program, nil
 }
