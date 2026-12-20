@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,6 +235,9 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 	}
 	if opened {
 		e.facts.CardHead = work.Head
+		if e.facts.Merging, e.facts.Changed, err = c.worktreeHeld(ctx, project.ID, card); err != nil {
+			return cardEnd{}, err
+		}
 	}
 	stored, unreadable, err := c.cardRecipe(ctx, project)
 	if err != nil {
@@ -251,6 +255,25 @@ func (c *Core) cardEnd(ctx context.Context, taskID int64) (cardEnd, error) {
 		}
 	}
 	return e, nil
+}
+
+// worktreeHeld reads what the worktree of a card holds that no role
+// committed: a merge in progress, and the first tracked file with a change
+// (status.CardEndFacts.Merging and Changed). A worktree that is gone holds
+// nothing.
+func (c *Core) worktreeHeld(ctx context.Context, projectID int64, card db.Card) (merging bool, changed string, err error) {
+	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return false, "", nil
+	}
+	w, err := c.cloneOf(projectID).WorkState(ctx, dir)
+	if err != nil {
+		return false, "", err
+	}
+	if len(w.Changed) > 0 {
+		changed = w.Changed[0]
+	}
+	return w.MergeHead != "", changed, nil
 }
 
 // updating says a program opens the pull request of a card, brings it up to
@@ -294,6 +317,9 @@ func (c *Core) pullRequestSummary(ctx context.Context, read cardRead) (status.Pu
 		}
 		task, err := c.taskRow(ctx, card.TaskID)
 		if err != nil {
+			return status.PullRequestFacts{}, err
+		}
+		if f.Merging, f.Changed, err = c.worktreeHeld(ctx, task.ProjectID, card); err != nil {
 			return status.PullRequestFacts{}, err
 		}
 		project, err := c.db.Project(ctx, task.ProjectID)

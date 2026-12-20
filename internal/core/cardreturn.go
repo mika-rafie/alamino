@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
+	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/status"
 	"github.com/mika-rafie/alamino/internal/survey"
@@ -82,8 +84,10 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Pull
 // to the role of the pack that writes the change, and the card goes down
 // the pack again from that role.
 //
-// It is refused when the status disables Update from base, and while the
-// card's worktree holds something no role committed.
+// It is refused when the status disables Update from base, so while the
+// card's worktree holds a merge in progress or a change no role committed,
+// and when the default branch has a file the worktree holds untracked,
+// which a merge would write over.
 func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, opts MeasureOptions) (Update, error) {
 	var done Update
 	if err := c.underLock(ctx, taskID, status.UpdateFromBase, func(e cardEnd) (err error) {
@@ -112,12 +116,11 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		return done, err
 	}
 	dir := c.home.CardDir(strconv.FormatInt(card.ID, 10))
-	settled, err := repo.Settled(ctx, dir)
-	if err != nil {
+	if file, err := overwritten(ctx, repo, dir, head, merged); err != nil || file != "" {
+		if err == nil {
+			err = fmt.Errorf("the default branch at %s has %s, which the worktree of task %d holds as a file no role committed, so it is not merged: send the card back, and a role commits or removes it", short(merged), file, taskID)
+		}
 		return Update{}, err
-	}
-	if !settled {
-		return Update{}, fmt.Errorf("the worktree of task %d holds a merge in progress or changes no role committed, so the default branch is not merged into it", taskID)
 	}
 	tree, err := repo.MergeTree(ctx, head, merged)
 	if err != nil {
@@ -153,6 +156,30 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil
+}
+
+// overwritten returns the first file of the worktree of a card that git
+// neither tracks nor ignores and that a merge of merged into head would
+// write: one merged has and head has not, or one in a folder where merged
+// has a file, or a folder where it has one. git refuses such a merge.
+// Every other such file stays as it is through a merge.
+func overwritten(ctx context.Context, repo clone.Clone, dir, head, merged string) (string, error) {
+	w, err := repo.WorkState(ctx, dir)
+	if err != nil || len(w.Untracked) == 0 {
+		return "", err
+	}
+	written, err := repo.Between(ctx, head, merged)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range w.Untracked {
+		for _, path := range written {
+			if file == path || strings.HasPrefix(file, path+"/") || strings.HasPrefix(path, file+"/") {
+				return file, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // conflicted leaves a merge of the default branch at merged in progress in

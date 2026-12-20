@@ -60,8 +60,8 @@ func TestACleanMergeIsMadeInTheCloneBeforeTheWorktreeMoves(t *testing.T) {
 	if got := gittest.Run(t, dir, "rev-parse", "HEAD"); got != card {
 		t.Errorf("the working tree moved to %s before it was told", got)
 	}
-	if ok, err := c.Settled(ctx, dir); err != nil || !ok {
-		t.Errorf("Settled = %v, %v", ok, err)
+	if w, err := c.WorkState(ctx, dir); err != nil || w.MergeHead != "" || len(w.Changed)+len(w.Untracked) != 0 {
+		t.Errorf("WorkState = %+v, %v, want nothing", w, err)
 	}
 	if err := c.FastForward(ctx, dir, made); err != nil {
 		t.Fatalf("FastForward: %v", err)
@@ -95,23 +95,31 @@ func TestAConflictIsLeftInTheWorktreeAndCanBeAborted(t *testing.T) {
 	if ok, err := c.Merging(ctx, dir); err != nil || !ok {
 		t.Errorf("Merging = %v, %v, want a merge in progress", ok, err)
 	}
-	if ok, err := c.Settled(ctx, dir); err != nil || ok {
-		t.Errorf("Settled = %v, %v, want not", ok, err)
+	if w, err := c.WorkState(ctx, dir); err != nil || w.MergeHead != main || !slices.Equal(w.Changed, []string{"README.md"}) {
+		t.Errorf("WorkState = %+v, %v, want the merge of %s with README.md changed", w, err, main)
 	}
 	if err := c.AbortMerge(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := c.Settled(ctx, dir); err != nil || !ok {
-		t.Errorf("after the abort Settled = %v, %v", ok, err)
+	if w, err := c.WorkState(ctx, dir); err != nil || w.MergeHead != "" || len(w.Changed)+len(w.Untracked) != 0 {
+		t.Errorf("after the abort WorkState = %+v, %v", w, err)
 	}
 	if got := gittest.Run(t, dir, "rev-parse", "HEAD"); got != card {
 		t.Errorf("after the abort the working tree is at %s", got)
 	}
-	// A file nobody committed is not settled either.
-	if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	// A file nobody committed is untracked, and a change nobody committed
+	// is changed, whether it is staged or not.
+	for file, text := range map[string]string{"stray dir/stray.txt": "x", "README.md": "changed\n", "api/main.py": "staged\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if ok, err := c.Settled(ctx, dir); err != nil || ok {
-		t.Errorf("with a stray file Settled = %v, %v", ok, err)
+	gittest.Run(t, dir, "add", "api/main.py")
+	w, err := c.WorkState(ctx, dir)
+	if err != nil || w.MergeHead != "" || !slices.Equal(w.Changed, []string{"README.md", "api/main.py"}) || !slices.Equal(w.Untracked, []string{"stray dir/stray.txt"}) {
+		t.Errorf("with changes WorkState = %+v, %v", w, err)
 	}
 }

@@ -66,6 +66,14 @@ type CardEndFacts struct {
 	// up to date, or the card updated from its base, by an alamino program.
 	// One does it at a time.
 	Updating bool
+	// Merging says a merge is in progress in the worktree of the card, and
+	// Changed names a tracked file of the worktree with a change no role
+	// committed, or is empty. Both are read while the pull request is open.
+	// Files git neither tracks nor ignores, which a role can leave behind,
+	// are not counted: a merge leaves them as they are, and one that would
+	// write over one is refused once it is worked out.
+	Merging bool
+	Changed string
 
 	// Number is the number of the pull request the app opened for the card,
 	// and 0 when it opened none.
@@ -262,6 +270,10 @@ func updateControl(f CardEndFacts) Control {
 	reason := returnHeld(f)
 	switch {
 	case reason != "":
+	case f.Merging:
+		reason = "A merge is in progress in the worktree of the card: it goes back to its pack to be resolved and committed first."
+	case f.Changed != "":
+		reason = fmt.Sprintf("The worktree of the card holds a change to %s that no role committed: send the card back, and a role commits or undoes it.", f.Changed)
 	case !f.FullyRun:
 		reason = "The card has not gone down its whole pack, and a clean merge would push a head no role audited."
 	case f.RecipeUnreadable != "":

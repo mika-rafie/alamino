@@ -1,8 +1,12 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mika-rafie/alamino/internal/gittest"
 	"github.com/mika-rafie/alamino/internal/status"
 )
 
@@ -55,5 +59,80 @@ func TestACardSentBackIsNotApprovedUntilItWentDownItsPackAgain(t *testing.T) {
 	refusedFor(t, err, status.Approve, "has not gone down its whole pack since it was given back")
 	if _, ok := en.fake.Last("pr", "merge"); ok {
 		t.Error("a refused approval reached gh pr merge")
+	}
+}
+
+// A file a role left in the worktree that git neither tracks nor ignores
+// does not hold an update back, unless the default branch has a file there
+// that the merge would write over. A change to a tracked file that no role
+// committed holds it back, and the status says so before anything is
+// fetched.
+func TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason(t *testing.T) {
+	asPerson(t)
+	en, task, card := relayOpen(t)
+	worktree := en.c.home.CardDir(itoa(card.ID))
+	write := func(file, text string) {
+		t.Helper()
+		full := filepath.Join(worktree, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updateIs := func(enabled bool, reason string) {
+		t.Helper()
+		update, _ := en.pullRequest(task.ID).Status.Control(status.UpdateFromBase)
+		if update.Enabled != enabled || !strings.Contains(update.Reason, reason) {
+			t.Errorf("Update from base is %+v, want enabled %v for %q", update, enabled, reason)
+		}
+		read, err := en.c.Task(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range read.Status.Steps {
+			for _, control := range step.Controls {
+				if control.Action == status.UpdateFromBase && (control.Enabled != update.Enabled || control.Reason != update.Reason) {
+					t.Errorf("the line has %+v, and the pull request %+v", control, update)
+				}
+			}
+		}
+	}
+
+	// A report a role's test run left.
+	write("coverage.xml", "<coverage/>\n")
+	updateIs(true, "")
+
+	// The default branch adds a file where the worktree holds one no role
+	// committed: the merge would write over it, so nothing is merged.
+	write("docs/later.md", "# Kept by a role\n")
+	en.origin.Write("docs/later.md", "# Later\n")
+	merged := en.origin.Commit("a change on main")
+	shown := en.pullRequest(task.ID).Shown
+	_, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	if err == nil || !strings.Contains(err.Error(), "docs/later.md") || !strings.Contains(err.Error(), "send the card back") {
+		t.Fatalf("UpdateFromBase over an untracked file = %v", err)
+	}
+	if work, err := en.c.cardEnd(ctx, task.ID); err != nil || work.work.Head != shown || work.work.Base() != card.BaseCommit {
+		t.Fatalf("the refused update moved the card: %v", err)
+	}
+	if err := os.Remove(filepath.Join(worktree, "docs", "later.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A change to a tracked file that no role committed.
+	write("api/app/main.py", "# changed and not committed\n")
+	updateIs(false, "holds a change to api/app/main.py that no role committed")
+	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	refusedFor(t, err, status.UpdateFromBase, "api/app/main.py")
+	gittest.Run(t, worktree, "checkout", "--", "api/app/main.py")
+
+	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	if err != nil || done.Merged != merged || done.Made == "" || done.PullRequest.Shown != done.Made {
+		t.Fatalf("UpdateFromBase with a stray report = %+v, %v", done, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(worktree, "coverage.xml")); err != nil || string(got) != "<coverage/>\n" {
+		t.Errorf("the update did not leave the stray report as it was: %q, %v", got, err)
 	}
 }
