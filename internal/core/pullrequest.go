@@ -1275,7 +1275,7 @@ func measurementOf(s *Sample) *result.Measurement {
 		Commit: s.Commit, Tools: s.Tools, Scores: s.Scores, Survivors: s.Detail.Survivors, Commands: s.Detail.Commands,
 	}
 	for _, run := range s.Detail.Tools {
-		m.Runs = append(m.Runs, result.ToolRun{Tool: run.Tool, Outcome: run.Outcome})
+		m.Runs = append(m.Runs, result.ToolRun{Tool: run.Tool, Outcome: run.Outcome, Note: run.Note})
 	}
 	return m
 }

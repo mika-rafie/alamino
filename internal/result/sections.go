@@ -235,18 +235,54 @@ func failed(after *Measurement) body {
 			items = append(items, "  - "+command(c)+"\n")
 		}
 	}
+	ran := len(after.Commands)
+	// A tool that did not run did not fail: it is not measured, and says
+	// why, the tools of one reason together in the order they ran.
+	var reasons []string
+	notRun := map[string][]string{}
 	for _, r := range after.Runs {
-		if r.Outcome != setup.Passed {
+		switch {
+		case r.Outcome == setup.Skipped:
+			if _, ok := notRun[r.Note]; !ok {
+				reasons = append(reasons, r.Note)
+			}
+			notRun[r.Note] = append(notRun[r.Note], r.Tool)
+			continue
+		case r.Outcome != setup.Passed:
 			items = append(items, "  - the quality tool "+code(r.Tool)+": "+word(string(r.Outcome), outcomes)+"\n")
 		}
+		ran++
 	}
-	if len(items) == 0 {
-		if len(after.Commands)+len(after.Runs) == 0 {
-			return body{"- Checks that did not pass: none ran on the final commit.\n"}
+	var b body
+	switch {
+	case len(items) > 0:
+		b = body{"- Checks that did not pass: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
+	case ran == 0:
+		b = body{"- Checks that did not pass: none ran on the final commit.\n"}
+	default:
+		b = body{"- Checks that did not pass: none.\n"}
+	}
+	for _, reason := range reasons {
+		tools := notRun[reason]
+		noun := "the quality tool "
+		if len(tools) > 1 {
+			noun = "the quality tools "
 		}
-		return body{"- Checks that did not pass: none.\n"}
+		why := "not known why"
+		if strings.TrimSpace(reason) != "" {
+			why = "because " + word(reason, notes)
+		}
+		b = append(b, "- Not measured: "+noun+and(tools)+", "+why+".\n")
 	}
-	return body{"- Checks that did not pass: " + strconv.Itoa(len(items)) + ".\n", list(rankFailed, items, more("check", "  "))}
+	return b
+}
+
+// and puts each value in a code span, the last joined by "and".
+func and(values []string) string {
+	if len(values) < 2 {
+		return codes(values)
+	}
+	return codes(values[:len(values)-1]) + " and " + code(values[len(values)-1])
 }
 
 // command is a command of the recipe on one line: its step, the command,
@@ -385,6 +421,7 @@ func short(commit string) string {
 var (
 	outcomes = []string{string(setup.Passed), string(setup.Failed), string(setup.TimedOut), string(setup.Stopped), string(setup.Skipped)}
 	steps    = []string{string(lang.StepInstall), string(lang.StepTest), string(lang.StepLint)}
+	notes    = []string{ToolsNotSetUp}
 )
 
 // word is a value of a record written as it is when it is one of known,
