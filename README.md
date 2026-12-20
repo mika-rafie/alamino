@@ -430,6 +430,7 @@ shop  acme/shop
 | `alamino status` | Prints the board. `--project` keeps one project. The Done lane lists the last twenty tasks and counts the older ones. |
 
 A closed task stays closed.
+A task whose pull request is open is not closed: approve the pull request, or close it on GitHub and run `alamino pr show`, first.
 `add`, `list`, `show` and `status` print JSON with `--json`, which is the form for a program or an agent to read.
 
 The status of a task is never stored.

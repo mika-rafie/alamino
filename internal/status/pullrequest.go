@@ -163,6 +163,8 @@ func approveControl(f CardEndFacts) Control {
 		reason = "This pull request is merged."
 	case f.Closed:
 		reason = "This pull request was closed on GitHub without a merge."
+	case f.TaskClosed:
+		reason = "This task is closed."
 	case f.Running || f.Busy:
 		reason = "A role of this card has it again, so what the pull request holds is not settled."
 	case f.CommandsFailed > 0:

@@ -80,6 +80,7 @@ On `main` a card is made only through the handoff engine (`Engine.Start`): no co
   Regression: `TestACardThatCannotBeReadStandsFailedAndTheRestStillReads`.
 - A started task that is open is queued, working, waiting on you, failed, fully run, in review, not merged or merged, and lives in the lane of the role that has its card, or in done once no role has it.
   A closed task stands where its closing says and has no line, except that a task done by a merge says merged.
+  Done and Drop are disabled while the card's pull request is open (`CardFacts.closingHeld`), and `closeTask` reads the card to refuse them too.
 - The line has one step per role of the pack, then the pull request, then the approval.
   The steps behind the card are done, the step it is at is current, waiting on you or failed, and the steps ahead are not reached.
   A role's step is done once its handoff passed the audit gate and was delivered to a later role (`handoff.Facts.HandedOn`), and a handback does not reopen it: the step the card is at then says which role has it again.

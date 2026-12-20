@@ -73,6 +73,7 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 		{"no pull request", func(f *CardEndFacts) { f.Number = 0 }, "has no pull request"},
 		{"merged", func(f *CardEndFacts) { f.Merged = true }, "is merged"},
 		{"closed", func(f *CardEndFacts) { f.Closed = true }, "closed on GitHub without a merge"},
+		{"task closed", func(f *CardEndFacts) { f.TaskClosed = true }, "This task is closed."},
 		{"running again", func(f *CardEndFacts) { f.Running = true }, "has it again"},
 		{"own run failed", func(f *CardEndFacts) { f.CommandsFailed = 2 }, "did not pass: 2 test or lint commands failed"},
 		{"GitHub not asked", func(f *CardEndFacts) { f.Asked = false }, "show it first"},
@@ -95,6 +96,31 @@ func TestApproveMergesOnlyTheCommitShownWithNothingHoldingItBack(t *testing.T) {
 		}
 		if got.Enabled || !strings.Contains(got.Reason, c.reason) {
 			t.Errorf("%s: Approve is %+v, want it disabled because %q", c.name, got, c.reason)
+		}
+	}
+}
+
+func TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed(t *testing.T) {
+	for _, p := range packs(t) {
+		for _, c := range []struct {
+			state  PullRequestState
+			reason string // empty for enabled
+		}{
+			{NoPullRequest, ""},
+			{PullRequestOpen, "Pull request #7 of this card is open: approve it, or close it on GitHub and show it, before the task is closed."},
+			{PullRequestClosed, ""},
+		} {
+			fully := with(card(p, len(p.Roles), ""), func(f *CardFacts) {
+				f.FullyRun = true
+				f.PullRequest = PullRequestFacts{State: c.state, Number: 7}
+			})
+			s := Of(Facts{Card: &fully})
+			for _, action := range []Action{MarkDone, Drop} {
+				got, _ := s.Control(action)
+				if got.Enabled != (c.reason == "") || got.Reason != c.reason {
+					t.Errorf("%s, pull request %q: %s is %+v, want the reason %q", p.Name, c.state, action, got, c.reason)
+				}
+			}
 		}
 	}
 }

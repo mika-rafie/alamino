@@ -35,9 +35,12 @@ The person approves it, the app merges the commit it showed and tested, and the 
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.
   What GitHub says (state, head, checks, runs) is read each time and never stored as truth, except that a merge or a closing it reports is recorded.
-- Approve is disabled while there is no open pull request, while a role of the card runs again, when the app's own test or lint commands on the commit shown did not pass, before GitHub was asked, while the head is not the commit shown, on a conflict, while GitHub has not settled mergeability, while the branch is behind and GitHub requires it up to date, and while a check failed, was cancelled or has not finished.
+- Approve is disabled while there is no open pull request, once the task is closed, while a role of the card runs again, when the app's own test or lint commands on the commit shown did not pass, before GitHub was asked, while the head is not the commit shown, on a conflict, while GitHub has not settled mergeability, while the branch is behind and GitHub requires it up to date, and while a check failed, was cancelled or has not finished.
   No check at all does not hold it back.
-  Regression: `TestApproveIsRefusedWhileSomethingHoldsItBack`, `TestApproveIsAllowedOnceEveryCheckPassed`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`.
+  Regression: `TestApproveIsRefusedWhileSomethingHoldsItBack`, `TestApproveIsAllowedOnceEveryCheckPassed`, `TestTheCoreDoesExactlyWhatThePullRequestStatusEnables`, `TestThePullRequestOfAClosedTaskIsNotMerged`.
+- A task whose pull request is open is not closed: Done and Drop are disabled with the reason (`CardFacts.closingHeld` in `internal/status/card.go`), until the pull request is merged or closed on GitHub, since nothing yet cleans up after a dropped card.
+  `closeTask` reads the card, so the core refuses what the status disables.
+  Regression: `TestATaskWhosePullRequestIsOpenIsNotClosed`, `TestATaskWhoseCardHasAnOpenPullRequestIsNotClosed`.
 - Approve merges the exact commit shown, under the subject shown: the caller passes the `Shown` head and `Subject` of the pull request it showed, the core asks GitHub again and refuses anything else, and `Merge` gets `--match-head-commit`.
   The subject is GitHub's current title with ` (#N)`.
   A merge GitHub queued is `scm.ErrNotMerged`, and nothing is recorded or cleaned up then.

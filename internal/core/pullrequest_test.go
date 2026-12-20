@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
@@ -571,6 +572,51 @@ func TestAClosedPullRequestIsKnownAfterARestartAndOpenAgainWhenReopened(t *testi
 	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "OPEN" })
 	if got := en.show(task.ID); got.Status.State != status.PullRequestOpen || got.ClosedAt != nil {
 		t.Errorf("open again, the pull request is %+v", got)
+	}
+}
+
+func TestATaskWhosePullRequestIsOpenIsNotClosed(t *testing.T) {
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	const reason = "Pull request #1 of this card is open"
+	got, err := en.c.Task(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []status.Action{status.MarkDone, status.Drop} {
+		if control, _ := got.Status.Control(action); control.Enabled || !strings.Contains(control.Reason, reason) {
+			t.Errorf("%s is %+v, want it disabled because %q", action, control, reason)
+		}
+	}
+	_, err = en.c.DropTask(ctx, task.ID)
+	refusedFor(t, err, status.Drop, reason)
+	_, err = en.c.MarkTaskDone(ctx, task.ID)
+	refusedFor(t, err, status.MarkDone, reason)
+	if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != "" {
+		t.Fatalf("a task whose pull request is open was closed as %q", row.ClosedAs)
+	}
+
+	// Closed on GitHub, the pull request holds the task back no more.
+	en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+	en.show(task.ID)
+	if _, err := en.c.DropTask(ctx, task.ID); err != nil {
+		t.Errorf("Drop once the pull request was closed on GitHub: %v", err)
+	}
+}
+
+func TestThePullRequestOfAClosedTaskIsNotMerged(t *testing.T) {
+	en, task, _ := approvable(t, checkable(printsEnv()))
+	shown := en.show(task.ID)
+	// The other program, or one from before the rule, closed the task.
+	if err := en.c.db.CloseTask(ctx, task.ID, string(status.ClosedDropped), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := en.c.ApprovePullRequest(ctx, task.ID, Approval{Head: shown.Shown, Subject: shown.Subject})
+	refusedFor(t, err, status.Approve, "This task is closed.")
+	if _, ok := en.fake.Last("pr", "merge"); ok {
+		t.Error("the pull request of a dropped task reached gh pr merge")
+	}
+	if control, _ := en.show(task.ID).Status.Control(status.Approve); control.Enabled {
+		t.Errorf("the pull request of a dropped task shows Approve enabled")
 	}
 }
 

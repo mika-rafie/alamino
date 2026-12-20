@@ -291,6 +291,9 @@ type CardFacts struct {
 //
 // A closed task has no line: its card has ended, and its closing says where
 // it stands. Only a merged pull request says more.
+//
+// The card of an open task can hold back its closing (closingHeld), and
+// then Done and Drop are disabled with why.
 func Of(f Facts) Status {
 	s := ofTask(f)
 	s.Steps, s.Waits = []Step{}, []Wait{}
@@ -305,7 +308,21 @@ func Of(f Facts) Status {
 	}
 	at := place(*f.Card)
 	s.State, s.Label, s.Lane, s.Steps, s.Waits = at.state, at.label, at.lane, at.steps, at.waits
+	if why := f.Card.closingHeld(); why != "" {
+		s.Controls = controls(why)
+	}
 	return s
+}
+
+// closingHeld says why the task of an open card cannot be closed, and is
+// empty when it can. A task whose pull request is open is not closed: the
+// pull request would stay open on GitHub with nothing in the app to merge
+// it or clean up after it.
+func (c CardFacts) closingHeld() string {
+	if c.PullRequest.State == PullRequestOpen {
+		return fmt.Sprintf("%s of this card is open: approve it, or close it on GitHub and show it, before the task is closed.", c.PullRequest.name())
+	}
+	return ""
 }
 
 // placed is where an open card stands.
