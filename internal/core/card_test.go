@@ -503,9 +503,23 @@ func TestAttentionListsWhatWaitsAcrossTheProjects(t *testing.T) {
 	if got := listed(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Attention is %q, want %q", got, want)
 	}
-	one, err := p.c.Board(ctx, "tools")
-	if err != nil || len(one.Attention) != 1 || one.Attention[0].Project != "tools" {
-		t.Errorf("the board of one project lists %+v (err %v), want what waits in it", one.Attention, err)
+	// The board of one project still lists what waits in every project.
+	for _, name := range []string{"tools", "shop"} {
+		one, err := p.c.Board(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, entry := range one.Attention {
+			got = append(got, entry.Project+" "+entry.Title+": "+entry.Wait.Text)
+		}
+		bands := []string{}
+		for _, band := range one.Projects {
+			bands = append(bands, band.Name)
+		}
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(bands, []string{name}) {
+			t.Errorf("the board of %s has the bands %q and lists %q, want only its band and %q", name, bands, got, want)
+		}
 	}
 
 	// A closed task has ended its card: it has no line, and waits on nobody.

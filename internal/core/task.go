@@ -295,7 +295,8 @@ func allowed(row db.Task, action status.Action) error {
 	return nil
 }
 
-// Board returns the board of every project, or of the one named.
+// Board returns the board of every project, or of the one named, and what
+// waits on the person in every project whichever it shows.
 func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 	var (
 		rows []db.Project
@@ -323,7 +324,9 @@ func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 		}
 		board.Projects = append(board.Projects, band)
 	}
-	board.Attention = attention(board.Projects)
+	if board.Attention, err = c.attention(ctx, cards); err != nil {
+		return Board{}, err
+	}
 	return board, nil
 }
 

@@ -130,16 +130,32 @@ func (s started) of(tasks []db.Task) []status.CardFacts {
 	return cards
 }
 
-// attention lists what waits on the person in the bands of a board: for
-// each started task, what its status says waits.
-func attention(bands []ProjectBoard) []Attention {
+// attention lists what waits on the person in every project, whichever
+// projects a board shows: for each started task, project after project in
+// the order of the board, what its status says waits.
+func (c *Core) attention(ctx context.Context, cards started) ([]Attention, error) {
 	list := []Attention{}
-	for _, band := range bands {
-		for _, task := range band.Cards {
-			for _, wait := range task.Status.Waits {
-				list = append(list, Attention{Project: band.Name, Task: task.ID, Title: task.Title, Wait: wait})
+	if len(cards) == 0 {
+		return list, nil
+	}
+	projects, err := c.db.Projects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open, err := c.db.OpenTasks(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, project := range projects {
+		for _, row := range open {
+			card := cards[row.ID]
+			if row.ProjectID != project.ID || card == nil {
+				continue
+			}
+			for _, wait := range statusOf(row, card).Waits {
+				list = append(list, Attention{Project: project.Name, Task: row.ID, Title: row.Title, Wait: wait})
 			}
 		}
 	}
-	return list
+	return list, nil
 }
