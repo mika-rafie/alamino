@@ -381,7 +381,7 @@ func (c *Core) startFacts(ctx context.Context, project db.Project, packName stri
 
 // Attention is one thing that waits on the person, with the task it is
 // about: a question a role asked, a card that cannot go on by itself, or a
-// pull request that can be approved.
+// pull request that can be approved or updated.
 type Attention struct {
 	// Project is the name of the project of the task.
 	Project string `json:"project"`
