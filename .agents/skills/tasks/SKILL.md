@@ -16,7 +16,10 @@ It is open until a person closes it, as done or as dropped.
 - `internal/status`: `Of`, the one function that derives where a task stands from its `Facts`: its state, its lane of the board, and every control, enabled or disabled with a reason.
   `Lanes` is the lanes of the board, in order.
 - `internal/core/task.go`: `AddTask`, `Task`, `Tasks`, `MarkTaskDone`, `DropTask`, `Board`, and `ProjectAt`, which finds the project of a folder.
-  `allowed` is the guard every action goes through.
+  `viewTask` gives every task its status from `factsOf`.
+- `internal/core/card.go`: `StartTask`, `AnswerTask` and `RetryTask`, the facts of a task (`factsOf`, `startFacts`, `taskFacts`) and its `Card`.
+  `allowed` and `allowedBy` are the guard every action goes through.
+  The `cards` skill owns how a started task runs.
 - `internal/core/text.go`: `checkedLine` and `checkedBlock`, the checks of what a person types.
 - A task made from an item of a plan carries where it came from (`Task.From`).
   The `plans` skill owns that.
@@ -25,12 +28,16 @@ It is open until a person closes it, as done or as dropped.
 - `internal/db/task.go`: the `task` table, `CloseTask` and `DeleteProjectWithoutOpenTasks`.
 - `internal/cli/task.go` and `internal/cli/status.go`: the commands, which print what the core returns.
 - `frontend/src/Board.tsx`: the board in the window, from `Board` of `internal/bridge`, which is what `alamino status --json` prints.
-  `taskCommands` says which command does each action.
+  `taskCommands` in `internal/cli/task.go` says which command does each action, under `alamino task` or `alamino card`.
 - `frontend/src/Backlog.tsx` (the form that adds a task, and the list of `alamino task list`), `frontend/src/TaskPanel.tsx` (one task, as `alamino task show` prints it) and `frontend/src/TaskControls.tsx` (the controls of a task, on its card and in its panel).
   `calls` in `TaskControls.tsx` is the window's `taskCommands`: the call that does each action.
 
 ## Invariants
 
+- A task is started once, only when its project was surveyed, its default branch is known, its recipe is confirmed and the program carries the pack asked for (`StartFacts`).
+  A started task cannot be closed yet, since its worktree and the turns of its roles would be left with no owner.
+  Answer is enabled only while a role waits for an answer, and Retry only while a step failed.
+  Regression: `TestATaskStartsOnceWithWhatAStartNeeds`, `TestAStartedTaskIsAnsweredAndRetriedOnlyWhenItWaitsForIt`, `TestAStartedTaskCannotBeClosed`.
 - A status is never stored.
   The table holds the facts (`closed_at`, `closed_as`), and `status.Of` works out the rest each time it is asked.
 - `status.Of` is the only place that decides a state, a lane, or whether something can be done.
@@ -68,4 +75,5 @@ It is open until a person closes it, as done or as dropped.
 2. Add the function that does it to `internal/core`, and make it call `allowed` first.
 3. Add it to `acts` in `TestTheCoreDoesExactlyWhatTheStatusEnables`.
 4. Add its command to `taskCommands` in `internal/cli/task.go`, or leave it out when it is done in the app only: `task show` then says "in the app".
+   `TestEveryActionOnATaskIsACommand` checks the command exists.
 5. Add its method to `internal/bridge` and its call to `calls` in `frontend/src/TaskControls.tsx`, or the window says it cannot do it yet when the control is pressed.

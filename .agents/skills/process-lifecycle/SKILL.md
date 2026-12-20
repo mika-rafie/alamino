@@ -82,4 +82,4 @@ Owners: `internal/shellenv`, `internal/procreap`, `internal/winproc`, `internal/
 ## Not wired today
 
 - No production code calls `ConfigureCooperativeShellCommand`, or `shellenv.Resolve` and `shellenv.ApplyToProcess`, so do not assume a probed environment is in effect.
-- The one caller of `procreap` is `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and nothing calls `roleturn` yet, so no sweep at start or at an interval is in effect.
+- The one caller of `procreap` is `internal/roleturn`, which sweeps a turn's worktree with `SweepRunWorktree` when its agent returns, and `roleturn` is called by the run of the cards in `internal/core` (the `cards` skill); no sweep at start or at an interval is in effect.

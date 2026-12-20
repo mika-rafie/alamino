@@ -28,6 +28,7 @@ The engine follows swarm-forge's handoff protocol, adapted to one worktree per c
 - `internal/cli/handoff.go`: `alamino handoff ready|done|send|merge|request|tool`, which print what the engine returns as swarm-forge's scripts print it.
   `exitError` in `internal/cli/cli.go` carries a helper's own exit code.
 - `internal/core/handoff.go`: `Handoffs`, the engine of the home with the packs the programs carry.
+  The run of the cards in `internal/core` drives the engine: `Start`, `EnsureWorktree`, `Next`, `Receive`, `Facts`, `Answer` and `WriteShims` (the `cards` skill).
 
 ## Invariants
 

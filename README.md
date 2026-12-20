@@ -15,7 +15,7 @@ alamino is being rebuilt in phases, and this page describes what is on `main` to
 | 0 | The app, its window, the command-line program, the build and the release | Done |
 | 1 | Track: projects, the board, the backlog, plans, the work of your agents | In progress: projects and their setup recipe, the backlog, plans and the work of your agents from the command, and the board, the backlog, projects, plans, sessions and recipes in the app |
 | 2 | Quality scores per commit: CRAP, duplication, mutation testing, coverage | Done: the tools are set up and a project is measured from the command and from the Quality screen of the app |
-| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | Planned |
+| 3 | The role pipeline with two roles, ending in a pull request you approve in the app | In progress: a task starts a card whose roles run down their pack, from the command and in the app while it is open; the pull request is not opened yet |
 | 4 | The four-role and six-role pipelines | Planned |
 
 What works today:
@@ -43,6 +43,9 @@ What works today:
 - `alamino session capture` finds the sessions you ran with Claude Code, Codex or Copilot in your projects, and `alamino status` shows them branch by branch.
 - `alamino tools setup` sets up the three tools alamino measures quality with, and `alamino tools status` says what they still miss.
 - `alamino quality measure` measures a project at the head of its default branch, and `alamino quality show` shows its scores commit by commit.
+- `alamino task start` starts a card of a task, and its roles run down their pack, one turn after the other, while the app is open or while `alamino card run` runs.
+  `alamino task show` says where the card stands, `alamino card turns` lists each turn of its roles, and `alamino card answer` and `alamino card retry` answer a role that asked a question and run again what failed.
+  A card stops once it went down its whole pack: opening its pull request is still to come.
 
 alamino used to be a gate in front of `git push`.
 That product has been removed from this repository.
@@ -242,7 +245,7 @@ Install it with the commands of "From a release", from the `tar` line on, with `
 
 Everything alamino writes goes into one folder: `~/.alamino`, which is `%USERPROFILE%\.alamino` on Windows.
 Set `ALAMINO_HOME` to use another folder.
-It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check or a measurement while it runs, under `checks/` and `measures/`, what mutator keeps from one measurement to the next, under `quality/`, the quality tools with their Python environment and their grammars, under `tools/`, and the logs.
+It holds the database, `alamino.sqlite`, the clone of each project you register, under `clones/`, the working tree of a recipe check or a measurement while it runs, under `checks/` and `measures/`, the worktree of each started task, under `cards/`, the commands its roles run, under `helpers/`, what mutator keeps from one measurement to the next, under `quality/`, the quality tools with their Python environment and their grammars, under `tools/`, and the logs.
 The database holds what you tell alamino, your projects, the setup recipes you changed or confirmed with what came of their last check, the scores of each measurement, and the tasks you type, the text of the plan files it read in your checkouts, and where and when your agents worked in your projects.
 The folder, the database and the logs are readable by your user only.
 
@@ -432,6 +435,39 @@ A closed task stays closed.
 
 The status of a task is never stored.
 One function works it out from what is recorded, together with what can be done and the reason for what cannot, and the command and the app both show its answer.
+
+### Run a task down its roles
+
+A task of a project whose recipe you confirmed can be started.
+Starting it makes a card: a branch of alamino's clone with a worktree under `cards/`, which the roles of a pack work in one after the other.
+The pack is `two-pack` unless you name another with `--pack`.
+
+```sh
+alamino task start 2
+alamino card run
+```
+
+The worktree is first made ready with the recipe: the files it copies are copied, and its install commands run.
+Then each role runs as a coding agent in the worktree, with the pack's own prompt, and hands its work on to the next role with the commands its role file names.
+alamino reads what the role recorded after each turn: the next role runs, or the same role is resumed for its audit, or the card waits for you.
+A card stops when it went down the whole pack, when a role asks you a question, or when a step failed.
+
+The app runs the cards while it is open, and `alamino card run` runs them in a terminal until none has anything to run, or until Ctrl-C with `--watch`.
+One program runs them at a time: `alamino card run` is refused while the app is open, and the app takes up a card you started with the command.
+A turn runs for an hour at most, and two run at one time across the cards; `--max-wall-time` and `--max-running` change that for `alamino card run`.
+A turn that alamino stopped when it quit is resumed when the cards run again.
+
+| Command | What it does |
+| --- | --- |
+| `alamino task start <number>` | Starts a card of a task. `--pack` names the pack. |
+| `alamino card run` | Runs the cards in the foreground until none has anything to run. `--watch` goes on until Ctrl-C. |
+| `alamino card turns <number>` | Lists each turn of the roles of a started task: its role, why it ran, how it ended, how long it ran and the tokens its agent reported, then the sums of each role. |
+| `alamino card answer <number> <answer>` | Answers the question a role asked. The role is resumed with it, or starts again with the question and the answer on an agent that cannot resume. |
+| `alamino card retry <number>` | Runs again the preparation of the worktree or the turn that failed. |
+
+`alamino task show` prints where the card stands: what runs, what failed and why, and the question waited on.
+A started task cannot be closed yet, since its worktree and its turns would be left with no owner.
+`task start`, `card turns`, `card answer` and `card retry` print JSON with `--json`.
 
 ### Read your plans
 
@@ -730,21 +766,30 @@ What is true today:
   `pip` installs the two packages they need only when each file matches a hash alamino carries, and only from wheels, so no package builds anything on your machine.
   The grammars are libraries the language pack loads, and nothing checks them but the address they come from.
   The environment, the tools, the grammars and the log of the setup are under `tools/` and `logs/` in the data folder, readable by your user only.
-- **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
-  Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
-
-What the role pipeline adds when it lands, in phase 3:
-
 - **Role agents run with their permission checks bypassed.**
-  A role is a coding agent working alone in a worktree, and it cannot stop to ask before each command.
+  A role is a coding agent working alone in the worktree of a card, and it cannot stop to ask before each command.
   Whatever an agent can do with your user account, a role can do.
+  Roles run only for a task you started, while the app is open or while `alamino card run` runs.
 - **Role agents can read the secrets you let the app copy.**
-  A project's setup recipe names exact files, such as an `.env`, that are copied into the worktree so its tests can run.
-  The contents never enter the database, the pull request or the window, and the copies are removed with the worktree, but the agent working there can read them.
+  When a card's worktree is made ready, the files the confirmed recipe names, such as an `.env`, are copied into it, readable by your user only, and its install commands run there with a shell, as a check runs them.
+  The clone is told to ignore those paths, and their contents never enter the database or the window, but the agent working there can read them.
+  What the install commands print goes to `logs/card-<number>-setup.log`, readable by your user only.
 - **A role hands its work on through alamino.**
   Each card is a branch of the app's clone with one working tree under `cards/` in the data folder, and its roles take turns there.
   The commands a role runs to take, finish and hand on work (`ready_for_next.sh` and the others) are scripts under `helpers/` in the data folder, readable by your user only, that run `alamino handoff`.
   They pass what a role writes to git as arguments, keep its handoffs and its questions in the database, and fetch nothing.
+  Nothing is pushed.
+- **alamino keeps how each turn of a role went, and nothing of what its agent said.**
+  The database keeps the role, why it ran, the agent, its session, how it ended, how long it ran and the tokens it reported.
+  What the agent printed goes to the live log of the turn under `logs/turns/`, readable by your user only.
+  A question a role asks you and your answer are kept, since the role is given them.
+- **Your tasks, your recipes, the text of your plan files and where your agents worked are in the database, as plain text.**
+  Whoever can read your data folder can read them, and the folder and the database are readable by your user only.
+
+What the role pipeline adds when the rest of it lands, in phase 3:
+
+- **The worktree of a card and its copied files are removed with the card.**
+  Today a started task cannot be closed, so its worktree, with the copies, stays under `cards/`.
 - **The app acts on GitHub with your login.**
   It uses the `gh` command you are signed in with to open, read and merge pull requests, on the project's own repository only.
 

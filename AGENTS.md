@@ -73,6 +73,9 @@ Safest local verification sequence after non-trivial changes:
 - Of a session a person ran with an agent, the programs read and store where it ran and when, and a pointer to its file.
   Never read, return or store what was said in it: `internal/agentsession` has no field for that, and `TestNothingOfWhatWasSaidInASessionIsStoredOrReturned` reads every file of the home after a capture.
   Owner: `sessions` skill.
+- The roles of a started task run only in the run of the cards of `internal/core` (`RunCards`), which one program runs at a time by the engine lock: the app while it is open, or `alamino card run`.
+  What follows a turn is read from what the role recorded with its helper commands, every automatic resume is bounded, and a turn stores how it went, never what its agent said.
+  Owner: `cards` skill.
 - A pack's roles and their order come from `internal/pack`, and no program names a role (`TestNoProgramNamesARoleOfAPack`).
   The packs copied from swarm-forge under `internal/pack/builtin` are written only by `go run ./build vendorpacks` and never edited by hand (`TestTheVendoredPacksAreWhatTheStepWrote`).
   Owner: `packs` skill.

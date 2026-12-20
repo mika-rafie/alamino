@@ -60,8 +60,8 @@ type ProjectRecipe struct {
 var RecipeNotice = []string{
 	"Confirming lets alamino run the commands of this recipe with a shell, as you, in working trees of the project that it makes under its own folder.",
 	"The files it copies there from your checkout can hold secrets, and whatever works in such a tree can read them.",
-	"Today that is the commands of the recipe, when you ask for a check or a measurement, and the tests the quality tools run while they measure.",
-	"When the role pipeline lands it is also its agents, which run with their permission checks bypassed: the same exposure as an agent working in your own checkout.",
+	"That is the commands of the recipe, when you ask for a check or a measurement or start a task, and the tests the quality tools run while they measure.",
+	"It is also the agents of the roles of a started task, which run with their permission checks bypassed: the same exposure as an agent working in your own checkout.",
 	"A change to the recipe asks for the confirmation again.",
 }
 

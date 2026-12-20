@@ -10,7 +10,7 @@ metadata:
 
 A role is a headless agent run per inbound item, resumed in the same session for the audit step and for the answer to a question.
 `internal/roleturn` runs one such turn through the adapters of `internal/agent`, in a card's worktree under the home.
-Nothing calls it yet: the handoff engine of phase 3 will, with the prompt it assembles (`internal/roleprompt`) and the folders of the helper commands and the quality tools' commands.
+The run of the cards in `internal/core` calls it, one runner per program, with the prompt `internal/roleprompt` assembles and the folders of the helper commands and the quality tools' commands first on the PATH (the `cards` skill).
 
 ## Owners
 

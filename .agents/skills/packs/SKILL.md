@@ -10,7 +10,7 @@ metadata:
 
 A pack is a line of roles that a card goes down, as swarm-forge defines it.
 `internal/pack` reads packs as data from an `fs.FS`, and carries the two-pack, the four-pack and the six-pack of swarm-forge.
-Nothing calls it yet: the handoff engine, the board, the status line and the role runner of phase 3 will, and the programs carry the packs from then on.
+The handoff engine and the run of the cards in `internal/core` read it (`Core.library`), and `alamino task start` takes the name of a pack it carries.
 `internal/roleprompt` writes the text a role run is given from a pack and the facts of a project.
 
 ## Owners
@@ -75,8 +75,8 @@ Nothing calls it yet: the handoff engine, the board, the status line and the rol
 - The same facts give the same text.
   Regression: `TestTheProjectArticleIsTheSameForTheSameFacts`, `TestTheSameRunIsGivenTheSameText`.
 - Tests check structure and facts, never wording: the facts are groups of lines in `project.go` (`installedTools`, `replacedTable`, `fromTheTop`, `scopeRule`, `restLeft`, `thisArticleHolds`), and a test checks a group is in its section, not what it says.
-- Nothing calls it yet.
-  The role runner passes the pack, the role, the project article, the full id of the commit the card started from (or the one Update from base merged last), and the item as `ready_for_next.sh` prints it.
+- `promptOf` in `internal/core/turn.go` calls it (the `cards` skill).
+  It passes the pack, the role, the project article, the full id of the commit the card started from (or the one Update from base merged last), and the item as `ready_for_next.sh` prints it.
   It puts commands named after each tool on the role's PATH that run `run.py <tool>` with `Environment.Offline`, from the folder they are started in.
 
 ## The packs both programs carry

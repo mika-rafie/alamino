@@ -1,0 +1,54 @@
+---
+name: cards
+description: Use when changing how a started task runs: starting a card, making its worktree ready with the recipe, the loop that runs the turns of its roles, what follows a turn, the role_turn and card_setup tables, answers and retries, the cap and wall time of turns, restart recovery, which program runs the cards, or the alamino task start and alamino card commands.
+user-invocable: false
+metadata:
+  internal: true
+---
+
+# Running a card down its pack
+
+A started task has a card (the `handoff` skill).
+The run of the cards makes the card's worktree ready with the confirmed recipe, then runs the roles of its pack one turn at a time, until the card went down the whole pack, a role waits for the person, or a step failed.
+It stops at `handoff.Facts.FullyRun`: opening the pull request is not part of it.
+
+## Owners
+
+- `internal/core/card.go`: `StartTask`, `AnswerTask`, `RetryTask`, the facts a task's status is derived from, the `Card` view, and `TurnsOfTask` with its sums per role in the order of the pack.
+- `internal/core/cardstep.go`: `stepOf`, the one function that decides what a card is at and what runs next, from its records.
+- `internal/core/engine.go`: `RunCards`, `StartCards`, `CardOptions`, `ErrCardsRunElsewhere`, `cardsRunBy` and the loop.
+- `internal/core/prepare.go`: `prepareCard`, the preparation of a worktree, and `exclude`, what the clone ignores.
+- `internal/core/turn.go`: `runTurn` and `promptOf`, one turn and the text it sends.
+- `internal/db/turn.go`: the tables `role_turn` (one row per call of a role's agent) and `card_setup` (the last preparation of a card's worktree).
+- `internal/cli/card.go`: `alamino card run|turns|answer|retry`, and `alamino task start` in `internal/cli/task.go`.
+- `cmd/alamino-app/main.go`: `startCards`, which runs the cards once the app is the only one running, with the `alamino` program beside it.
+- `cmd/fixturealamino`: the command with the fixture packs, which the tests give the helper commands of a fixture card.
+
+## Invariants
+
+- What follows a turn is read from what the role recorded with its helper commands, never from what its agent said.
+  A role that handed off or completed is done, and the next role runs; a challenged handoff resumes it for the audit; a question waits for the answer; a role that did none of these is resumed to finish; a stopped run is resumed.
+  Every automatic resume in a row is bounded by `maxAutomatic`, after which the role failed with a reason.
+  A failed or timed-out turn waits for Retry, which starts a new run on the same item.
+  Regression: `TestATwoPackCardGoesDownItsRolesAndIsFullyRun`, `TestAChangedCandidateIsChallengedAgainAndAFixturePackRuns`, `TestATurnPastItsWallTimeFailsAndIsRetried`.
+- A turn is recorded before anything else, queued, and ended once with how the runner ended it.
+  Nothing an agent said is stored: a row holds the role, the item, the step, the agent, the session, the moments, the kind, the runner's reason, the tokens and the wall time.
+  The live log of the turn is where the agent printed.
+- The item of a turn is given with `Receive` before the agent runs, so the role's own ready_for_next.sh gives the same one.
+- A preparation copies the recipe's files, owner-only and excluded in the clone, and runs its installs with `internal/setup`, whose output goes to `logs/card-<id>-setup.log`.
+  A failed preparation is a step that failed, with a reason and Retry, and no role runs before one passed.
+  Regression: `TestAFailedPreparationWaitsForARetryAndIsRunAgain`.
+- One program runs the cards of a home at a time, by the lock of `paths.EngineLock`.
+  The app waits for it, and `alamino card run` is refused with `ErrCardsRunElsewhere`.
+  `paths.EngineRunning` is the lock another program looks at, and `Card.Runner` says here, elsewhere or nowhere.
+  The loop reads the cards at every `cardCheck`, so a card started, answered or retried in the other program is taken up.
+  Regression: `TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted`.
+- A turn left going on by a program that stopped ends as stopped when the cards run again, and is resumed on the same item, which is done once.
+  `Core.Close` stops the run and waits for it, and the runner sweeps the worktree, so no process is left.
+  Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`.
+- An answer resumes the session of an agent that resumes, and is a new run with the question and the answer for one that cannot.
+  Regression: `TestAnAnswerResumesTheSessionOfAnAgentThatResumes`.
+- A turn beyond the cap waits, recorded as queued with the runner's reason.
+  Regression: `TestATurnBeyondTheCapIsQueuedWithItsReason`.
+- No program names a role: the roles and their order come from the pack (`TestNoProgramNamesARoleOfAPack`).
+- The person's checkout is only read, as everywhere: the worktree is under the home, and the copies come from the checkout by their exact paths.
