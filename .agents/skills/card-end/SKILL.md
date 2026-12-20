@@ -29,12 +29,12 @@ The person approves it, the app merges the commit it showed and tested, and the 
   Regression: `TestABranchThatAddsACopiedFileIsNotPushed`, `TestACardThatDidNotGoDownItsWholePackIsNotOpened`.
 - One measurement takes the scores: the final commit is measured with the tools when they are ready, and without them otherwise, so the recipe still runs.
   A run without the tools stores an empty tools digest, so it is never taken for a measurement by them, and the text compares no score with it.
-  The base is the sample of the card's base commit by the same tools, whoever took it, taken now only when it is missing and the tools are ready, and "not taken" otherwise, or when its measurement fails, since a base broken at its commit must not keep the card's pull request from opening.
-  Regression: `TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened`.
+  The base is the sample of the card's base commit by the same tools, whoever took it, as long as its mutation ran on exactly the card's files there (`mutatedAt`, read from the commit with nothing checked out), since those are the files whose mutation the final commit has.
+  It is taken now only when there is no such sample and the tools are ready, and is "not taken" otherwise.
+  A base whose measurement fails is "not taken" too, since a base broken at its commit must not keep the card's pull request from opening.
   A card's samples carry `card_id` and are not in the project's history (`QualitySamples`).
   The base and the final commit are measured into logs of their own (`paths.CardMeasureLog`), apart from each other and from the project's `MeasureLog`.
-  Regression: `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`.
-  Regression: `TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady`.
+  Regression: `TestTheCommitACardStartedFromIsMeasuredOnceWhenTheToolsAreReady`, `TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore`, `TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened`, `TestTheBaseAndTheFinalCommitAreMeasuredIntoLogsOfTheirOwn`, `TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid`.
 - The branch is pushed from the app's clone to origin, never from or into the person's checkout, and only after the measurement.
   A pull request that is open from the same branch at the same head and base is taken as the one a stopped program opened, and any other one is refused.
 - The record keeps what the status needs and what must survive a restart: number, base, the commit opened and the commit shown, the sample of the app's own run, and once known, the merge or the closing.

@@ -843,7 +843,7 @@ func TestAFinalCommitTheToolsDidNotMeasureIsNotComparedWithABaseTheyDid(t *testi
 	worst, above := 4.0, int64(0)
 	if _, err := en.c.db.AddQualitySample(ctx, db.QualitySample{
 		ProjectID: 1, Commit: card.BaseCommit, MeasuredAt: time.Now(), Tools: en.c.tools().Digest(),
-		CRAPWorst: &worst, CRAPAbove: &above, Detail: []byte(`{}`),
+		CRAPWorst: &worst, CRAPAbove: &above, Detail: []byte(`{"version":1,"mutated":["api/app/main.py"]}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -926,5 +926,39 @@ func TestABaseThatCannotBeMeasuredIsNotTakenAndThePullRequestIsOpened(t *testing
 	call, _ := en.fake.Last("pr", "create")
 	if !strings.Contains(call.Stdin, "The commit the card started from was not measured") {
 		t.Errorf("the body does not say the base was not measured:\n%s", call.Stdin)
+	}
+}
+
+func TestABaseSampleWhoseMutationRanOnOtherFilesIsNotTheCardsBefore(t *testing.T) {
+	en, _ := withTools(t, checkable(printsEnv()))
+	task, card := en.started("Keep the total", "two-pack")
+	en.fullyRun(card, nil)
+	// A measurement of the branch took the base, mutating what its own
+	// last commit changed and not what the card changes.
+	killed, survived := int64(3), int64(0)
+	if _, err := en.c.db.AddQualitySample(ctx, db.QualitySample{
+		ProjectID: 1, Commit: card.BaseCommit, MeasuredAt: en.c.now().Add(-time.Hour), Tools: en.c.tools().Digest(),
+		MutantsKilled: &killed, MutantsSurvived: &survived,
+		Detail: []byte(`{"version":1,"mutated":["web/src/App.jsx"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	crapper := 0
+	if _, err := en.c.OpenPullRequest(ctx, task.ID, MeasureOptions{Tool: func(run ToolRun) {
+		if run.Tool == "crapper" {
+			crapper++
+		}
+	}}); err != nil {
+		t.Fatalf("OpenPullRequest: %v", err)
+	}
+	if crapper != 2 {
+		t.Errorf("crapper ran %d times, want 2: the base again, for the files of the card, and the final commit", crapper)
+	}
+	kept, ok, err := en.c.db.SampleOfCommit(ctx, 1, card.BaseCommit, en.c.tools().Digest())
+	if err != nil || !ok {
+		t.Fatalf("no sample of the base: %v", err)
+	}
+	if got := sampleOf(kept).Detail.Mutated; !slices.Equal(got, []string{"api/app/main.py"}) {
+		t.Errorf("the base was mutated on %q, want the file the card changes", got)
 	}
 }

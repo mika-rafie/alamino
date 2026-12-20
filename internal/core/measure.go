@@ -545,17 +545,14 @@ func measuredFiles(listing fs.FS, tree string, s survey.Survey) ([]string, error
 	defer root.Close()
 	measured := []string{}
 	err = fs.WalkDir(listing, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !s.Measured(name) {
+		if err != nil || entry.IsDir() {
 			return err
 		}
-		head, err := headOf(root, name)
-		if err != nil {
-			return err
-		}
-		if !survey.Generated(head) {
+		ok, err := measuredFile(root.FS(), name, s)
+		if ok {
 			measured = append(measured, name)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the files to measure: %w", err)
@@ -564,15 +561,51 @@ func measuredFiles(listing fs.FS, tree string, s survey.Survey) ([]string, error
 	return measured, nil
 }
 
-// headOf reads the first bytes of a file, as many as survey.Generated
-// looks at.
-func headOf(root *os.Root, name string) ([]byte, error) {
-	file, err := root.Open(filepath.FromSlash(name))
+// mutatedAt is what a measurement of a commit for a change mutates, read
+// from the files of the commit with nothing checked out: the files of the
+// change that are at the commit and that the tools measure there, as
+// measuredFiles and toMutate choose them.
+func mutatedAt(listing fs.FS, changed []string, s survey.Survey) ([]string, error) {
+	mutate := []string{}
+	for _, name := range changed {
+		info, err := fs.Stat(listing, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			continue
+		}
+		ok, err := measuredFile(listing, name, s)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			mutate = append(mutate, name)
+		}
+	}
+	slices.Sort(mutate)
+	return slices.Compact(mutate), nil
+}
+
+// measuredFile says the tools measure a file: the survey counts it, and the
+// first bytes of the file, read from files, do not say it was generated.
+func measuredFile(files fs.FS, name string, s survey.Survey) (bool, error) {
+	if !s.Measured(name) {
+		return false, nil
+	}
+	file, err := files.Open(name)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, survey.GeneratedHead))
+	head, err := io.ReadAll(io.LimitReader(file, survey.GeneratedHead))
+	if err != nil {
+		return false, err
+	}
+	return !survey.Generated(head), nil
 }
 
 // toMutate is what mutator changes: the files named, or the measured files

@@ -590,13 +590,22 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, opts MeasureOp
 		}, MeasureOptions{Started: opts.Started, Running: opts.Running, Ran: opts.Ran, ToolRunning: opts.ToolRunning, Tool: opts.Tool})
 	}
 	// The scores before are those of the commit the card started from,
-	// whoever measured it with the same tools, and are taken now only when
-	// they were not and the tools can.
+	// whoever measured it with the same tools, as long as its mutation ran
+	// on the files of the card, the only ones whose mutation the final
+	// commit has. They are taken now only when they were not and the tools
+	// can.
+	listing, err := repo.Files(run, card.BaseCommit)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	mutated, err := mutatedAt(listing, changed, surveyed)
+	if err != nil {
+		return PullRequest{}, err
+	}
 	var before *Sample
 	if kept, ok, err := c.db.SampleOfCommit(run, project.ID, card.BaseCommit, c.tools().Digest()); err != nil {
 		return PullRequest{}, err
-	} else if ok {
-		s := sampleOf(kept)
+	} else if s := sampleOf(kept); ok && slices.Equal(s.Detail.Mutated, mutated) {
 		before = &s
 	} else if facts.Ready() {
 		// The base is only what the scores are compared with: one that
