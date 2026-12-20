@@ -734,7 +734,7 @@ A pull request with no check is not held back by checks.
 Once it is merged, the card's worktree and its branch in alamino's clone are removed, its last commit is kept under the tag `archive/<branch>`, and its task is closed as done.
 A merge made on GitHub is found the same way by the next `alamino pr show`, or by the program that runs the cards, which asks every 5 minutes.
 A pull request closed on GitHub without a merge ends the card the same way and drops its task, and one reopened, or reopened and merged, after that is not taken up again.
-`alamino pr send-back`, `alamino pr update` and `alamino pr open` ask GitHub first, so a pull request merged or closed there is not commented on, pushed to or written again: the command is refused, and the end is recorded.
+`alamino pr send-back`, `alamino pr update` and `alamino pr open` ask GitHub first, so a pull request merged or closed there is not commented on, pushed to or written again: the command is refused, and the card ends as `alamino pr show` ends it.
 Once the merge is done, `alamino pr approve` exits 0 even when what follows it failed: it says what was left, and the next `alamino pr show` finishes it.
 
 While the pull request is open and no role has the card, two more things can be done with it.

@@ -25,7 +25,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
   What a return records and how it reopens the roles is the `handoff` skill's (`internal/handoff/return.go`).
 - `internal/status/pullrequest.go`: `CardEndFacts`, `OfPullRequest`, and the controls Open, Approve, Send back, Update from base and Stop opening with their reasons.
 - `internal/db/pullrequest.go` and step 9 of `internal/db/migrate.go`: the table `card_pull_request`, and `quality_sample.card_id`.
-- `internal/clone/card.go`: `Push`, `Diff`, `Between`, `Touched`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
+- `internal/clone/card.go`: `Push`, `Diff`, `Between`, `ChangedSince`, `Touched`, `TouchedBy`, `Commits`, `Archive`, `DeleteBranch` and `RemoveWorktree`.
 - `internal/clone/merge.go`: `IsAncestor`, `MergeTree`, `CommitMerge`, `WorkState`, `Merging`, `FastForward`, `MergeInto` and `AbortMerge`, the merge of the default branch into a card's branch.
 - `internal/cli/pr.go`: `alamino pr open|show|send-back|update|approve <task>`, which print what the core returns.
 - `pullRequestSummary` in `internal/core/pullrequest.go` and `CardEndFacts.Summary` in `internal/status/pullrequest.go`: what the line of steps of a card shows of its pull request, and `db.EndedCards` for the closed tasks whose pull request was merged or closed (the `tasks` skill).
@@ -49,7 +49,8 @@ A card also ends when its task is dropped, or when its pull request is merged or
 - A retry of Open after a push or a `gh pr create` that failed takes the sample of the final commit the first try stored for the card (`finalRun`, `db.SampleOfCard`), by the same tools or as surely without them, when it ran the recipe as it is now and every command passed; any other is measured again.
   Regression: `TestARetryAfterAFailedCreateDoesNotMeasureTheSameHeadAgain`.
 - One program at a time opens the pull request of a card, brings it up to date, sends its card back, updates its card from its base or approves it: `lockedCardEnd` checks the control, `lockPullRequest` holds `paths.PullRequestLock` from before the measurement until the record is written, though the tools are let go before the push, and the card is read and checked again once it is held.
-  Send back, Update from base and Open of an open pull request ask GitHub how it stands on each read too (`askedEnd`), so one merged or closed there is refused before anything is commented or pushed, and its end is recorded as a show records it (`TestAPullRequestMergedOnGitHubIsNeitherSentBackNorUpdated`).
+  Send back, Update from base and Open of an open pull request ask GitHub how it stands on each read too (`underAskedLock`, `askedEnd`), so one merged or closed there is refused before anything is commented or pushed, its end is recorded as a show records it (`recordEnd`), and once the lock of the pull request is let go the card ends as a show ends it (`finishEnd`, which takes the same lock) (`TestAPullRequestMergedOnGitHubIsNeitherSentBackNorUpdated`).
+  Drop needs no hold of its own while a send back or an update runs: both act only on a pull request recorded open, which disables Drop, and the lock they hold refuses a drop that raced them.
   Approve asks GitHub on each read (`underLookedLock`), and merges only what the card is once the lock is held: a send back or an update pushes nothing, so GitHub's head alone does not show it (`TestACardSentBackWhileItIsApprovedIsNotMerged`).
   The lock also holds `paths.PullRequestRunning`, which a look sees (`Core.updating`, `CardEndFacts.Updating`), so the other controls say why they wait.
   Regression: `TestAPullRequestIsOpenedByOneProgramAtATime`, `TestAReturnIsRefusedWhileAnotherProgramUpdatesThePullRequest`.

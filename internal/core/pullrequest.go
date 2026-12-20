@@ -662,28 +662,58 @@ func (c *Core) ask(ctx context.Context, host scm.Host, e *cardEnd) (*OnGitHub, s
 	return gh, read, nil
 }
 
-// askedEnd is the look of an action that comments on or pushes to the open
-// pull request of a card (underLookedLock): it asks GitHub how the pull
-// request stands, so one merged or closed there is refused for that, and
-// records the end as a show does. The record alone can still say open, as
-// only a show notices what was done on GitHub.
-func (c *Core) askedEnd(ctx context.Context) func(*cardEnd) error {
+// underAskedLock is underLookedLock for an action that comments on or
+// pushes to the open pull request of a card: GitHub is asked how the pull
+// request stands first (askedEnd), so one merged or closed there is refused
+// for that. The end it reports is recorded, and once the lock is let go the
+// card ends as a show ends it (finishEnd): the end takes the same lock.
+func (c *Core) underAskedLock(ctx context.Context, taskID int64, action status.Action, do func(cardEnd) error) error {
+	ended := false
+	err := c.underLookedLock(ctx, taskID, action, c.askedEnd(ctx, &ended), do)
+	if !ended {
+		return err
+	}
+	e, read := c.cardEnd(ctx, taskID)
+	if read != nil {
+		return errors.Join(err, read)
+	}
+	// A turn of the card that runs keeps its task open: the next look at the
+	// pull request ends it, and the refusal says why the action was not done.
+	var waits *endWaits
+	if finished := c.finishEnd(ctx, e, true); finished != nil && !errors.As(finished, &waits) {
+		return errors.Join(err, finished)
+	}
+	return err
+}
+
+// askedEnd is the look of underAskedLock: it asks GitHub how the pull request
+// of the card stands, and records a merge or a closing it reports, or a
+// closing undone, as a show does (recordEnd), and says in ended that the
+// pull request ended. The record alone can still say open, as only a look
+// at GitHub notices what was done there. A card whose task is closed has
+// ended already, and is refused by its status.
+func (c *Core) askedEnd(ctx context.Context, ended *bool) func(*cardEnd) error {
 	return func(e *cardEnd) error {
-		if e.pr == nil || e.pr.Merged() || e.pr.Closed() {
+		if e.pr == nil || e.task.ClosedAs != "" {
 			return nil
 		}
-		host, err := c.hostOf(e.project)
-		if err != nil {
-			return err
-		}
-		read, err := host.PR(ctx, e.pr.Number)
-		if err != nil {
-			return err
+		if !e.pr.Merged() {
+			host, err := c.hostOf(e.project)
+			if err != nil {
+				return err
+			}
+			read, err := host.PR(ctx, e.pr.Number)
+			if err != nil {
+				return err
+			}
+			if err := c.recordEnd(ctx, e, read); err != nil {
+				return err
+			}
 		}
 		f := &e.facts
-		f.Merged = read.State == scm.PRStateMerged
-		f.Closed = !f.Merged && read.State == scm.PRStateClosed
-		return c.recordEnd(ctx, e, read)
+		f.Merged, f.Closed = e.pr.Merged(), e.pr.Closed()
+		*ended = *ended || f.Merged || f.Closed
+		return nil
 	}
 }
 
@@ -755,7 +785,7 @@ func (c *Core) OpenPullRequest(ctx context.Context, taskID int64, progress OpenP
 	// Close waits for the answer, which is read once the opening ended.
 	answered := func() {}
 	defer func() { answered() }()
-	if err := c.underLookedLock(ctx, taskID, status.OpenPullRequest, c.askedEnd(ctx), func(e cardEnd) (err error) {
+	if err := c.underAskedLock(ctx, taskID, status.OpenPullRequest, func(e cardEnd) (err error) {
 		opening, end, done, err := c.startOpening(ctx, e.card.ID)
 		if err != nil {
 			return err
