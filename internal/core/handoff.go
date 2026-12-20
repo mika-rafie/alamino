@@ -7,7 +7,7 @@ import (
 // Handoffs is the handoff engine of the app's home: the cards started with
 // the packs the programs carry, and the helper commands their roles run.
 func (c *Core) Handoffs() (*handoff.Engine, error) {
-	packs, err := c.library()
+	packs, err := c.packs()
 	if err != nil {
 		return nil, err
 	}

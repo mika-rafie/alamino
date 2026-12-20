@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mika-rafie/alamino/internal/db"
 	"github.com/mika-rafie/alamino/internal/filelock"
 	"github.com/mika-rafie/alamino/internal/handoff"
 	"github.com/mika-rafie/alamino/internal/roleturn"
@@ -249,12 +250,11 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 			if r.isBusy(card.ID) {
 				continue
 			}
-			read, err := c.readCard(ctx, r.engine, card)
+			read, step, err := c.nextStep(ctx, r.engine, card)
 			if err != nil {
 				r.tell(ctx, card.ID, err)
 				continue
 			}
-			step := stepOf(read, true)
 			if !step.runnable() {
 				continue
 			}
@@ -283,6 +283,29 @@ func (r *cardRunner) loop(ctx context.Context, c *Core) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// nextStep reads what runs next on a card, for the program that runs the
+// cards.
+//
+// The preparation is looked at first, from its own record: a card is
+// recorded before its branch is made, and the preparation makes the branch
+// when it is missing, so a card that is not prepared has nothing more to
+// read. A prepared card is read with a reader of its own, so it sees the
+// branch as it is now, with what a turn that just ended committed.
+func (c *Core) nextStep(ctx context.Context, e *handoff.Engine, card db.Card) (cardRead, cardStep, error) {
+	setup, err := c.cardSetup(ctx, card.ID)
+	if err != nil {
+		return cardRead{}, cardStep{}, err
+	}
+	read := cardRead{card: card, setup: setup}
+	if step := stepOf(read, true); step.prepare {
+		return read, step, nil
+	}
+	if read, err = c.readCard(ctx, e.Reader(), card); err != nil {
+		return cardRead{}, cardStep{}, err
+	}
+	return read, stepOf(read, true), nil
 }
 
 func (r *cardRunner) isBusy(cardID int64) bool {

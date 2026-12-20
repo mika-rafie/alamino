@@ -59,7 +59,7 @@ describe("App", () => {
   });
 
   it("shows the board", async () => {
-    renderApp(standIn({ board: () => Promise.resolve({ projects: [] }) }).core);
+    renderApp(standIn({ board: () => Promise.resolve({ attention: [], projects: [] }) }).core);
 
     expect(await screen.findByRole("heading", { name: "No project yet" })).toBeTruthy();
   });
@@ -67,7 +67,7 @@ describe("App", () => {
   it("goes from one screen to another", async () => {
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [] }),
+        board: () => Promise.resolve({ attention: [], projects: [] }),
         projects: () => Promise.resolve([aProject("shop")]),
         tasks: () => Promise.resolve([]),
       }).core,
@@ -87,7 +87,7 @@ describe("App", () => {
     const shop = band("shop", [task(2, "Fix the login redirect")]);
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [shop] }),
+        board: () => Promise.resolve({ attention: [], projects: [shop] }),
         task: (id) => Promise.resolve(task(id, "Fix the login redirect")),
       }).core,
     );
@@ -106,7 +106,7 @@ describe("App", () => {
 
   it("goes to the projects to add one when none is registered", async () => {
     renderApp(
-      standIn({ board: () => Promise.resolve({ projects: [] }), projects: () => Promise.resolve([]) }).core,
+      standIn({ board: () => Promise.resolve({ attention: [], projects: [] }), projects: () => Promise.resolve([]) }).core,
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "Add a project" }));
@@ -121,7 +121,7 @@ describe("App", () => {
     const shop = aProject("shop");
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [band("shop", [task(2, "Fix the login redirect")])] }),
+        board: () => Promise.resolve({ attention: [], projects: [band("shop", [task(2, "Fix the login redirect")])] }),
         task: (id) => Promise.resolve(task(id, "Fix the login redirect")),
         projects: () => Promise.resolve([shop]),
         project: () => Promise.resolve(shop),
@@ -147,7 +147,7 @@ describe("App", () => {
     const recipe = vi.fn<Core["recipe"]>(() => never<ProjectRecipe>());
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [] }),
+        board: () => Promise.resolve({ attention: [], projects: [] }),
         projects: () => Promise.resolve([aProject("shop"), blog]),
         project: () => Promise.resolve(blog),
         recipe,
@@ -174,7 +174,7 @@ describe("App", () => {
     const plan = aPlan(1, "shop", "docs/shop_plan.md", [item]);
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [] }),
+        board: () => Promise.resolve({ attention: [], projects: [] }),
         projects: () => Promise.resolve([aProject("shop")]),
         refreshPlans: () => Promise.resolve([aReading("shop", [plan])]),
         planItem: () => Promise.resolve(plan),
@@ -199,7 +199,7 @@ describe("App", () => {
   it("goes to the backlog of a project that has no task, to add one", async () => {
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [band("shop"), band("blog")] }),
+        board: () => Promise.resolve({ attention: [], projects: [band("shop"), band("blog")] }),
         projects: () =>
 Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
         tasks: () => Promise.resolve([]),
@@ -225,7 +225,7 @@ Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
       };
       return Promise.resolve({ since: "2026-12-09T12:00:00Z", found: 1, kept: 1, new: 1, problems: [] });
     });
-    renderApp(standIn({ board: () => Promise.resolve({ projects: [shop] }), captureSessions }).core);
+    renderApp(standIn({ board: () => Promise.resolve({ attention: [], projects: [shop] }), captureSessions }).core);
 
     const work = await screen.findByRole("region", { name: "Agent work outside alamino" });
     expect(await within(work).findByText("cart")).toBeTruthy();
@@ -237,7 +237,7 @@ Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
     const sessions = vi.fn(() => Promise.resolve({ sessions: [], more: 0 }));
     renderApp(
       standIn({
-        board: () => Promise.resolve({ projects: [shop, band("blog")] }),
+        board: () => Promise.resolve({ attention: [], projects: [shop, band("blog")] }),
         projects: () => Promise.resolve([aProject("shop"), aProject("blog", { id: 2 })]),
         sessions,
       }).core,
@@ -271,6 +271,8 @@ function task(id: number, title: string): Task {
       state: "backlog",
       label: "Backlog",
       lane: "backlog",
+      steps: [],
+      waits: [],
       controls: [
         { action: "done", label: "Done", enabled: true, reason: "" },
         { action: "drop", label: "Drop", enabled: true, reason: "" },
@@ -283,9 +285,10 @@ function band(name: string, backlog: Task[] = []): ProjectBoard {
   return {
     name,
     repo: `acme/${name}`,
+    cards: [],
     lanes: [
-      { id: "backlog", label: "Backlog", tasks: backlog, more: 0 },
-      { id: "done", label: "Done", tasks: [], more: 0 },
+      { id: "backlog", label: "Backlog", pack: "", tasks: backlog, more: 0 },
+      { id: "done", label: "Done", pack: "", tasks: [], more: 0 },
     ],
     captured: [],
     capturedMore: 0,

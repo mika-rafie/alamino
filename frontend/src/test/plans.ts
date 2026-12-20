@@ -65,6 +65,8 @@ export function aMadeTask(id: number, item: PlanItem, plan: string): Task {
       state: "backlog",
       label: "Backlog",
       lane: "backlog",
+      steps: [],
+      waits: [],
       controls: [
         { action: "done", label: "Done", enabled: true, reason: "" },
         { action: "drop", label: "Drop", enabled: true, reason: "" },

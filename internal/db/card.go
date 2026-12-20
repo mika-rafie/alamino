@@ -228,9 +228,15 @@ func (d *DB) CardOfTask(ctx context.Context, taskID int64) (Card, error) {
 
 // Cards returns the cards whose task is open, the oldest first.
 func (d *DB) Cards(ctx context.Context) ([]Card, error) {
+	return d.OpenCards(ctx, 0)
+}
+
+// OpenCards returns the cards whose task is open in one project, or in
+// every project for 0, the oldest first.
+func (d *DB) OpenCards(ctx context.Context, projectID int64) ([]Card, error) {
 	rows, err := d.sql.QueryContext(ctx,
 		`SELECT `+prefixed("card", cardColumns)+` FROM card JOIN task ON task.id = card.task_id
-		 WHERE task.closed_as = '' ORDER BY card.id`)
+		 WHERE task.closed_as = '' AND (?1 = 0 OR task.project_id = ?1) ORDER BY card.id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read cards: %w", err)
 	}

@@ -167,24 +167,33 @@ func (c Clone) AddBranchWorktree(ctx context.Context, dir, branch, commit string
 	return nil
 }
 
-// ErrNoBranch is returned for a branch the clone does not have.
-var ErrNoBranch = errors.New("the clone has no such branch")
-
-// BranchHead returns the commit a branch of the clone is at, and
-// ErrNoBranch for a branch the clone does not have.
+// BranchHead returns the commit a branch of the clone is at.
 func (c Clone) BranchHead(ctx context.Context, branch string) (string, error) {
 	if err := checkBranchName(ctx, branch); err != nil {
 		return "", err
 	}
-	ref := "refs/heads/" + branch
-	commit, err := git.ResolveRef(ctx, c.dir, ref)
+	commit, err := git.ResolveRef(ctx, c.dir, "refs/heads/"+branch)
 	if err != nil {
-		if _, exists, lookErr := git.DirectRefTarget(ctx, c.dir, ref); lookErr == nil && !exists {
-			return "", fmt.Errorf("%w: %s", ErrNoBranch, branch)
-		}
 		return "", fmt.Errorf("read the commit of the branch %s: %w", branch, err)
 	}
 	return commit, nil
+}
+
+// BranchHeads returns the commit each branch of the clone is at, by the
+// name of the branch, from one look at its branches.
+func (c Clone) BranchHeads(ctx context.Context) (map[string]string, error) {
+	out, err := git.Run(ctx, c.dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
+	if err != nil {
+		return nil, fmt.Errorf("read the branches of the clone: %w", err)
+	}
+	heads := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		name, commit, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if branch, isBranch := strings.CutPrefix(name, "refs/heads/"); ok && isBranch {
+			heads[branch] = commit
+		}
+	}
+	return heads, nil
 }
 
 // checkBranchName refuses a name git would not take for a branch, or would

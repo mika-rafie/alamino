@@ -613,7 +613,7 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, _ := jsonText(empty); text != `{"projects":[]}` {
+	if text, _ := jsonText(empty); text != `{"attention":[],"projects":[]}` {
 		t.Errorf("an empty board is written as %s", text)
 	}
 	if tasks, err := c.Tasks(ctx, TaskQuery{}); err != nil || tasks == nil {
@@ -631,14 +631,17 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{
+  "attention": [],
   "projects": [
     {
       "name": "shop",
       "repo": "acme/shop",
+      "cards": [],
       "lanes": [
         {
           "id": "backlog",
           "label": "Backlog",
+          "pack": "",
           "tasks": [
             {
               "id": 1,
@@ -683,7 +686,9 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
                     "enabled": true,
                     "reason": ""
                   }
-                ]
+                ],
+                "steps": [],
+                "waits": []
               },
               "card": null
             }
@@ -693,6 +698,7 @@ func TestTheBoardIsWrittenAsJSONTheWindowCanLoopOver(t *testing.T) {
         {
           "id": "done",
           "label": "Done",
+          "pack": "",
           "tasks": [],
           "more": 0
         }

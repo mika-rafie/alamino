@@ -28,8 +28,10 @@ type Task struct {
 	// From is the item of a plan the task was made from, or nil for a task a
 	// person typed.
 	From *TaskOrigin `json:"from"`
-	// Status is derived from the rest: where the task stands, and every
-	// control with whether it is enabled.
+	// Status is derived from the rest and from what is recorded of the card
+	// of a started task: where the task stands, every control with whether
+	// it is enabled, the line of steps of its card, and what of it waits on
+	// the person.
 	Status status.Status `json:"status"`
 	// Card is the card of a started task, and nil for a task that was not
 	// started or is closed.
@@ -55,16 +57,24 @@ type TaskQuery struct {
 	Closed bool
 }
 
-// Board is the board: the projects, and in each the lanes with their tasks.
+// Board is the board: what waits on the person across the projects, then
+// the projects, and in each the lanes with their tasks.
 type Board struct {
-	Projects []ProjectBoard `json:"projects"`
+	// Attention is what waits on the person, project after project.
+	Attention []Attention    `json:"attention"`
+	Projects  []ProjectBoard `json:"projects"`
 }
 
 // ProjectBoard is the band of one project on the board.
 type ProjectBoard struct {
 	Name string `json:"name"`
 	// Repo is the owner/name of the repository on GitHub.
-	Repo  string `json:"repo"`
+	Repo string `json:"repo"`
+	// Cards is the started tasks of the project that are open, the oldest
+	// first, each with its line of steps. Each is also in its lane.
+	Cards []Task `json:"cards"`
+	// Lanes is the backlog, one lane per role of each pack a card of the
+	// project goes down, and done.
 	Lanes []Lane `json:"lanes"`
 	// Captured is the work agents did in the project outside the app, branch
 	// by branch, the branch last worked on first.
@@ -77,7 +87,10 @@ type ProjectBoard struct {
 type Lane struct {
 	ID    status.Lane `json:"id"`
 	Label string      `json:"label"`
-	Tasks []Task      `json:"tasks"`
+	// Pack is the pack of the role the lane is of, and empty for the
+	// backlog and for done.
+	Pack  string `json:"pack"`
+	Tasks []Task `json:"tasks"`
 	// More is how many older tasks of the lane are not listed.
 	More int `json:"more"`
 }
@@ -138,7 +151,7 @@ func (c *Core) AddTask(ctx context.Context, n NewTask) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return c.viewTask(ctx, row, project.Name, nil, c.starts())
+	return c.viewTask(ctx, row, project.Name, nil, nil, c.starts())
 }
 
 // Task returns the task with a number.
@@ -155,7 +168,11 @@ func (c *Core) Task(ctx context.Context, id int64) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	return c.viewTask(ctx, row, project.Name, origins[id], c.starts())
+	card, err := c.cardOf(ctx, row)
+	if err != nil {
+		return Task{}, err
+	}
+	return c.viewTask(ctx, row, project.Name, origins[id], card, c.starts())
 }
 
 // origins returns where the tasks that were made from an item of a plan
@@ -218,10 +235,14 @@ func (c *Core) Tasks(ctx context.Context, q TaskQuery) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	cards, err := c.started(ctx, only)
+	if err != nil {
+		return nil, err
+	}
 	tasks := make([]Task, 0, len(rows))
 	starts := c.starts()
 	for _, row := range rows {
-		task, err := c.viewTask(ctx, row, names[row.ProjectID], origins[row.ID], starts)
+		task, err := c.viewTask(ctx, row, names[row.ProjectID], origins[row.ID], cards[row.ID], starts)
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +282,8 @@ func (c *Core) closeTask(ctx context.Context, id int64, action status.Action) (T
 	return c.Task(ctx, id)
 }
 
-// Board returns the board of every project, or of the one named.
+// Board returns the board of every project, or of the one named, and what
+// waits on the person in every project whichever it shows.
 func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 	var (
 		rows []db.Project
@@ -277,20 +299,28 @@ func (c *Core) Board(ctx context.Context, project string) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
+	cards, err := c.started(ctx, 0)
+	if err != nil {
+		return Board{}, err
+	}
 	board := Board{Projects: make([]ProjectBoard, 0, len(rows))}
 	for _, row := range rows {
-		band, err := c.band(ctx, row)
+		band, err := c.band(ctx, row, cards)
 		if err != nil {
 			return Board{}, err
 		}
 		board.Projects = append(board.Projects, band)
 	}
+	if board.Attention, err = c.attention(ctx, cards); err != nil {
+		return Board{}, err
+	}
 	return board, nil
 }
 
 // band builds the lanes of one project: its open tasks, and the last of its
-// done ones.
-func (c *Core) band(ctx context.Context, project db.Project) (ProjectBoard, error) {
+// done ones. Which lanes there are, and their order, status.Lanes says from
+// the open cards of the project.
+func (c *Core) band(ctx context.Context, project db.Project, cards started) (ProjectBoard, error) {
 	open, err := c.db.OpenTasks(ctx, project.ID)
 	if err != nil {
 		return ProjectBoard{}, err
@@ -308,21 +338,24 @@ func (c *Core) band(ctx context.Context, project db.Project) (ProjectBoard, erro
 		return ProjectBoard{}, err
 	}
 
-	band := ProjectBoard{Name: project.Name, Repo: project.Repo}
+	band := ProjectBoard{Name: project.Name, Repo: project.Repo, Cards: []Task{}}
 	at := map[status.Lane]int{}
-	for i, lane := range status.Lanes() {
-		band.Lanes = append(band.Lanes, Lane{ID: lane.ID, Label: lane.Label, Tasks: []Task{}})
+	for i, lane := range status.Lanes(cards.of(open)...) {
+		band.Lanes = append(band.Lanes, Lane{ID: lane.ID, Label: lane.Label, Pack: lane.Pack, Tasks: []Task{}})
 		at[lane.ID] = i
 	}
 	// A task goes where its status says. This function never decides a lane.
 	starts := c.starts()
 	for _, row := range append(open, done...) {
-		task, err := c.viewTask(ctx, row, project.Name, origins[row.ID], starts)
+		task, err := c.viewTask(ctx, row, project.Name, origins[row.ID], cards[row.ID], starts)
 		if err != nil {
 			return ProjectBoard{}, err
 		}
 		if i, onBoard := at[task.Status.Lane]; onBoard {
 			band.Lanes[i].Tasks = append(band.Lanes[i].Tasks, task)
+		}
+		if cards[row.ID] != nil {
+			band.Cards = append(band.Cards, task)
 		}
 	}
 	// The done tasks that were not read are counted in the lane the status
@@ -363,47 +396,30 @@ func (c *Core) ProjectAt(ctx context.Context, path string) (Project, error) {
 	return Project{}, fmt.Errorf("%w: the repository at %s is not a registered project", ErrNoProjectHere, root)
 }
 
-// startsOf remembers what starting a task with the default pack needs, per
-// project, while one answer is put together.
-type startsOf struct {
-	c  *Core
-	by map[int64]status.StartFacts
-}
-
-func (c *Core) starts() *startsOf { return &startsOf{c: c, by: map[int64]status.StartFacts{}} }
-
-func (s *startsOf) of(ctx context.Context, projectID int64) (status.StartFacts, error) {
-	if facts, ok := s.by[projectID]; ok {
-		return facts, nil
-	}
-	project, err := s.c.db.Project(ctx, projectID)
-	if err != nil {
-		return status.StartFacts{}, err
-	}
-	facts, err := s.c.startFacts(ctx, project, DefaultPack)
-	if err != nil {
-		return status.StartFacts{}, err
-	}
-	s.by[projectID] = facts
-	return facts, nil
-}
-
 // viewTask writes a task as the command prints it and the window draws it,
 // with the status its facts give and the card of a started task.
-func (c *Core) viewTask(ctx context.Context, row db.Task, project string, from *TaskOrigin, starts *startsOf) (Task, error) {
-	var start status.StartFacts
-	if row.ClosedAs == "" {
-		var err error
-		if start, err = starts.of(ctx, row.ProjectID); err != nil {
-			return Task{}, err
-		}
-	}
-	facts, card, err := c.taskFacts(ctx, row, start)
+func (c *Core) viewTask(ctx context.Context, row db.Task, project string, from *TaskOrigin, card *taskCard, starts *startsOf) (Task, error) {
+	start, err := starts.of(ctx, row, card)
 	if err != nil {
 		return Task{}, err
 	}
-	return Task{
+	return taskView(row, project, from, card, start), nil
+}
+
+// statusOf derives the status of a task from its closing, from what is
+// recorded of its card, which is nil for a task that was not started or
+// that is closed, and from what starting it needs.
+func statusOf(row db.Task, card *status.CardFacts, start status.StartFacts) status.Status {
+	return status.Of(status.Facts{Closed: status.Closing(row.ClosedAs), Card: card, Start: start})
+}
+
+func taskView(row db.Task, project string, from *TaskOrigin, card *taskCard, start status.StartFacts) Task {
+	task := Task{
 		ID: row.ID, Project: project, Title: row.Title, Body: row.Body, CreatedAt: row.CreatedAt,
-		ClosedAt: moment(row.ClosedAt), From: from, Status: status.Of(facts), Card: card,
-	}, nil
+		ClosedAt: moment(row.ClosedAt), From: from, Status: statusOf(row, card.statusFacts(), start),
+	}
+	if card != nil {
+		task.Card = card.view
+	}
+	return task
 }

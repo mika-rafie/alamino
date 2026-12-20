@@ -2,12 +2,10 @@ package handoff
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mika-rafie/alamino/internal/clone"
 	"github.com/mika-rafie/alamino/internal/db"
 )
 
@@ -34,13 +32,19 @@ func (e *Engine) Next(ctx context.Context, cardID int64) (Turn, bool, error) {
 	if err != nil {
 		return Turn{}, false, err
 	}
+	turn, ok := next(r)
+	return turn, ok, nil
+}
+
+// next is Next for the records of a card as they were read.
+func next(r db.CardRecords) (Turn, bool) {
 	if busy := inProcess(r, ""); len(busy) > 0 {
-		return Turn{Card: r.Card, Role: busy[0].Role, Item: busy[0].ID, Resume: true}, true, nil
+		return Turn{Card: r.Card, Role: busy[0].Role, Item: busy[0].ID, Resume: true}, true
 	}
 	if next := waiting(r, ""); len(next) > 0 {
-		return Turn{Card: r.Card, Role: next[0].Role, Item: next[0].ID}, true, nil
+		return Turn{Card: r.Card, Role: next[0].Role, Item: next[0].ID}, true
 	}
-	return Turn{}, false, nil
+	return Turn{}, false
 }
 
 // Turns is Next for every card whose task is open, in the order the cards
@@ -100,22 +104,57 @@ type Facts struct {
 
 // Facts reads what is recorded of a card, and where its branch is.
 func (e *Engine) Facts(ctx context.Context, cardID int64) (Facts, error) {
-	r, err := e.db.CardRecords(ctx, cardID)
+	return e.Reader().Facts(ctx, cardID)
+}
+
+// Reader reads the facts of many cards, as a board does. It looks at the
+// branches of the clone of each project once, whatever the number of its
+// cards, so it is meant for one read and then dropped.
+type Reader struct {
+	e     *Engine
+	heads map[int64]branchHeads
+}
+
+// branchHeads is what one look at the branches of a clone found.
+type branchHeads struct {
+	heads map[string]string
+	err   error
+}
+
+// Reader returns a Reader that has looked at no clone yet.
+func (e *Engine) Reader() *Reader {
+	return &Reader{e: e, heads: map[int64]branchHeads{}}
+}
+
+// head returns the commit the branch of a card is at.
+func (rd *Reader) head(ctx context.Context, task db.Task, branch string) (string, error) {
+	seen, looked := rd.heads[task.ProjectID]
+	if !looked {
+		seen.heads, seen.err = rd.e.cloneOf(task).BranchHeads(ctx)
+		rd.heads[task.ProjectID] = seen
+	}
+	if seen.err != nil {
+		return "", seen.err
+	}
+	head, ok := seen.heads[branch]
+	if !ok {
+		return "", fmt.Errorf("the branch %s of the card is not in the app's clone of its project", branch)
+	}
+	return head, nil
+}
+
+// Facts reads what is recorded of a card, and where its branch is.
+func (rd *Reader) Facts(ctx context.Context, cardID int64) (Facts, error) {
+	r, err := rd.e.db.CardRecords(ctx, cardID)
 	if err != nil {
 		return Facts{}, err
 	}
-	p, err := e.pack(r.Card)
+	p, err := rd.e.pack(r.Card)
 	if err != nil {
 		return Facts{}, err
 	}
 	f := Facts{Records: r}
-	// A card is recorded before its branch is made with its worktree, so a
-	// card whose branch is not made yet is at the commit it starts from.
-	f.Head, err = e.cloneOf(r.Task).BranchHead(ctx, r.Card.Branch)
-	switch {
-	case errors.Is(err, clone.ErrNoBranch):
-		f.Head = r.Card.BaseCommit
-	case err != nil:
+	if f.Head, err = rd.head(ctx, r.Task, r.Card.Branch); err != nil {
 		return Facts{}, err
 	}
 	byRole := map[string]*RoleFacts{}

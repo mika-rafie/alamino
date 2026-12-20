@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/board.css";
+import "./styles/steps.css";
 import "./styles/tasks.css";
 import "./styles/projects.css";
 import "./styles/plans.css";

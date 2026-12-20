@@ -34,9 +34,9 @@ type Core struct {
 	// toolSources is where a setup of the quality tools fetches from: the
 	// real places, which tests replace with folders of their own.
 	toolSources qualitytools.Sources
-	// packs is the packs a card can go down: nil for the ones the programs
+	// packs opens the packs a card can go down: the ones the programs
 	// carry, which tests replace with packs of their own.
-	packs *pack.Library
+	packs func() (*pack.Library, error)
 	// agentPrograms gives the program an agent of a role is started as, in
 	// the place of the one found on the PATH: nil for the programs, and the
 	// fake agent in tests.
@@ -75,6 +75,7 @@ func Open(home *paths.Paths) (*Core, error) {
 	}
 	return &Core{
 		db: database, home: home, now: time.Now,
+		packs:   pack.Builtin,
 		readers: agentsession.Readers(),
 		// Where the agents keep their sessions is settled once, here, from
 		// the environment the program was started in.
@@ -100,7 +101,9 @@ func OpenWithSources(home *paths.Paths, sources qualitytools.Sources) (*Core, er
 // built into the programs. The programs never call it: it is for the tests
 // that run a card down a fixture pack of internal/pack/packtest, and for
 // cmd/fixturealamino, which those tests give the roles of such a card.
-func (c *Core) UsePacks(lib *pack.Library) { c.packs = lib }
+func (c *Core) UsePacks(lib *pack.Library) {
+	c.packs = func() (*pack.Library, error) { return lib, nil }
+}
 
 // changeCheck is how often WatchChanges looks at the database. A change made
 // by the other program shows in the window within about this long.

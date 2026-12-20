@@ -215,7 +215,12 @@ func newTaskShow() *cobra.Command {
 	show := &cobra.Command{
 		Use:   "show <number>",
 		Short: "Show a task, where it stands and what you can do with it",
-		Args:  cobra.ExactArgs(1),
+		Long: "Shows a task: what was typed, where it stands, and for each thing you could do with it\n" +
+			"either the command to type or the reason it is not possible.\n\n" +
+			"A task that was started also shows the line of steps of its card, a step per line, and\n" +
+			"what of it waits on you, such as a question a role asked.\n" +
+			"  " + stepLegend,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := taskNumber(args[0])
 			if err != nil {
@@ -319,9 +324,12 @@ func printTask(out io.Writer, task core.Task) error {
 	fmt.Fprintf(table, "  closed\t%s\n", moment(task.ClosedAt))
 	fmt.Fprintf(table, "  from\t%s\n", origin(task.From))
 	if task.Card != nil {
-		printCard(table, task.ID, *task.Card)
+		printCard(table, task)
 	}
 	if err := table.Flush(); err != nil {
+		return err
+	}
+	if err := printSteps(out, task.Status); err != nil {
 		return err
 	}
 	err := printControls(out, task.Status.Controls, func(action status.Action) string {

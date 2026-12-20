@@ -243,6 +243,10 @@ func (c *Core) tasksByPlanItem(ctx context.Context, project db.Project) (map[int
 	if err != nil {
 		return nil, err
 	}
+	cards, err := c.started(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
 	made := map[int64][]Task{}
 	starts := c.starts()
 	for _, origin := range origins {
@@ -250,7 +254,7 @@ func (c *Core) tasksByPlanItem(ctx context.Context, project db.Project) (map[int
 		if err != nil {
 			return nil, err
 		}
-		task, err := c.viewTask(ctx, row, project.Name, originView(origin), starts)
+		task, err := c.viewTask(ctx, row, project.Name, originView(origin), cards[row.ID], starts)
 		if err != nil {
 			return nil, err
 		}

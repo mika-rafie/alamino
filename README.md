@@ -436,6 +436,11 @@ A closed task stays closed.
 The status of a task is never stored.
 One function works it out from what is recorded, together with what can be done and the reason for what cannot, and the command and the app both show its answer.
 
+A started task has a card, which goes down the roles of a pack.
+A task that has a card is shown with its line of steps: one step per role of its pack, then the pull request, then the approval, each done, current, waiting on you, failed or not reached.
+`alamino status` lists what waits on you across the projects first, such as a question a role asked, then the cards of each project with their steps, and the board has a lane for each role of the packs of its cards.
+`alamino task show` and the task panel of the app show the steps of the task's card.
+
 ### Run a task down its roles
 
 A task of a project whose recipe you confirmed can be started.
@@ -465,7 +470,8 @@ A turn that alamino stopped when it quit is resumed when the cards run again.
 | `alamino card answer <number> <answer>` | Answers the question a role asked. The role is resumed with it, or starts again with the question and the answer on an agent that cannot resume. |
 | `alamino card retry <number>` | Runs again the preparation of the worktree or the turn that failed. |
 
-`alamino task show` prints where the card stands: what runs, what failed and why, and the question waited on.
+`alamino task show` prints where the card stands: its worktree, what runs, the steps of its line with why a turn is queued or failed, and the question waited on.
+The control that moves a card, Answer or Retry, is on the step it is at.
 A started task cannot be closed yet, since its worktree and its turns would be left with no owner.
 `task start`, `card turns`, `card answer` and `card retry` print JSON with `--json`.
 

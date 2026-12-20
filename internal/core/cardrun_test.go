@@ -127,7 +127,9 @@ func newCardRunWith(t *testing.T, lib *pack.Library, r recipe.Recipe, scenario s
 	t.Helper()
 	c, home := newCore(t)
 	bin := cardPrograms(t)
-	c.UsePacks(lib)
+	if lib != nil {
+		c.UsePacks(lib)
+	}
 	c.agentPrograms = map[types.AgentName]string{
 		types.AgentClaude:  filepath.Join(bin, exe("claude")),
 		types.AgentCopilot: filepath.Join(bin, exe("copilot")),
@@ -315,8 +317,8 @@ func TestATwoPackCardGoesDownItsRolesAndIsFullyRun(t *testing.T) {
 	f.run()
 
 	task = f.task(task.ID)
-	if task.Card.Failed != nil || task.Card.Question != nil || !task.Card.FullyRun {
-		t.Fatalf("the card ends as %+v, failed %+v:\n%s", task.Card, task.Card.Failed, f.ran())
+	if waitOf(task, status.WaitFailed) != nil || waitOf(task, status.WaitQuestion) != nil || !fullyRun(task) {
+		t.Fatalf("the card ends as %+v:\n%s", task.Status, f.ran())
 	}
 	if p := task.Card.Preparation; p == nil || p.State != "passed" {
 		t.Errorf("the preparation is %+v", p)
@@ -387,6 +389,41 @@ func hasArg(args []string, arg string) bool {
 }
 
 // eventually waits for a condition, and fails when it does not come.
+// fullyRun says the status of a task says its card went down its whole
+// pack.
+func fullyRun(task Task) bool { return task.Status.State == status.FullyRun }
+
+// waitOf returns the first thing of a kind that waits on the person about a
+// task, or nil.
+func waitOf(task Task, kind status.WaitKind) *status.Wait {
+	for i, w := range task.Status.Waits {
+		if w.Kind == kind {
+			return &task.Status.Waits[i]
+		}
+	}
+	return nil
+}
+
+// failedAt returns the step of the line of a task that failed, or nil.
+func failedAt(task Task) *status.Step {
+	for i, step := range task.Status.Steps {
+		if step.State == status.StepFailed {
+			return &task.Status.Steps[i]
+		}
+	}
+	return nil
+}
+
+// stepCan says a step holds the control of an action, enabled.
+func stepCan(step status.Step, action status.Action) bool {
+	for _, control := range step.Controls {
+		if control.Action == action {
+			return control.Enabled
+		}
+	}
+	return false
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(time.Minute)
@@ -452,8 +489,8 @@ func TestAChangedCandidateIsChallengedAgainAndAFixturePackRuns(t *testing.T) {
 	f.run()
 
 	task = f.task(task.ID)
-	if !task.Card.FullyRun {
-		t.Fatalf("the card ends as %+v, failed %+v:\n%s", task.Card, task.Card.Failed, f.ran())
+	if !fullyRun(task) {
+		t.Fatalf("the card ends as %+v:\n%s", task.Status, f.ran())
 	}
 	want := []string{"maker work ended", "maker audit ended", "maker audit ended", "checker work ended", "checker audit ended"}
 	if got := f.turns(task.ID); strings.Join(got, ", ") != strings.Join(want, ", ") {
@@ -515,8 +552,8 @@ func TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce(t *testing.T) {
 	f.run()
 
 	task = f.task(task.ID)
-	if !task.Card.FullyRun {
-		t.Fatalf("the card ends as %+v, failed %+v:\n%s", task.Card, task.Card.Failed, f.ran())
+	if !fullyRun(task) {
+		t.Fatalf("the card ends as %+v:\n%s", task.Status, f.ran())
 	}
 	want := []string{"coder work stopped", "coder resume ended", "coder audit ended", "cleaner work ended", "cleaner audit ended"}
 	if got := f.turns(task.ID); strings.Join(got, ", ") != strings.Join(want, ", ") {
@@ -597,9 +634,9 @@ func TestAnAnswerResumesTheSessionOfAnAgentThatResumes(t *testing.T) {
 			f.run()
 
 			task = f.task(task.ID)
-			q := task.Card.Question
-			if q == nil || q.Role != "maker" || q.Text != "How many items does a page show?" {
-				t.Fatalf("the card waits on %+v, failed %+v:\n%s", q, task.Card.Failed, f.ran())
+			q := waitOf(task, status.WaitQuestion)
+			if q == nil || q.What != "maker asks a question." || q.Text != "How many items does a page show?" {
+				t.Fatalf("the card waits on %+v, the status is %+v:\n%s", q, task.Status, f.ran())
 			}
 			if control, _ := task.Status.Control(status.Answer); !control.Enabled {
 				t.Fatalf("a card that waits for an answer cannot be answered: %+v", control)
@@ -610,7 +647,7 @@ func TestAnAnswerResumesTheSessionOfAnAgentThatResumes(t *testing.T) {
 			f.run()
 
 			task = f.task(task.ID)
-			if !task.Card.FullyRun || task.Card.Question != nil {
+			if !fullyRun(task) || waitOf(task, status.WaitQuestion) != nil {
 				t.Fatalf("the card ends as %+v:\n%s", task.Card, f.ran())
 			}
 			want := []string{"maker work ended", "maker answer ended", "maker audit ended", "checker work ended", "checker audit ended"}
@@ -645,9 +682,12 @@ func TestATurnPastItsWallTimeFailsAndIsRetried(t *testing.T) {
 	f.run()
 
 	task = f.task(task.ID)
-	failed := task.Card.Failed
-	if failed == nil || failed.Role != "maker" || !strings.Contains(failed.Reason, "2s") {
-		t.Fatalf("the card ends as %+v, failed %+v", task.Card, failed)
+	failed := failedAt(task)
+	if failed == nil || failed.Label != "maker" || !strings.Contains(failed.Note, "2s") {
+		t.Fatalf("the card ends as %+v", task.Status)
+	}
+	if !stepCan(*failed, status.Retry) {
+		t.Errorf("the failed step does not hold an enabled Retry: %+v", failed.Controls)
 	}
 	if got := f.turns(task.ID); strings.Join(got, ", ") != "maker work timed-out" {
 		t.Errorf("the turns are %v", got)
@@ -671,8 +711,8 @@ func TestATurnPastItsWallTimeFailsAndIsRetried(t *testing.T) {
 	}
 	f.run()
 	task = f.task(task.ID)
-	if !task.Card.FullyRun {
-		t.Fatalf("the retried card ends as %+v, failed %+v:\n%s", task.Card, task.Card.Failed, f.ran())
+	if !fullyRun(task) {
+		t.Fatalf("the retried card ends as %+v:\n%s", task.Status, f.ran())
 	}
 	want := []string{"maker work timed-out", "maker retry ended", "maker audit ended", "checker work ended", "checker audit ended"}
 	if got := f.turns(task.ID); strings.Join(got, ", ") != strings.Join(want, ", ") {
@@ -709,7 +749,7 @@ func TestATurnBeyondTheCapIsQueuedWithItsReason(t *testing.T) {
 		t.Errorf("the queued turn is %+v, want a reason that names the cap of 1", queued)
 	}
 	eventually(t, "both cards are fully run", func() bool {
-		return f.task(first.ID).Card.FullyRun && f.task(second.ID).Card.FullyRun
+		return fullyRun(f.task(first.ID)) && fullyRun(f.task(second.ID))
 	})
 }
 
@@ -740,11 +780,11 @@ func TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted(t *testing.T) {
 		t.Errorf("the other program sees the cards run %q, want elsewhere", started.Card.Runner)
 	}
 	eventually(t, "the card is fully run", func() bool {
-		card := f.task(task.ID).Card
-		return card.FullyRun || card.Failed != nil
+		task := f.task(task.ID)
+		return fullyRun(task) || task.Status.State == status.Failed
 	})
-	if card := f.task(task.ID).Card; !card.FullyRun {
-		t.Fatalf("the card ends as %+v, failed %+v", card, card.Failed)
+	if task := f.task(task.ID); !fullyRun(task) {
+		t.Fatalf("the card ends as %+v", task.Status)
 	}
 }
 
@@ -754,9 +794,12 @@ func TestAFailedPreparationWaitsForARetryAndIsRunAgain(t *testing.T) {
 	f.run()
 
 	task = f.task(task.ID)
-	failed, prep := task.Card.Failed, task.Card.Preparation
-	if failed == nil || failed.Role != "" || prep == nil || prep.State != "failed" || failed.Reason != prep.Reason {
-		t.Fatalf("the card ends as %+v, failed %+v, preparation %+v", task.Card, failed, prep)
+	failed, why, prep := failedAt(task), waitOf(task, status.WaitFailed), task.Card.Preparation
+	if failed == nil || failed.Label != "coder" || why == nil || prep == nil || prep.State != "failed" || why.Text != prep.Reason {
+		t.Fatalf("the card ends as %+v, preparation %+v", task.Status, prep)
+	}
+	if !stepCan(*failed, status.Retry) {
+		t.Errorf("the failed step does not hold an enabled Retry: %+v", failed.Controls)
 	}
 	if want := "1 of the 1 installs of the recipe did not pass. The log of the setup holds what they printed."; prep.Reason != want {
 		t.Errorf("the preparation failed with %q, want %q", prep.Reason, want)
@@ -774,7 +817,7 @@ func TestAFailedPreparationWaitsForARetryAndIsRunAgain(t *testing.T) {
 	if text, err := os.ReadFile(filepath.Join(task.Card.Worktree, "api", "ran.txt")); err != nil || strings.Count(string(text), "ran") != 2 {
 		t.Errorf("the install ran %q (err %v), want twice", text, err)
 	}
-	if card := f.task(task.ID).Card; card.Failed == nil || card.Preparation.State != "failed" {
-		t.Errorf("the second preparation did not fail as the first: %+v", card)
+	if again := f.task(task.ID); failedAt(again) == nil || again.Card.Preparation.State != "failed" {
+		t.Errorf("the second preparation did not fail as the first: %+v", again.Status)
 	}
 }

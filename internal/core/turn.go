@@ -29,7 +29,7 @@ const roleVariable = "SWARMFORGE_ROLE"
 // stored. What the role did is read from its records by the next stepOf.
 func (c *Core) runTurn(ctx context.Context, r *cardRunner, read cardRead, step cardStep) error {
 	card := read.card
-	lib, err := c.library()
+	lib, err := c.packs()
 	if err != nil {
 		return err
 	}
