@@ -8,7 +8,11 @@ interface ControlsProps {
   controls: Control[];
   /** What the group of controls says to a screen reader, such as "What can be done with task 12". */
   label: string;
-  /** The call that does each action. An action with none is one the command does and this window does not yet. */
+  /**
+   * The call that does each action, or takes the person where it is done,
+   * such as the form that starts a task. An action with none is one this
+   * place of the window does not do, as in a test of one part of it.
+   */
   calls: Partial<Record<Action, () => Promise<unknown>>>;
   /**
    * Draws the controls small, for a card, with the reason of a disabled one
@@ -46,7 +50,7 @@ export function Controls({ controls, label, calls, compact = false }: ControlsPr
     }
     const call = calls[control.action];
     if (call === undefined) {
-      setFailure(`This window cannot do “${control.label}” yet. The alamino command can.`);
+      setFailure(`“${control.label}” is not done from here.`);
       return;
     }
     setActing(control.action);

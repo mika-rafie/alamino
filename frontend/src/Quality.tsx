@@ -601,7 +601,7 @@ function MeasureProgress({ quality, run }: { quality: ProjectQuality; run: Measu
 const outcomeLooks: Record<string, string> = { passed: "passed", skipped: "skipped", running: "running" };
 
 /** The commands of the recipe and the runs of the tools of a measurement, one per line, as alamino quality measure prints them. */
-function RunTable({ ran }: { ran: Measured[] }) {
+export function RunTable({ ran }: { ran: Measured[] }) {
   return (
     <table className="tasks-table recipe-check-table">
       <thead>

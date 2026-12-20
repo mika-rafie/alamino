@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ActsProvider, type Ask, type TaskActs } from "./acts";
 import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import { useCapture } from "./capture";
 import { useChecks } from "./check";
 import type { About } from "./core";
 import { useCore } from "./CoreContext";
+import { useOpenings } from "./opens";
 import { PlanItemPanel } from "./PlanItemPanel";
 import { Plans } from "./Plans";
 import { ProjectPanel } from "./ProjectPanel";
 import { Projects } from "./Projects";
+import { PullRequests } from "./PullRequests";
 import { Quality } from "./Quality";
 import { useToolRuns } from "./toolruns";
 import { Recipes } from "./Recipes";
 import { Sessions } from "./Sessions";
-import { TaskPanel } from "./TaskPanel";
+import { type Asked, TaskPanel } from "./TaskPanel";
 
 const sourceAddress = "https://github.com/mika-rafie/alamino";
 
@@ -22,6 +25,7 @@ const sourceAddress = "https://github.com/mika-rafie/alamino";
 const screens = [
   { id: "board", label: "Board" },
   { id: "backlog", label: "Backlog" },
+  { id: "pulls", label: "Pull requests" },
   { id: "plans", label: "Plans" },
   { id: "sessions", label: "Sessions" },
   { id: "recipes", label: "Recipes" },
@@ -47,10 +51,19 @@ export function App() {
   const checks = useChecks();
   // So are the setups of the tools and the measurements.
   const toolRuns = useToolRuns();
+  // And the openings of pull requests.
+  const openings = useOpenings();
+  // The task whose pull request the screen of the pull requests shows, or null for the list of its cards.
+  const [pullTask, setPullTask] = useState<number | null>(null);
+  // The form asked for in the panel of the task open, by a control there or elsewhere.
+  const [asked, setAsked] = useState<Asked | null>(null);
 
   const open = (what: NonNullable<Opened>) => {
     if (opened === null && document.activeElement instanceof HTMLElement) {
       opener.current = document.activeElement;
+    }
+    if (what.kind !== "task" || opened?.kind !== "task" || opened.id !== what.id) {
+      setAsked(null);
     }
     setOpened(what);
   };
@@ -69,6 +82,7 @@ export function App() {
   const openedTask = opened?.kind === "task" ? opened.id : null;
   const close = () => {
     setOpened(null);
+    setAsked(null);
     const back = opener.current;
     opener.current = null;
     if (back?.isConnected === true) {
@@ -76,7 +90,28 @@ export function App() {
     }
   };
 
-  return (
+  // Where a control that needs more than a press takes the person, from any screen.
+  const acts = useMemo<TaskActs>(
+    () => ({
+      ask: (task: number, act: Ask) => {
+        if (document.activeElement instanceof HTMLElement && opener.current === null) {
+          opener.current = document.activeElement;
+        }
+        setOpened({ kind: "task", id: task });
+        setAsked((before) => ({ act, count: (before?.count ?? 0) + 1 }));
+      },
+      pullRequest: (task: number) => {
+        setOpened(null);
+        setAsked(null);
+        opener.current = null;
+        setPullTask(task);
+        setScreen("pulls");
+      },
+    }),
+    [],
+  );
+
+  const page = (
     <div className="app">
       <header className="app-header">
         <Mark />
@@ -90,6 +125,9 @@ export function App() {
               aria-current={screen === id ? "page" : undefined}
               onClick={() => {
                 setScreen(id);
+                if (id === "pulls") {
+                  setPullTask(null);
+                }
               }}
             >
               {label}
@@ -123,6 +161,16 @@ export function App() {
               opened={openedTask}
               onOpen={openTask}
               onAddProject={toProjects}
+            />
+          )}
+          {screen === "pulls" && (
+            <PullRequests
+              project={project}
+              onProject={setProject}
+              onAddProject={toProjects}
+              task={pullTask}
+              onTask={setPullTask}
+              openings={openings}
             />
           )}
           {screen === "plans" && (
@@ -159,7 +207,16 @@ export function App() {
           )}
         </main>
         {opened?.kind === "task" && (
-          <TaskPanel key={`task ${String(opened.id)}`} id={opened.id} onClose={close} onOpenItem={openItem} />
+          <TaskPanel
+            key={`task ${String(opened.id)}`}
+            id={opened.id}
+            onClose={close}
+            onOpenItem={openItem}
+            asked={asked}
+            onAsk={(act) => {
+              setAsked((before) => (act === null ? null : { act, count: (before?.count ?? 0) + 1 }));
+            }}
+          />
         )}
         {opened?.kind === "item" && (
           <PlanItemPanel key={`item ${String(opened.id)}`} id={opened.id} onClose={close} onOpenTask={openTask} />
@@ -185,6 +242,8 @@ export function App() {
       </footer>
     </div>
   );
+
+  return <ActsProvider value={acts}>{page}</ActsProvider>;
 }
 
 /** The app's mark: three lanes of a board, each holding a different amount of work. */
@@ -198,10 +257,7 @@ function Mark() {
   );
 }
 
-type AboutState =
-  | { status: "loading" }
-  | { status: "ready"; about: About }
-  | { status: "failed"; reason: string };
+type AboutState = { status: "loading" } | { status: "ready"; about: About } | { status: "failed"; reason: string };
 
 function useAbout(): AboutState {
   const core = useCore();
@@ -217,7 +273,10 @@ function useAbout(): AboutState {
       },
       (error: unknown) => {
         if (current) {
-          setState({ status: "failed", reason: error instanceof Error ? error.message : String(error) });
+          setState({
+            status: "failed",
+            reason: error instanceof Error ? error.message : String(error),
+          });
         }
       },
     );

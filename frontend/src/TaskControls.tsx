@@ -1,6 +1,50 @@
+import { useActs, type Ask } from "./acts";
 import { Controls } from "./Controls";
-import type { Task } from "./core";
+import type { Action, Task } from "./core";
 import { useCore } from "./CoreContext";
+
+/**
+ * The calls of the controls of a task and of the steps of its card. Start
+ * and Answer ask for words first, so they open their form, in the panel of
+ * the task when onAsk is not given; Approve shows the pull request, where it
+ * is confirmed. The others are sent as they are pressed.
+ */
+export function useTaskCalls(
+  task: number,
+  onAsk?: (act: Ask) => void,
+): Partial<Record<Action, () => Promise<unknown>>> {
+  const core = useCore();
+  const acts = useActs();
+  const calls: Partial<Record<Action, () => Promise<unknown>>> = {
+    retry: () => core.retryTask(task),
+    done: () => core.markTaskDone(task),
+    drop: () => core.dropTask(task),
+  };
+  const ask =
+    onAsk ??
+    (acts === null
+      ? undefined
+      : (act: Ask) => {
+          acts.ask(task, act);
+        });
+  if (ask !== undefined) {
+    calls.start = () => {
+      ask("start");
+      return Promise.resolve();
+    };
+    calls.answer = () => {
+      ask("answer");
+      return Promise.resolve();
+    };
+  }
+  if (acts !== null) {
+    calls.approve = () => {
+      acts.pullRequest(task);
+      return Promise.resolve();
+    };
+  }
+  return calls;
+}
 
 interface TaskControlsProps {
   task: Task;
@@ -9,6 +53,8 @@ interface TaskControlsProps {
    * shown when it is pressed. Otherwise every reason is written out.
    */
   compact?: boolean;
+  /** Opens the form of Start or Answer where the controls are, instead of in the panel of the task. */
+  onAsk?: ((act: Ask) => void) | undefined;
 }
 
 /**
@@ -16,17 +62,14 @@ interface TaskControlsProps {
  * command of taskCommands does. A control the step of its card holds, such
  * as Answer or Retry, is drawn at that step and not again here.
  */
-export function TaskControls({ task, compact = false }: TaskControlsProps) {
-  const core = useCore();
+export function TaskControls({ task, compact = false, onAsk }: TaskControlsProps) {
+  const calls = useTaskCalls(task.id, onAsk);
   const atStep = new Set(task.status.steps.flatMap((step) => step.controls.map((control) => control.action)));
   return (
     <Controls
       controls={task.status.controls.filter((control) => !atStep.has(control.action))}
       label={`What can be done with task ${String(task.id)}`}
-      calls={{
-        done: () => core.markTaskDone(task.id),
-        drop: () => core.dropTask(task.id),
-      }}
+      calls={calls}
       compact={compact}
     />
   );
