@@ -700,11 +700,17 @@ func TestTheReadOfThePullRequestsInReviewTellsNoProblemOfACardThatWaitsForItsTur
 // end GitHub reported and a sweep, including one of a card that ended
 // before the lock went with it.
 func TestTheLockOfTheEndOfACardGoesWithTheCard(t *testing.T) {
-	lockOf := func(en *ending, card db.Card) string { return en.c.home.PullRequestLock(itoa(card.ID)) }
-	gone := func(t *testing.T, path string) {
+	// The lock of the end of a card, and the one a look sees while the pull
+	// request of the card is opened, brought up to date or approved.
+	locksOf := func(en *ending, card db.Card) []string {
+		return []string{en.c.home.PullRequestLock(itoa(card.ID)), en.c.home.PullRequestRunning(itoa(card.ID))}
+	}
+	gone := func(t *testing.T, paths []string) {
 		t.Helper()
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("the lock of the end of the card is still there: %v", err)
+		for _, path := range paths {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the lock %s of the card is still there: %v", filepath.Base(path), err)
+			}
 		}
 	}
 	t.Run("drop", func(t *testing.T) {
@@ -713,7 +719,7 @@ func TestTheLockOfTheEndOfACardGoesWithTheCard(t *testing.T) {
 		if _, err := en.c.DropTask(ctx, task.ID); err != nil {
 			t.Fatalf("DropTask: %v", err)
 		}
-		gone(t, lockOf(en, card))
+		gone(t, locksOf(en, card))
 	})
 	t.Run("closed on GitHub", func(t *testing.T) {
 		en, task, _ := approvable(t, checkable(printsEnv()))
@@ -723,7 +729,19 @@ func TestTheLockOfTheEndOfACardGoesWithTheCard(t *testing.T) {
 		}
 		en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
 		en.show(task.ID)
-		gone(t, lockOf(en, card))
+		gone(t, locksOf(en, card))
+	})
+	t.Run("merged", func(t *testing.T) {
+		en, task, _ := approvable(t, checkable(printsEnv()))
+		card, err := en.c.db.CardOfTask(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := en.show(task.ID)
+		if _, err := en.c.ApprovePullRequest(ctx, task.ID, Approval{Head: shown.Shown, Subject: shown.Subject}); err != nil {
+			t.Fatalf("ApprovePullRequest: %v", err)
+		}
+		gone(t, locksOf(en, card))
 	})
 	t.Run("sweep", func(t *testing.T) {
 		en := newEnding(t, checkable(printsEnv()))
@@ -731,13 +749,15 @@ func TestTheLockOfTheEndOfACardGoesWithTheCard(t *testing.T) {
 		if _, err := en.c.DropTask(ctx, task.ID); err != nil {
 			t.Fatalf("DropTask: %v", err)
 		}
-		// A card that ended before the lock went with it left the lock.
-		if err := os.WriteFile(lockOf(en, card), nil, 0o600); err != nil {
-			t.Fatal(err)
+		// A card that ended before its locks went with it left them.
+		for _, path := range locksOf(en, card) {
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err := en.c.SweepCards(ctx); err != nil {
 			t.Fatalf("SweepCards: %v", err)
 		}
-		gone(t, lockOf(en, card))
+		gone(t, locksOf(en, card))
 	})
 }

@@ -330,6 +330,11 @@ func cardState(task core.Task) string {
 	switch {
 	case task.Status.State == status.FullyRun:
 		return "went down the whole " + printable(card.Pack) + " pack"
+	case task.Status.State == status.InReview && atStep(task.Status, status.PullRequestStep):
+		// Given back from its pull request, it went down its pack again.
+		return fmt.Sprintf("went down the whole %s pack again, which its pull request does not show yet: alamino pr open %d", printable(card.Pack), task.ID)
+	case task.Status.State == status.InReview:
+		return fmt.Sprintf("its pull request is open: alamino pr show %d", task.ID)
 	case card.Turn != nil && card.Runner == core.Nowhere:
 		// What no program runs was left going on by one that stopped.
 		return fmt.Sprintf("the %s role was going on when alamino stopped (%s)", printable(card.Turn.Role), printable(card.Turn.Step))
@@ -347,6 +352,17 @@ func cardState(task core.Task) string {
 		return "the worktree is made ready next"
 	}
 	return "no role has anything to do"
+}
+
+// atStep says the card of a status is at a step of a kind: that step is the
+// current one of its line.
+func atStep(s status.Status, kind status.StepKind) bool {
+	for _, step := range s.Steps {
+		if step.Kind == kind && step.State == status.StepCurrent {
+			return true
+		}
+	}
+	return false
 }
 
 // printCard adds what is known of the card of a started task to the table

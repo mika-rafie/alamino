@@ -417,6 +417,82 @@ func TestTheQuestionOfARoleIsPrintedAsTextAndAnswered(t *testing.T) {
 	}
 }
 
+// A program killed in the middle of a turn cannot stop the agent it ran, nor
+// what that agent started, and they work on in the card's worktree. The
+// program that runs the cards next stops them before the turn is run again,
+// so two agents never work in one worktree at once.
+func TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped(t *testing.T) {
+	confirmedShop(t)
+	beat := filepath.Join(t.TempDir(), "beat")
+	t.Setenv("ALAMINO_TEST_BEAT", beat)
+	// The first call of the coder never ends by itself, and leaves a process
+	// that writes the beat. The marker the test leaves once the program was
+	// killed lets the coder do its work.
+	fakeClaude(t, `actions:
+  - env: {SWARMFORGE_ROLE: coder}
+    missing: [tmp/restarted]
+    background: ALAMINO_TEST_BEAT
+    delay_ms: 120000
+`+roleHandsOff("coder", "cleaner")+roleHandsOff("cleaner", "coder"))
+	ok(t, "task", "add", "--project", "shop", "Show the total")
+	ok(t, "task", "start", "1")
+
+	// alamino card run, in a program of its own, as a person runs it.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed := exec.Command(self, "card", "run")
+	if err := killed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); !fileThere(beat); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = killed.Process.Kill()
+			t.Fatal("the coder's turn never started")
+		}
+	}
+	if err := killed.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = killed.Wait()
+
+	worktree := filepath.Join(os.Getenv("ALAMINO_HOME"), "cards", "1")
+	if err := os.MkdirAll(filepath.Join(worktree, "tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "tmp", "restarted"), []byte("yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, "card", "run")
+
+	var listed core.CardTurns
+	if err := json.Unmarshal([]byte(ok(t, "card", "turns", "1", "--json")), &listed); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, turn := range listed.Turns {
+		got = append(got, turn.Role+" "+turn.Step+" "+turn.Kind)
+	}
+	if want := []string{"coder work stopped", "coder resume ended", "coder audit ended", "cleaner work ended", "cleaner audit ended"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the turns are %v, want %v", got, want)
+	}
+	// What the killed program left wrote its beat last before the coder's
+	// turn was asked for again, and never once it was.
+	info, err := os.Stat(beat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed := listed.Turns[1].QueuedAt; !info.ModTime().Before(resumed) {
+		t.Errorf("a process the killed program left still ran in the worktree at %s, after the coder's turn was asked for again at %s", info.ModTime().Format(time.RFC3339Nano), resumed.Format(time.RFC3339Nano))
+	}
+}
+
+func fileThere(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // What the program that runs the cards knows of them shows in alamino status
 // as another program prints it: the turn that runs, the turn that waits for a
 // slot, and a turn that failed, whose step holds its Retry.

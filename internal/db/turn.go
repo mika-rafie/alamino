@@ -207,6 +207,20 @@ func (d *DB) EndRoleTurn(ctx context.Context, id int64, e TurnEnd) error {
 	return nil
 }
 
+// CardsGoingOn returns the cards with a call or a preparation that has not
+// ended, by their ID. The program that runs the cards reads them when it
+// starts, before it ends the calls (EndGoingRoleTurns), to stop what a
+// program that stopped left running in their worktrees.
+func (d *DB) CardsGoingOn(ctx context.Context) ([]int64, error) {
+	return readRows(ctx, d.sql, func(row scanner) (int64, error) {
+		var id int64
+		err := row.Scan(&id)
+		return id, err
+	}, `SELECT card_id FROM role_turn WHERE ended_at = ''
+		UNION SELECT card_id FROM card_setup WHERE ended_at = ''
+		ORDER BY card_id`)
+}
+
 // EndGoingRoleTurns ends every call that has not ended, with a kind and a
 // reason, and returns how many there were. The program that runs the cards
 // calls it when it starts: it is the only one that runs calls, so a call

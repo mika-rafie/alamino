@@ -164,7 +164,11 @@ describe("App", () => {
     expect(within(screens).getByRole("button", { name: "Recipes" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).value).toBe("blog");
-    expect(recipe).toHaveBeenCalledWith("blog");
+    // The recipe of the project is read by an effect of the screen, which
+    // can run after the screen is drawn on a slow machine.
+    await waitFor(() => {
+      expect(recipe).toHaveBeenCalledWith("blog");
+    });
   });
 
   it("opens an item of a plan beside the plans, then the task made from it, and the item again from the task", async () => {

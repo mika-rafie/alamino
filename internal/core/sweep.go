@@ -88,7 +88,7 @@ func (c *Core) SweepCards(ctx context.Context) (Swept, error) {
 			branches[card.ProjectID] = heads
 		}
 		_, hasBranch := heads[card.Branch]
-		if !hasBranch && !anyThere(c.home.CardDir(id), c.home.CardLock(id), c.home.PullRequestLock(id)) {
+		if !hasBranch && !anyThere(c.home.CardDir(id), c.home.CardLock(id), c.home.PullRequestLock(id), c.home.PullRequestRunning(id)) {
 			continue
 		}
 		stopped, done, err := c.sweepCard(ctx, card.ProjectID, card.Card)

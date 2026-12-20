@@ -50,7 +50,8 @@ A send back, or an update from base that conflicts, gives the card an item again
   Regression: `TestOneProgramRunsTheCardsAndTakesUpACardTheOtherStarted`.
 - A turn left going on by a program that stopped ends as stopped when the cards run again, and is resumed on the same item, which is done once.
   `Core.Close` stops the run and waits for it, and the runner sweeps the worktree, so no process is left.
-  Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`.
+  A program that was killed stops nothing, and its agent works on in the worktree: `RunCards` stops the processes in the worktree of every card with a turn or a preparation recorded going on (`stopWhatWasLeft`, `db.CardsGoingOn`) before it ends them, so the turn run again never shares the worktree with the one left.
+  Regression: `TestARunStoppedMidTurnIsResumedAndItsItemDoneOnce`, `TestATurnAKilledProgramLeftRunsAgainOnlyOnceWhatItStartedIsStopped`.
 - A card whose task is closed runs nothing: the database records no turn and no preparation for it, and a turn or a preparation that finds it closed ends without one.
   A card that ends between the read of the list of the cards and the read of the card, whose branch can then be gone, is passed over with no problem told (`tellUnlessEnded`).
   Regression: `TestACardThatEndsWhileTheRunReadsItIsPassedOverQuietly`, which ends the card from the `reading` hook.
