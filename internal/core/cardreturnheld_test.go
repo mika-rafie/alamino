@@ -107,7 +107,7 @@ func TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason(t *testing.T) {
 	en.origin.Write("docs/later.md", "# Later\n")
 	merged := en.origin.Commit("a change on main")
 	shown := en.pullRequest(task.ID).Shown
-	_, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err == nil || !strings.Contains(err.Error(), "docs/later.md") || !strings.Contains(err.Error(), "send the card back") {
 		t.Fatalf("UpdateFromBase over an untracked file = %v", err)
 	}
@@ -121,11 +121,11 @@ func TestWhatTheWorktreeHoldsDisablesUpdateFromBaseWithItsReason(t *testing.T) {
 	// A change to a tracked file that no role committed.
 	write("api/app/main.py", "# changed and not committed\n")
 	updateIs(false, "holds a change to api/app/main.py that no role committed")
-	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.UpdateFromBase, "api/app/main.py")
 	gittest.Run(t, worktree, "checkout", "--", "api/app/main.py")
 
-	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil || done.Merged != merged || done.Made == "" || done.PullRequest.Shown != done.Made {
 		t.Fatalf("UpdateFromBase with a stray report = %+v, %v", done, err)
 	}
@@ -169,7 +169,7 @@ func TestAnUpdateThatWouldPushACopiedFileIsRefusedBeforeItIsRecorded(t *testing.
 	if line := en.lineControl(task.ID, status.UpdateFromBase); line != update {
 		t.Errorf("the line has Update from base %+v, and the pull request %+v", line, update)
 	}
-	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.UpdateFromBase, held+", a file the recipe copies")
 	work, err := en.c.cardEnd(ctx, task.ID)
 	if err != nil {
@@ -199,7 +199,7 @@ func TestAnUpdateBringsInADefaultBranchThatChangedACopiedFile(t *testing.T) {
 	en.origin.Git("add", "--force", "api/.env")
 	merged := en.origin.Commit("main tracks the file the recipe copies")
 
-	_, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err == nil || !strings.Contains(err.Error(), "has api/.env, a file the recipe copies") || !strings.Contains(err.Error(), "nothing was merged") {
 		t.Fatalf("UpdateFromBase onto a tracked copied file = %v", err)
 	}
@@ -216,7 +216,7 @@ func TestAnUpdateBringsInADefaultBranchThatChangedACopiedFile(t *testing.T) {
 	if _, err := en.c.ConfirmRecipe(ctx, "shop", set.Fingerprint); err != nil {
 		t.Fatal(err)
 	}
-	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil || done.Merged != merged || done.Made == "" || done.PullRequest.Shown != done.Made {
 		t.Fatalf("UpdateFromBase = %+v, %v", done, err)
 	}
@@ -254,7 +254,7 @@ func TestAnUpdateUndoesAMergeAStoppedUpdateLeftAndSaysSo(t *testing.T) {
 		}
 	}
 
-	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil {
 		t.Fatalf("UpdateFromBase: %v", err)
 	}

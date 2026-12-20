@@ -721,7 +721,7 @@ func TestTheCoreDoesExactlyWhatThePullRequestStatusEnables(t *testing.T) {
 			return err
 		},
 		status.UpdateFromBase: func(en *ending, task int64) error {
-			_, err := en.c.UpdateFromBase(ctx, task, MeasureOptions{})
+			_, err := en.c.UpdateFromBase(ctx, task, OpenProgress{})
 			return err
 		},
 		status.StopOpening: func(en *ending, task int64) error {

@@ -270,14 +270,14 @@ func TestAnUpdateWithACleanMergeIsTestedPushedAndShownByThePullRequest(t *testin
 	}
 
 	// The default branch is the card's base already.
-	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil || !done.UpToDate || done.Made != "" || done.PullRequest.Shown != head {
 		t.Fatalf("UpdateFromBase of a card up to date = %+v, %v", done, err)
 	}
 
 	en.origin.Write("docs/later.md", "# Later\n")
 	merged := en.origin.Commit("a change on main")
-	done, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil {
 		t.Fatalf("UpdateFromBase: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestAConflictingUpdateGivesTheConflictToTheAuthorAndReopensTheStepsFromIt(t
 
 	en.origin.Write("api/app/main.py", "# rewritten on main\n")
 	merged := en.origin.Commit("a change on main the card changed too")
-	done, err := en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	done, err := en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	if err != nil {
 		t.Fatalf("UpdateFromBase: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestAReturnIsRefusedWhileAnotherProgramUpdatesThePullRequest(t *testing.T) 
 	}
 	_, err = en.c.SendBack(ctx, task.ID, "Not now.")
 	refusedFor(t, err, status.SendBack, "by an alamino program")
-	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.UpdateFromBase, "by an alamino program")
 	if _, ok := en.fake.Last("pr", "comment"); ok {
 		t.Error("a refused send back reached gh pr comment")

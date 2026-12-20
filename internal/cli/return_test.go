@@ -83,6 +83,13 @@ You cannot
 	if got := origin.Git("rev-parse", "refs/heads/alamino/1-keep-the-total"); got != done.Made {
 		t.Errorf("GitHub has the branch at %s, want the merge %s", got, done.Made)
 	}
+
+	// A clean update says, as the opening does, when it pushes the merge.
+	origin.Write("docs/later.md", "# Later, again\n")
+	origin.Commit("docs: another change on main")
+	if updated := ok(t, "pr", "update", "1"); !strings.Contains(updated, "\nPushing the branch alamino/1-keep-the-total and writing pull request #1 on GitHub again.\n") {
+		t.Errorf("a clean update prints\n%s", updated)
+	}
 }
 
 func TestTheCommentOfASendBackComesFromOnePlace(t *testing.T) {

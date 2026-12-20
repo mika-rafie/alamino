@@ -123,10 +123,14 @@ func (c *Core) SendBack(ctx context.Context, taskID int64, comment string) (Sent
 // card's worktree holds a merge in progress or a change no role committed,
 // and when the default branch has a file the worktree holds untracked,
 // which a merge would write over.
-func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, opts MeasureOptions) (Update, error) {
+//
+// progress is told how bringing the pull request up to date goes, its
+// measurements and its push, as an opening's is. It is not an opening:
+// Begun is not told, Stop opening does not stop it, and a stop of ctx does.
+func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, progress OpenProgress) (Update, error) {
 	var done Update
 	if err := c.underLock(ctx, taskID, status.UpdateFromBase, func(e cardEnd) (err error) {
-		done, err = c.update(ctx, e, opts)
+		done, err = c.update(ctx, e, progress)
 		return err
 	}); err != nil {
 		return Update{}, err
@@ -138,7 +142,7 @@ func (c *Core) UpdateFromBase(ctx context.Context, taskID int64, opts MeasureOpt
 
 // update brings the default branch into the card of an open pull request,
 // with its lock held (UpdateFromBase).
-func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done Update, err error) {
+func (c *Core) update(ctx context.Context, e cardEnd, progress OpenProgress) (done Update, err error) {
 	taskID := e.task.ID
 	project, card, head := e.project, *e.card, e.work.Head
 	repo := c.cloneOf(project.ID)
@@ -215,7 +219,7 @@ func (c *Core) update(ctx context.Context, e cardEnd, opts MeasureOptions) (done
 	if err := e.allows(status.OpenPullRequest); err != nil {
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
-	if err := c.bringUpToDate(ctx, e, OpenProgress{Measure: opts}); err != nil {
+	if err := c.bringUpToDate(ctx, e, progress); err != nil {
 		return Update{}, fmt.Errorf("the default branch was merged as %s, and the pull request was not brought up to date: %w", short(done.Made), err)
 	}
 	return done, nil

@@ -58,7 +58,7 @@ func TestAnOpenPullRequestIsShownAndApprovedWhateverBecameOfTheRecipe(t *testing
 		t.Fatal(err)
 	}
 	read("The recipe of this project as it was stored cannot be read")
-	_, err = en.c.UpdateFromBase(ctx, task.ID, MeasureOptions{})
+	_, err = en.c.UpdateFromBase(ctx, task.ID, OpenProgress{})
 	refusedFor(t, err, status.UpdateFromBase, "cannot be read")
 
 	merged, err := en.approve(task.ID)

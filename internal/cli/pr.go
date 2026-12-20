@@ -250,7 +250,7 @@ func newPRUpdate() *cobra.Command {
 						return err
 					}
 				}
-				done, err := c.UpdateFromBase(ctx, id, progress.Measure)
+				done, err := c.UpdateFromBase(ctx, id, progress)
 				if err != nil {
 					return err
 				}
