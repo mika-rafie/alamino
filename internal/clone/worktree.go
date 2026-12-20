@@ -186,6 +186,10 @@ func checkBranchName(ctx context.Context, branch string) error {
 		return fmt.Errorf("%q is not the name of a branch", branch)
 	}
 	if _, err := git.Run(ctx, "", "check-ref-format", "--branch", branch); err != nil {
+		if ctx.Err() != nil {
+			// git was stopped, and said nothing of the name.
+			return ctx.Err()
+		}
 		return fmt.Errorf("%q is not the name of a branch", branch)
 	}
 	return nil
