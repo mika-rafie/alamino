@@ -22,8 +22,9 @@ type Swept struct {
 	Stopped int `json:"stopped"`
 	// Left is the cards that ended whose leftovers stay, with why.
 	Left []SweepLeft `json:"left"`
-	// Unowned is what stands in the folder of the worktrees of the cards
-	// with no card recorded for it. The sweep leaves it, and says it.
+	// Unowned is the folders in the folder of the worktrees of the cards
+	// with no card recorded for them, past the ones a system writes. The
+	// sweep leaves them, and says them. Files there are not listed.
 	Unowned []string `json:"unowned"`
 }
 
@@ -100,12 +101,19 @@ func (c *Core) SweepCards(ctx context.Context) (Swept, error) {
 		}
 	}
 	for _, entry := range entries {
-		if !known[entry.Name()] {
+		if entry.IsDir() && !known[entry.Name()] && !systemFolders[entry.Name()] {
 			swept.Unowned = append(swept.Unowned, filepath.Join(c.home.CardsDir(), entry.Name()))
 		}
 	}
 	slices.Sort(swept.Unowned)
 	return swept, nil
+}
+
+// systemFolders are folders a system writes in any folder it looks at,
+// which are not the person's and not a card's.
+var systemFolders = map[string]bool{
+	".Spotlight-V100": true, ".Trashes": true, ".fseventsd": true, ".TemporaryItems": true,
+	"$RECYCLE.BIN": true, "System Volume Information": true,
 }
 
 // anyThere says one of the paths is there, or might be: one that cannot be

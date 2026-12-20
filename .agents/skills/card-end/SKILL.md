@@ -78,7 +78,7 @@ A card also ends when its task is dropped, or when its pull request is merged or
   Regression: `TestApproveMergesTheExactHeadShownAndTheCardIsCleanedUp`, `TestADroppedCardIsCleanedUpAsAMergedOneAndItsCopiesLeaveTheExcludeFile`.
 - The sweep (`SweepCards`) runs `endCard` again for every card that ended whose worktree or branch is still there, under the card's lock, skipping one another program is ending.
   `RunCards` sweeps before the first turn and at `CardOptions.SweepEvery` (`DefaultSweepEvery`, 10 minutes, in the app and with `alamino card run --watch`), and tells `CardOptions.Swept` what it removed or left.
-  It reads the folder of the worktrees before the cards, since a card is recorded before its worktree is made, and leaves what stands there with no card recorded for it, listed in `Swept.Unowned`, never deleted.
+  It reads the folder of the worktrees before the cards, since a card is recorded before its worktree is made, and leaves the folders there with no card recorded for them, listed in `Swept.Unowned` past the ones a system writes (`systemFolders`), never deleted; files there are not listed.
   It reaches no process outside the worktrees of cards that ended.
   Regression: `TestTheProgramThatRunsTheCardsEndsWhatGitHubEndedAndSweepsWhatAKillLeft`.
 - `roleRuns` is what the end of a card reads of the turns the runner of cards recorded (the `cards` skill).

@@ -539,3 +539,26 @@ func TestACardThatEndsWhileTheRunReadsItIsPassedOverQuietly(t *testing.T) {
 		t.Errorf("a card that ended normally was told as a problem: %q", problems)
 	}
 }
+
+// The sweep lists the folders no card is recorded for, and not the files a
+// system or a person's file manager writes beside them.
+func TestTheSweepListsOnlyTheFoldersNoCardOwns(t *testing.T) {
+	c, _ := newCore(t)
+	for _, name := range []string{"stray", ".Trashes"} {
+		if err := os.MkdirAll(filepath.Join(c.home.CardsDir(), name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".DS_Store", "Thumbs.db", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(c.home.CardsDir(), name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	swept, err := c.SweepCards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(c.home.CardsDir(), "stray")}; !slices.Equal(swept.Unowned, want) {
+		t.Errorf("Unowned = %q, want %q", swept.Unowned, want)
+	}
+}
