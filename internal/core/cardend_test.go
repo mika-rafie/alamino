@@ -631,3 +631,41 @@ func TestAClosingRecordedWhileATurnRunsIsTakenBackWhenThePullRequestIsReopened(t
 		t.Errorf("the task was closed as %q", row.ClosedAs)
 	}
 }
+
+// When the lock of the run of the cards, taken to end what a stopped program
+// left going on, fails to be let go after the task was closed, the card ends
+// all the same, and the failure is said with the answer.
+func TestACardEndsWhenTheLockOfTheRunFailsToBeLetGoAfterTheClosing(t *testing.T) {
+	const failed = "letting go of the lock failed"
+	t.Run("drop", func(t *testing.T) {
+		en := newEnding(t, checkable(printsEnv()))
+		task, card := en.prepared("Keep the total")
+		head := gittest.Run(t, en.c.home.CardDir(itoa(card.ID)), "rev-parse", "HEAD")
+		en.goingTurn(card)
+		en.c.releasing = func() error { return errors.New(failed) }
+		if _, err := en.c.DropTask(ctx, task.ID); err == nil || !strings.Contains(err.Error(), failed) {
+			t.Errorf("the drop answered %v, want it to say %q", err, failed)
+		}
+		if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDropped) {
+			t.Fatalf("the task is closed as %q, want dropped", row.ClosedAs)
+		}
+		en.assertEnded(card, head)
+	})
+	t.Run("closed on GitHub", func(t *testing.T) {
+		en, task, head := approvable(t, checkable(printsEnv()))
+		card, err := en.c.db.CardOfTask(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		en.goingTurn(card)
+		en.c.releasing = func() error { return errors.New(failed) }
+		en.fake.Change(func(f *fakegh.Forge) { f.PR(1).State = "CLOSED" })
+		if _, err := en.c.ShowPullRequest(ctx, task.ID); err == nil || !strings.Contains(err.Error(), failed) {
+			t.Errorf("the show answered %v, want it to say %q", err, failed)
+		}
+		if row, _ := en.c.db.Task(ctx, task.ID); row.ClosedAs != string(status.ClosedDropped) {
+			t.Fatalf("the task is closed as %q, want dropped", row.ClosedAs)
+		}
+		en.assertEnded(card, head)
+	})
+}

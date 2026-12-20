@@ -49,6 +49,10 @@ type Core struct {
 	// reading is called by the run of the cards with each card it read from
 	// the list of the cards, before it reads that card. Only tests set it.
 	reading func(card db.Card)
+	// releasing is called when the lock of the run of the cards that
+	// endLeftGoing took is let go, and what it returns is joined to the
+	// answer. Only tests set it, to make letting go fail.
+	releasing func() error
 
 	// runs guards checks, tooling and closing.
 	runs sync.Mutex

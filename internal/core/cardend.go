@@ -84,7 +84,11 @@ func (c *Core) dropStarted(ctx context.Context, row db.Task, card db.Card) (err 
 		return err
 	}
 	err = c.db.CloseTask(ctx, row.ID, string(status.ClosedDropped), c.now())
-	err = errors.Join(err, release())
+	// What follows is decided by the closing alone: a lock that fails to be
+	// let go once the task is closed does not leave the card, and is said
+	// with the answer.
+	released := release()
+	defer func() { err = errors.Join(err, released) }()
 	switch {
 	case errors.Is(err, db.ErrNotOpen), errors.Is(err, db.ErrCardRunning):
 		// The other program closed it or started a turn between the look
@@ -129,7 +133,10 @@ func (c *Core) endLeftGoing(ctx context.Context, card db.Card) (release func() e
 	if err := c.db.EndGoingOfCard(ctx, card.ID, string(roleturn.Stopped), leftGoing, c.now()); err != nil {
 		return none, errors.Join(err, lock.Unlock())
 	}
-	return lock.Unlock, nil
+	if c.releasing == nil {
+		return lock.Unlock, nil
+	}
+	return func() error { return errors.Join(lock.Unlock(), c.releasing()) }, nil
 }
 
 // goingOn says a turn or the preparation of a card is recorded as going on.
@@ -183,9 +190,10 @@ func (c *Core) finishEnd(ctx context.Context, e cardEnd, wait bool) (err error) 
 		return err
 	}
 	closed := c.db.CloseTask(ctx, e.task.ID, string(closing), c.now())
-	if err := release(); err != nil {
-		return errors.Join(closed, err)
-	}
+	// What follows is decided by the closing alone, and a lock that fails
+	// to be let go is said with the answer (dropStarted).
+	released := release()
+	defer func() { err = errors.Join(err, released) }()
 	switch err := closed; {
 	case errors.Is(err, db.ErrCardRunning):
 		how := "closed"
