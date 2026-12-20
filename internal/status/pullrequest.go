@@ -419,6 +419,9 @@ func (f CardEndFacts) Summary() PullRequestFacts {
 		if approve := approveControl(f); !approve.Enabled {
 			s.ApproveBlocked = approve.Reason
 		}
+		if open, _ := status.Control(OpenPullRequest); !open.Enabled && s.Outdated {
+			s.OpenBlocked = open.Reason
+		}
 		if send, _ := status.Control(SendBack); !send.Enabled {
 			s.SendBackBlocked = send.Reason
 		}

@@ -99,8 +99,18 @@ func TestAPullRequestIsBroughtUpToDateBeforeItIsApproved(t *testing.T) {
 				t.Errorf("%s: %s is %+v, want disabled with %q (empty for enabled)", c.name, check.control.Action, check.control, check.reason)
 			}
 		}
-		if got := c.facts.Summary(); got.Outdated != strings.HasPrefix(c.name, "fully run again") {
+		got := c.facts.Summary()
+		if got.Outdated != strings.HasPrefix(c.name, "fully run again") {
 			t.Errorf("%s: the summary says outdated %v", c.name, got.Outdated)
+		}
+		// The line of the card says why an outdated pull request cannot be
+		// updated, as Open does, or that it waits to be updated.
+		wantBlocked := ""
+		if got.Outdated && !open.Enabled {
+			wantBlocked = open.Reason
+		}
+		if got.OpenBlocked != wantBlocked {
+			t.Errorf("%s: the summary says Open is held by %q, want %q", c.name, got.OpenBlocked, wantBlocked)
 		}
 	}
 }

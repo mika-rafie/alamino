@@ -345,7 +345,16 @@ func TestAStartedTaskStandsWhereItsCardDoes(t *testing.T) {
 					c.PullRequest = PullRequestFacts{State: PullRequestOpen, Number: 12, Outdated: true}
 				}),
 				state: InReview, label: "In review", lane: DoneLane,
-				line: lineOf(p, pull, StepCurrent), note: "The card's branch is at a commit the pull request does not show yet: update the pull request.",
+				line: lineOf(p, pull, StepWaiting), note: "Pull request #12 waits to be updated with the card's new commits.",
+				waits: []Wait{{Kind: WaitUpdate, Label: "Update", What: "Pull request #12 waits to be updated with the card's new commits."}},
+			},
+			"in review, fully run again, and its pull request cannot be updated now": {
+				card: with(card(p, roles, ""), func(c *CardFacts) {
+					c.FullyRun = true
+					c.PullRequest = PullRequestFacts{State: PullRequestOpen, Number: 12, Outdated: true, OpenBlocked: "A measurement is running."}
+				}),
+				state: InReview, label: "In review", lane: DoneLane,
+				line: lineOf(p, pull, StepCurrent), note: "Pull request #12 does not show the card's new commits yet. A measurement is running.",
 			},
 			"the pull request was closed": {
 				card: with(card(p, roles, ""), func(c *CardFacts) {
@@ -611,8 +620,8 @@ func TestWhateverIsRecordedTheLineAndTheStatusAgree(t *testing.T) {
 				fail("the state is %q with %d questions listed", s.State, kinds[WaitQuestion])
 			case s.State == Failed && kinds[WaitFailed] != 1:
 				fail("a failed card lists %d failures", kinds[WaitFailed])
-			case (mark == StepWaiting && s.State == InReview) != (kinds[WaitApproval] == 1):
-				fail("the step is %q and %d approvals are listed", mark, kinds[WaitApproval])
+			case (mark == StepWaiting && s.State == InReview) != (kinds[WaitApproval]+kinds[WaitUpdate] == 1):
+				fail("the step is %q and %d approvals and %d updates are listed", mark, kinds[WaitApproval], kinds[WaitUpdate])
 			case (s.Lane == DoneLane) != slices.Contains([]State{FullyRun, InReview, NotMerged, Merged}, s.State) && !(s.State == Failed && c.FullyRun):
 				fail("the state is %q in the lane %q", s.State, s.Lane)
 			}
