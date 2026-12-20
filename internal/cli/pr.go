@@ -174,7 +174,7 @@ func newPRApprove() *cobra.Command {
 				fmt.Fprintf(out, "Merged pull request #%d into %s as %s: %s\n\n", merged.Number, printable(merged.Base),
 					printable(short(merged.MergeCommit)), printable(shown.Subject))
 				if merged.Unfinished != "" {
-					fmt.Fprintf(out, "%s\n\n", printable(merged.Unfinished))
+					fmt.Fprintf(out, "%s\nRun alamino pr show %d.\n\n", printable(merged.Unfinished), merged.Task)
 				}
 				return printPullRequest(out, merged)
 			})

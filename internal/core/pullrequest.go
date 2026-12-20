@@ -892,8 +892,8 @@ func (c *Core) ApprovePullRequest(ctx context.Context, taskID int64, approval Ap
 	if err == nil {
 		return shown, nil
 	}
-	unfinished := fmt.Sprintf("Pull request #%d was merged as %s, but what follows the merge was not finished: %v. alamino pr show %d finishes it.",
-		e.pr.Number, short(commit), err, taskID)
+	unfinished := fmt.Sprintf("Pull request #%d was merged as %s, but what follows the merge was not finished: %v. Showing the pull request again finishes it.",
+		e.pr.Number, short(commit), err)
 	merged, viewErr := c.PullRequest(ctx, taskID)
 	if viewErr != nil {
 		return PullRequest{}, errors.New(unfinished)

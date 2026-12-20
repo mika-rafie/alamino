@@ -404,7 +404,7 @@ func TestAMergeThatWorkedExitsZeroAndSaysWhatWasLeft(t *testing.T) {
 	merged := prSettled(ok(t, "pr", "approve", "1", "--yes"))
 	if !strings.HasPrefix(merged, "Merged pull request #1 into main as COMMIT: api: Keep the total (#1)\n\n"+
 		"Pull request #1 was merged as COMMIT, but what follows the merge was not finished: ") ||
-		!strings.Contains(merged, "alamino pr show 1 finishes it.") {
+		!strings.Contains(merged, "Showing the pull request again finishes it.\nRun alamino pr show 1.\n") {
 		t.Errorf("approve printed\n%s", merged)
 	}
 	// Once what held it back is gone, the next show finishes it.
