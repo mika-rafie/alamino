@@ -24,11 +24,12 @@ type CardEndFacts struct {
 	// FullyRun says the card went down its whole pack, as the handoff
 	// engine says. When it did not, HandedOff says the last role of the pack
 	// handed off, and Busy that a role has work waiting or in process, which
-	// say why not.
+	// say why not. Busy with a pull request open says a role has the card
+	// again.
 	FullyRun  bool
 	HandedOff bool
 	Busy      bool
-	// Running says a role of the card runs now.
+	// Running says a turn of a role of the card runs now.
 	Running bool
 	// RecipeConfirmed says a person confirmed the recipe of the project as
 	// it is: the app runs its commands on the final commit before it opens
@@ -136,7 +137,7 @@ func openControl(f CardEndFacts) Control {
 	case !f.FullyRun:
 		reason = "The branch of the card has a commit after its last role handed off, which no role audited."
 	case f.Copied != "":
-		reason = fmt.Sprintf("A commit of the card's branch adds %s, a file the recipe copies from your checkout. A copied file can hold a secret, so the branch is not pushed.", f.Copied)
+		reason = copiedReason(f.Copied)
 	case !f.RecipeConfirmed:
 		reason = "The recipe of this project is not confirmed. The app runs its tests on the final commit first, so you read its commands and confirm them."
 	case f.Tools == SettingUpHere:
@@ -162,8 +163,8 @@ func approveControl(f CardEndFacts) Control {
 		reason = "This pull request is merged."
 	case f.Closed:
 		reason = "This pull request was closed on GitHub without a merge."
-	case f.Running:
-		reason = "A role of this card is running again, so what the pull request holds is not settled."
+	case f.Running || f.Busy:
+		reason = "A role of this card has it again, so what the pull request holds is not settled."
 	case f.CommandsFailed > 0:
 		reason = fmt.Sprintf("The app's own run of the recipe on the commit shown did not pass: %s.", failed(f.CommandsFailed, "test or lint command"))
 	case !f.Asked:
@@ -183,6 +184,58 @@ func approveControl(f CardEndFacts) Control {
 	}
 	if reason != "" {
 		approve.Enabled, approve.Reason = false, reason
+	}
+	return approve
+}
+
+// copiedReason is why the branch of a card that adds a copied file is not
+// pushed.
+func copiedReason(file string) string {
+	return fmt.Sprintf("A commit of the card's branch adds %s, a file the recipe copies from your checkout. A copied file can hold a secret, so the branch is not pushed.", file)
+}
+
+// Summary is what the line of steps of a card shows of its pull request
+// (CardFacts.PullRequest), from the records alone: the board is read on
+// every change, so it does not ask GitHub.
+//
+// NotOpened is the one reason Open is refused that only a change of the
+// card's branch can lift: a commit that adds a copied file. The others (the
+// recipe not confirmed, the tools busy) are said by the Open control when
+// the pull request is opened, and are not a failure of the card.
+// ApproveBlocked is the reason Approve is disabled for what the app
+// recorded: a role that has the card again (Busy or Running), or the app's own run of the
+// recipe that did not pass. What only GitHub knows (the head, a conflict,
+// the checks) is shown and checked when the pull request is shown and
+// approved, so an open pull request whose records hold nothing back waits
+// for the person, who looks at it before approving it.
+func (f CardEndFacts) Summary() PullRequestFacts {
+	s := PullRequestFacts{State: OfPullRequest(f).State, Number: f.Number}
+	switch s.State {
+	case NoPullRequest:
+		if f.FullyRun && f.Copied != "" {
+			s.NotOpened = copiedReason(f.Copied)
+		}
+	case PullRequestOpen:
+		if !f.Asked {
+			f.Asked, f.Head = true, f.Shown
+		}
+		if approve := approveControl(f); !approve.Enabled {
+			s.ApproveBlocked = approve.Reason
+		}
+	}
+	return s
+}
+
+// approveControl is the Approve control of the line of steps of a card,
+// drawn from what Summary said. again says a role has the card again.
+func (p PullRequestFacts) approveControl(again bool) Control {
+	f := CardEndFacts{
+		Number: p.Number, Merged: p.State == PullRequestMerged, Closed: p.State == PullRequestClosed,
+		Busy: again, Asked: true,
+	}
+	approve := approveControl(f)
+	if approve.Enabled && p.ApproveBlocked != "" {
+		approve.Enabled, approve.Reason = false, p.ApproveBlocked
 	}
 	return approve
 }

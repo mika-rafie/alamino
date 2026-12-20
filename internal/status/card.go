@@ -119,8 +119,8 @@ type Step struct {
 	Note string `json:"note"`
 	// Controls is what can be done at the step, each enabled or disabled
 	// with its reason. Only the step the card is at holds an enabled one.
-	// No step has a control yet: answering a question, running a turn again
-	// and approving come with the changes that do them.
+	// The approve step holds Approve; answering a question and running a
+	// turn again come with the changes that do them.
 	Controls []Control `json:"controls"`
 }
 
@@ -228,9 +228,8 @@ const (
 	PullRequestClosed PullRequestState = "closed"
 )
 
-// PullRequestFacts is what is recorded of the pull request of a card. The
-// zero value says there is none, which is all that is recorded until the end
-// of a card fills these.
+// PullRequestFacts is what is recorded of the pull request of a card, as
+// CardEndFacts.Summary gives it. The zero value says there is none.
 type PullRequestFacts struct {
 	// State says whether the card has a pull request, and where it stands.
 	State PullRequestState
@@ -361,6 +360,8 @@ func place(c CardFacts) placed {
 	mark, note := StepCurrent, ""
 
 	holder := c.holder()
+	// again says a role has the card, whatever became of its pull request.
+	again := false
 	switch {
 	case c.Unreadable != "":
 		// Nothing is known of where the card is, so it stands at the start
@@ -379,14 +380,15 @@ func place(c CardFacts) placed {
 
 	case holder != "" || len(c.Questions) > 0 || c.Run.Running != NotRunning || c.Run.Preparation != "":
 		// A role has the card, whatever became of its pull request.
+		again = true
 		p.lane = c.laneOf(holder, behind)
 		var doing string
 		p.state, p.label, mark, doing, p.waits = c.turn(holder)
-		again := ""
+		back := ""
 		if i := c.index(holder); i >= 0 && i < behind {
-			again = holder + " has the card again."
+			back = holder + " has the card again."
 		}
-		note = sentences(again, doing)
+		note = sentences(back, doing)
 
 	case pr.State == PullRequestOpen:
 		p.state, p.label = InReview, "In review"
@@ -435,6 +437,9 @@ func place(c CardFacts) placed {
 		steps[i].StateLabel = stepStates[steps[i].State]
 		steps[i].Controls = []Control{}
 	}
+	// Approve is at its step whatever the card does, enabled only while
+	// the card is there and nothing recorded holds it back.
+	steps[approve].Controls = []Control{pr.approveControl(again || c.Unreadable != "")}
 	p.steps = steps
 	return p
 }
